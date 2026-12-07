@@ -1,0 +1,29 @@
+package com.huixin.outbound.service.ai;
+
+import org.junit.Assert;
+import org.junit.Test;
+
+import java.util.List;
+
+public class TtsTextSanitizerTest {
+
+    @Test
+    public void preservesRareCjkAndHotlinesWhileConvertingRanges() {
+        String rareCjkName = "\uD840\uDC00先生，您可以拨打400-123-4567，价格大概15-20万";
+        String cleaned = TtsTextSanitizer.sanitize(rareCjkName + " \uD83D\uDE00 [excited]");
+
+        Assert.assertTrue(cleaned.startsWith("\uD840\uDC00先生"));
+        Assert.assertTrue(cleaned.contains("400-123-4567"));
+        Assert.assertTrue(cleaned.contains("15到20万"));
+        Assert.assertFalse(cleaned.contains("excited"));
+        Assert.assertFalse(cleaned.contains("\uD83D\uDE00"));
+    }
+
+    @Test
+    public void streamingSplitSkipsPurePunctuationChunks() {
+        List<String> chunks = TtsTextSanitizer.splitForStreaming("您好！。。。请问最近在看哪类方案？");
+        Assert.assertEquals(2, chunks.size());
+        Assert.assertEquals("您好！", chunks.get(0));
+        Assert.assertEquals("请问最近在看哪类方案？", chunks.get(1));
+    }
+}

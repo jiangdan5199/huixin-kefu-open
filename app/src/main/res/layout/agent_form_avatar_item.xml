@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/avatarOptionRoot"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_marginEnd="@dimen/space_s"
+    android:gravity="center"
+    android:minWidth="52dp"
+    android:orientation="vertical"
+    android:padding="@dimen/space_xxs">
+
+    <ImageView
+        android:id="@+id/avatarOptionImage"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="@drawable/bg_avatar_ring"
+        android:contentDescription="@null"
+        android:padding="2dp"
+        android:scaleType="centerCrop"
+        android:src="@drawable/ic_avatar_placeholder" />
+
+    <TextView
+        android:id="@+id/avatarOptionName"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:textAppearance="@style/TextAppearance.HX.Caption"
+        android:textColor="@color/ink_secondary" />
+
+</LinearLayout>

@@ -1,0 +1,205 @@
+#include "usb_sco_iso_transport_impl.h"
+
+namespace hfp {
+
+using namespace usb_sco_detail;
+
+UsbScoIsoTransport::Impl::Impl(
+    const UsbScoTransportConfig& config,
+    PacketCallback packetCallback,
+    StatusCallback statusCallback
+)
+    : config_(config),
+      packetCallback_(std::move(packetCallback)),
+      statusCallback_(std::move(statusCallback)) {}
+
+UsbScoIsoTransport::Impl::~Impl() {
+    stop();
+}
+
+bool UsbScoIsoTransport::Impl::start() {
+    if (running_) {
+        return true;
+    }
+
+    if (config_.fileDescriptor < 0 || config_.inMaxPacketSize <= 0 || config_.outMaxPacketSize <= 0) {
+        emitStatus("native SCO transport start rejected: invalid fd or packet size");
+        return false;
+    }
+
+    fd_ = ::dup(config_.fileDescriptor);
+    if (fd_ < 0) {
+        emitStatus(std::string("native SCO dup fd failed: ") + std::strerror(errno));
+        return false;
+    }
+
+    lastSubmitErrno_ = 0;
+    // Alt setting 由 Java RawUsbTransport 在打开设备时已通过 Android USB API 配置完成；
+    // 若在已有 ACL/RFCOMM 会话时重复同步 ioctl(USBDEVFS_SETINTERFACE)，部分芯片会 EP0 5 秒超时并卡死总线。
+    // 因此此处直接进入 ISO URB 提交，仅在内核因接口未设 alt 返回 EINVAL/ENOENT 时再兜底补设一次。
+    running_ = true;
+    worker_ = std::thread([this]() { runLoop(); });
+    return true;
+}
+
+void UsbScoIsoTransport::Impl::stop() {
+    if (!running_) {
+        if (worker_.joinable()) {
+            worker_.join();
+        }
+        if (fd_ >= 0) {
+            ::close(fd_);
+            fd_ = -1;
+        }
+        return;
+    }
+
+    running_ = false;
+    cv_.notify_all();
+    if (worker_.joinable()) {
+        worker_.join();
+    }
+    if (fd_ >= 0) {
+        ::close(fd_);
+        fd_ = -1;
+    }
+
+    std::lock_guard<std::mutex> lock(queueMutex_);
+    outboundQueue_.clear();
+    rxReassembly_.clear();
+}
+
+bool UsbScoIsoTransport::Impl::queueOutboundScoPacket(const std::vector<uint8_t>& h4Packet) {
+    if (!running_ || h4Packet.size() <= 1 || h4Packet[0] != HCI_PACKET_SCO) {
+        return false;
+    }
+
+    std::vector<uint8_t> raw(h4Packet.begin() + 1, h4Packet.end());
+    {
+        std::lock_guard<std::mutex> lock(queueMutex_);
+        outboundQueue_.push_back(std::move(raw));
+    }
+    cv_.notify_one();
+    return true;
+}
+
+void UsbScoIsoTransport::Impl::runLoop() {
+    std::unordered_map<usbdevfs_urb*, std::unique_ptr<OwnedUrb>> inflight;
+    bool inboundReady = false;
+
+    for (int index = 0; index < kInboundSubmitCount; index++) {
+        if (!submitInboundUrb(inflight)) {
+            break;
+        }
+        inboundReady = true;
+    }
+
+    if (!inboundReady && (lastSubmitErrno_ == EINVAL || lastSubmitErrno_ == ENOENT)) {
+        usbdevfs_setinterface setInterface {};
+        setInterface.interface = static_cast<unsigned int>(std::max(config_.interfaceNumber, 0));
+        setInterface.altsetting = static_cast<unsigned int>(std::max(config_.alternateSetting, 0));
+        if (::ioctl(fd_, USBDEVFS_SETINTERFACE, &setInterface) != 0) {
+            emitStatus(
+                "native SCO setinterface warning iface=" + std::to_string(config_.interfaceNumber) +
+                    " alt=" + std::to_string(config_.alternateSetting) +
+                    " err=" + std::string(std::strerror(errno))
+            );
+        } else {
+            for (int index = 0; index < kInboundSubmitCount; index++) {
+                if (!submitInboundUrb(inflight)) {
+                    break;
+                }
+                inboundReady = true;
+            }
+        }
+    }
+
+    if (!inboundReady) {
+        std::string reason = "native SCO transport failed: unable to submit inbound isoc URBs";
+        if (lastSubmitErrno_ != 0) {
+            reason += " err=" + std::string(std::strerror(lastSubmitErrno_));
+        }
+        emitStatus(reason);
+        drainInflightUrbs(inflight);
+        return;
+    }
+
+    emitStatus(
+        "native SCO transport active iface=" + std::to_string(config_.interfaceNumber) +
+            " alt=" + std::to_string(config_.alternateSetting) +
+            " inEp=" + std::to_string(config_.inEndpointAddress) +
+            " outEp=" + std::to_string(config_.outEndpointAddress)
+    );
+
+    while (running_) {
+        submitQueuedOutboundUrbs(inflight);
+
+        void* completed = nullptr;
+        const int reapResult = ::ioctl(fd_, USBDEVFS_REAPURBNDELAY, &completed);
+        if (reapResult == 0 && completed != nullptr) {
+            handleCompleted(static_cast<usbdevfs_urb*>(completed), inflight);
+            continue;
+        }
+
+        if (reapResult != 0) {
+            const int err = errno;
+            if (err != EAGAIN && err != EINTR) {
+                emitStatus(std::string("native SCO reap failed: ") + std::strerror(err));
+                break;
+            }
+        }
+
+        std::unique_lock<std::mutex> lock(queueMutex_);
+        cv_.wait_for(lock, std::chrono::milliseconds(2), [this]() {
+            return !running_ || !outboundQueue_.empty();
+        });
+    }
+
+    drainInflightUrbs(inflight);
+}
+
+void UsbScoIsoTransport::Impl::drainInflightUrbs(
+    std::unordered_map<usbdevfs_urb*, std::unique_ptr<OwnedUrb>>& inflight
+) {
+    if (fd_ < 0) {
+        inflight.clear();
+        return;
+    }
+
+    for (const auto& entry : inflight) {
+        ::ioctl(fd_, USBDEVFS_DISCARDURB, entry.second->urb);
+    }
+
+    for (int attempt = 0; attempt < 32 && !inflight.empty(); attempt++) {
+        void* completed = nullptr;
+        const int reapResult = ::ioctl(fd_, USBDEVFS_REAPURBNDELAY, &completed);
+        if (reapResult != 0 || completed == nullptr) {
+            break;
+        }
+        inflight.erase(static_cast<usbdevfs_urb*>(completed));
+    }
+
+    inflight.clear();
+}
+
+UsbScoIsoTransport::UsbScoIsoTransport(
+    const UsbScoTransportConfig& config,
+    PacketCallback packetCallback,
+    StatusCallback statusCallback
+) : impl_(std::make_unique<Impl>(config, std::move(packetCallback), std::move(statusCallback))) {}
+
+UsbScoIsoTransport::~UsbScoIsoTransport() = default;
+
+bool UsbScoIsoTransport::start() {
+    return impl_->start();
+}
+
+void UsbScoIsoTransport::stop() {
+    impl_->stop();
+}
+
+bool UsbScoIsoTransport::queueOutboundScoPacket(const std::vector<uint8_t>& h4Packet) {
+    return impl_->queueOutboundScoPacket(h4Packet);
+}
+
+}  // namespace hfp

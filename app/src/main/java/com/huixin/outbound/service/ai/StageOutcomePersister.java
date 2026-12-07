@@ -1,0 +1,70 @@
+package com.huixin.outbound.service.ai;
+
+import android.content.Context;
+
+import com.huixin.outbound.data.db.entity.CallbackReminderEntity;
+import com.huixin.outbound.data.db.entity.CustomerEntity;
+import com.huixin.outbound.data.repository.CallbackRepository;
+import com.huixin.outbound.data.repository.CustomerRepository;
+import com.huixin.outbound.data.repository.RepositoryCallback;
+import com.huixin.outbound.util.Logger;
+
+/**
+ * 挂断意向结果写回：保存回拨提醒或更新客户等级，保持 {@link StageIntentOrchestrator} 专注于对话状态机。
+ */
+final class StageOutcomePersister {
+
+    private static final String TAG = "StageOrchestrator";
+
+    private StageOutcomePersister() {
+    }
+
+    static void recordCallbackReminder(Context appContext, AiRuntimeConfig aiConfig,
+                                       long customerId, String customerName, String phone,
+                                       String callbackTimeText, StageIntentOrchestrator.Callback callback) {
+        long remindAt = CallbackTimeParser.parse(callbackTimeText, System.currentTimeMillis());
+        String reasonText = CallbackTimeParser.describe(callbackTimeText);
+        CallbackReminderEntity reminder = new CallbackReminderEntity();
+        reminder.customerId = customerId;
+        reminder.customerName = customerName;
+        reminder.phone = phone == null ? "" : phone;
+        reminder.remindAt = remindAt;
+        reminder.reason = aiConfig.instruction("callbackReasonPrefix", "通话中约定回拨（")
+                + reasonText
+                + aiConfig.instruction("callbackReasonSuffix", "）");
+        reminder.isDone = false;
+        CallbackRepository.get(appContext).insert(reminder, new RepositoryCallback<Long>() {
+            @Override
+            public void onSuccess(Long result) {
+                if (callback != null) {
+                    callback.onCallbackReminderCreated(remindAt, reasonText);
+                }
+            }
+
+            @Override
+            public void onError(Throwable error) {
+                Logger.w(TAG, "insert callback reminder failed", error);
+            }
+        });
+    }
+
+    static void markCustomerGrade(Context appContext, AiRuntimeConfig aiConfig,
+                                  long customerId, String grade,
+                                  StageIntentOrchestrator.Callback callback) {
+        String followStatus = aiConfig.instruction("rejectFollowStatus", "无效号码");
+        CustomerRepository.get(appContext).updateIntentGradeAndFollowStatus(customerId, grade, followStatus,
+                new RepositoryCallback<Boolean>() {
+                    @Override
+                    public void onSuccess(Boolean result) {
+                        if (callback != null) {
+                            callback.onMarkCustomerGrade(grade);
+                        }
+                    }
+
+                    @Override
+                    public void onError(Throwable error) {
+                        Logger.w(TAG, "mark customer grade failed", error);
+                    }
+                });
+    }
+}

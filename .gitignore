@@ -1,0 +1,47 @@
+# macOS
+.DS_Store
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Gradle / Android build outputs
+.gradle/
+local.properties
+**/build/
+**/.cxx/
+**/.externalNativeBuild/
+captures/
+
+# Logs and test outputs
+*.log
+test-logs/
+
+# Native / generated artifacts
+*.o
+*.so
+*.a
+*.exe
+*.dll
+*.dylib
+
+# Go build cache / binaries
+bin/
+*.test
+*.out
+
+# Release/package artifacts
+tools/licensegen/release/build/
+tools/licensegen/release/licensegen-sqlite-macos-x64/
+
+# Sensitive keys/certs
+**/keys/private.pem
+*.jks
+*.keystore
+*.p12
+*.pfx
+
+# Environment files
+.env
+.env.*

@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_dialog"
+    android:orientation="vertical"
+    android:paddingBottom="@dimen/space_m">
+
+    <View
+        android:layout_width="40dp"
+        android:layout_height="4dp"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginTop="10dp"
+        android:background="@drawable/bg_sheet_handle" />
+
+    <TextView
+        android:id="@+id/pickerSheetTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/space_l"
+        android:layout_marginTop="@dimen/space_s"
+        android:layout_marginEnd="@dimen/space_l"
+        android:textAppearance="@style/TextAppearance.HX.Title"
+        android:textColor="@color/ink_primary" />
+
+    <TextView
+        android:id="@+id/pickerSheetSubtitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/space_l"
+        android:layout_marginTop="2dp"
+        android:layout_marginEnd="@dimen/space_l"
+        android:textAppearance="@style/TextAppearance.HX.Caption"
+        android:textColor="@color/ink_secondary" />
+
+    <EditText
+        android:id="@+id/pickerSheetSearch"
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:layout_marginStart="@dimen/space_l"
+        android:layout_marginTop="@dimen/space_s"
+        android:layout_marginEnd="@dimen/space_l"
+        android:background="@drawable/bg_input"
+        android:drawableStart="@drawable/ic_search"
+        android:drawablePadding="6dp"
+        android:drawableTint="@color/ink_muted"
+        android:hint="搜索姓名、手机号或标签"
+        android:imeOptions="actionSearch"
+        android:inputType="text"
+        android:maxLines="1"
+        android:paddingStart="@dimen/space_m"
+        android:paddingEnd="@dimen/space_m"
+        android:textAppearance="@style/TextAppearance.HX.Body"
+        android:textColor="@color/ink_primary"
+        android:textColorHint="@color/ink_muted" />
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="300dp"
+        android:layout_marginTop="@dimen/space_s">
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/pickerSheetList"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:overScrollMode="never"
+            android:paddingStart="@dimen/space_s"
+            android:paddingEnd="@dimen/space_s" />
+
+        <TextView
+            android:id="@+id/pickerSheetEmpty"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:text="暂无客户，请先在客户管理中导入"
+            android:textAppearance="@style/TextAppearance.HX.Caption"
+            android:textColor="@color/ink_muted"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <com.huixin.outbound.ui.common.PagerBarView
+        android:id="@+id/pickerSheetPager"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/space_l"
+        android:layout_marginEnd="@dimen/space_l" />
+
+    <TextView
+        android:id="@+id/pickerSheetClose"
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:layout_marginStart="@dimen/space_l"
+        android:layout_marginEnd="@dimen/space_l"
+        android:background="@drawable/bg_btn_neutral"
+        android:gravity="center"
+        android:text="取消"
+        android:textAppearance="@style/TextAppearance.HX.Label"
+        android:textColor="@color/neutral_action_text" />
+
+</LinearLayout>

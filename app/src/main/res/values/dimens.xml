@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- 间距阶梯 -->
+    <dimen name="space_xxs">2dp</dimen>
+    <dimen name="space_xs">4dp</dimen>
+    <dimen name="space_s">8dp</dimen>
+    <dimen name="space_m">12dp</dimen>
+    <dimen name="space_l">16dp</dimen>
+    <dimen name="space_xl">20dp</dimen>
+    <dimen name="space_xxl">24dp</dimen>
+    <dimen name="space_xxxl">32dp</dimen>
+
+    <!-- 圆角 -->
+    <dimen name="radius_card">16dp</dimen>
+    <dimen name="radius_sheet">24dp</dimen>
+    <dimen name="radius_dialog">20dp</dimen>
+    <dimen name="radius_btn">12dp</dimen>
+    <dimen name="radius_action">9dp</dimen>
+    <dimen name="radius_input">12dp</dimen>
+    <dimen name="radius_chip">999dp</dimen>
+
+    <!-- 字号阶梯 -->
+    <dimen name="text_caption">11sp</dimen>
+    <dimen name="text_label">12sp</dimen>
+    <dimen name="text_body">13sp</dimen>
+    <dimen name="text_body_lg">14sp</dimen>
+    <dimen name="text_title">16sp</dimen>
+    <dimen name="text_headline">17sp</dimen>
+    <dimen name="text_display">22sp</dimen>
+    <dimen name="text_metric">26sp</dimen>
+
+    <!-- 触控与图标 -->
+    <dimen name="touch_min">44dp</dimen>
+    <dimen name="icon_s">16dp</dimen>
+    <dimen name="icon_m">20dp</dimen>
+    <dimen name="icon_l">24dp</dimen>
+
+    <!-- 容器尺寸 -->
+    <dimen name="card_elevation">2dp</dimen>
+    <dimen name="bottom_nav_height">56dp</dimen>
+    <dimen name="mini_call_bar_height">52dp</dimen>
+
+</resources>

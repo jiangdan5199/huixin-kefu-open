@@ -1,0 +1,161 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_dialog"
+    android:orientation="vertical"
+    android:paddingBottom="@dimen/space_l">
+
+    <View
+        android:layout_width="40dp"
+        android:layout_height="4dp"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginTop="10dp"
+        android:background="@drawable/bg_sheet_handle" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/space_l"
+        android:paddingTop="@dimen/space_s"
+        android:paddingEnd="@dimen/space_s">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="批量导入客户到客户库"
+            android:textAppearance="@style/TextAppearance.HX.Title"
+            android:textColor="@color/ink_primary" />
+
+        <ImageView
+            android:id="@+id/crmImportClose"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="关闭"
+            android:padding="12dp"
+            android:src="@drawable/ic_x"
+            android:tint="@color/ink_secondary" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/space_l"
+        android:layout_marginTop="@dimen/space_s"
+        android:layout_marginEnd="@dimen/space_l"
+        android:background="@drawable/bg_input"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:padding="@dimen/space_l">
+
+        <ImageView
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_file_spreadsheet"
+            android:tint="@color/brand_primary" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_s"
+            android:gravity="center"
+            android:text="上传 CSV 客户表格"
+            android:textAppearance="@style/TextAppearance.HX.Body"
+            android:textColor="@color/ink_primary" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center"
+            android:text="表头需包含「姓名」与「手机号」，可选「城市 / 预算 / 来源 / 标签」，自动去重入库"
+            android:textAppearance="@style/TextAppearance.HX.Caption"
+            android:textColor="@color/ink_secondary" />
+
+        <TextView
+            android:id="@+id/crmImportPick"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:layout_marginTop="@dimen/space_m"
+            android:background="@drawable/bg_btn_secondary"
+            android:drawableStart="@drawable/ic_upload"
+            android:drawablePadding="4dp"
+            android:drawableTint="@color/brand_primary"
+            android:gravity="center"
+            android:minWidth="44dp"
+            android:paddingStart="@dimen/space_l"
+            android:paddingEnd="@dimen/space_l"
+            android:text="选择文件"
+            android:textAppearance="@style/TextAppearance.HX.Label"
+            android:textColor="@color/brand_primary" />
+
+        <TextView
+            android:id="@+id/crmImportResult"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_s"
+            android:fontFeatureSettings="tnum"
+            android:gravity="center"
+            android:textAppearance="@style/TextAppearance.HX.Caption"
+            android:textColor="@color/ink_secondary" />
+    </LinearLayout>
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/space_l"
+        android:layout_marginTop="@dimen/space_m"
+        android:layout_marginEnd="@dimen/space_l"
+        android:text="或直接粘贴号码批量录入"
+        android:textAppearance="@style/TextAppearance.HX.Label"
+        android:textColor="@color/ink_primary" />
+
+    <EditText
+        android:id="@+id/crmImportPaste"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/space_l"
+        android:layout_marginTop="@dimen/space_xs"
+        android:layout_marginEnd="@dimen/space_l"
+        android:background="@drawable/bg_input"
+        android:gravity="top"
+        android:hint="每行一位，如：高总 13899001122 杭州"
+        android:inputType="textMultiLine"
+        android:minLines="3"
+        android:padding="@dimen/space_m"
+        android:textAppearance="@style/TextAppearance.HX.Body"
+        android:textColor="@color/ink_primary"
+        android:textColorHint="@color/ink_muted" />
+
+    <TextView
+        android:id="@+id/crmImportPasteSubmit"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:layout_marginStart="@dimen/space_l"
+        android:layout_marginTop="@dimen/space_s"
+        android:layout_marginEnd="@dimen/space_l"
+        android:background="@drawable/bg_btn_primary"
+        android:gravity="center"
+        android:text="解析并存入客户管理"
+        android:textAppearance="@style/TextAppearance.HX.BodyLg"
+        android:textColor="@color/ink_on_brand" />
+
+    <TextView
+        android:id="@+id/crmImportDone"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:layout_marginStart="@dimen/space_l"
+        android:layout_marginTop="@dimen/space_m"
+        android:layout_marginEnd="@dimen/space_l"
+        android:background="@drawable/bg_btn_neutral"
+        android:gravity="center"
+        android:text="关闭"
+        android:textAppearance="@style/TextAppearance.HX.Label"
+        android:textColor="@color/neutral_action_text" />
+
+</LinearLayout>

@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg_canvas"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/space_m"
+        android:layout_marginTop="@dimen/space_s"
+        android:layout_marginEnd="@dimen/space_m"
+        android:background="@drawable/bg_segmented_container"
+        android:orientation="horizontal"
+        android:padding="4dp">
+
+        <TextView
+            android:id="@+id/agentTabBasic"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:text="1. 头像基础"
+            android:textAppearance="@style/TextAppearance.HX.Label" />
+
+        <TextView
+            android:id="@+id/agentTabVoice"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:text="2. 语音知识"
+            android:textAppearance="@style/TextAppearance.HX.Label" />
+
+        <TextView
+            android:id="@+id/agentTabFlow"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:text="3. 阶段意图"
+            android:textAppearance="@style/TextAppearance.HX.Label" />
+    </LinearLayout>
+
+    <ScrollView
+        android:id="@+id/agentScroll"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:overScrollMode="never"
+        android:paddingStart="@dimen/space_m"
+        android:paddingTop="@dimen/space_s"
+        android:paddingEnd="@dimen/space_m"
+        android:paddingBottom="@dimen/space_m">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <!-- ================= 页签 1：头像与基础 ================= -->
+            <include
+                android:id="@+id/tabBasic"
+                layout="@layout/agent_form_tab_basic"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+
+            <!-- ================= 页签 2：语音与打断 ================= -->
+            <include
+                android:id="@+id/tabVoice"
+                layout="@layout/agent_form_tab_voice"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+
+            <!-- ================= 页签 3：阶段与意图 ================= -->
+            <include
+                android:id="@+id/tabStage"
+                layout="@layout/agent_form_tab_stage"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+        </LinearLayout>
+    </ScrollView>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/bg_surface"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/space_m"
+        android:paddingTop="@dimen/space_s"
+        android:paddingEnd="@dimen/space_m"
+        android:paddingBottom="@dimen/space_l">
+
+        <TextView
+            android:id="@+id/agentDelete"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:background="@drawable/bg_btn_danger_pill"
+            android:gravity="center"
+            android:minWidth="44dp"
+            android:paddingStart="20dp"
+            android:paddingEnd="20dp"
+            android:text="删除"
+            android:textAppearance="@style/TextAppearance.HX.Label"
+            android:textColor="@color/semantic_danger"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/agentSave"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_marginStart="@dimen/space_s"
+            android:layout_weight="1"
+            android:background="@drawable/bg_btn_primary_pill"
+            android:gravity="center"
+            android:text="保存智能体"
+            android:textAppearance="@style/TextAppearance.HX.BodyLg"
+            android:textColor="@color/ink_on_brand" />
+    </LinearLayout>
+
+</LinearLayout>

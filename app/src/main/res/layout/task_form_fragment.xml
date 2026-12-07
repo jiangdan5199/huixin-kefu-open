@@ -1,0 +1,739 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg_canvas"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/space_m"
+        android:layout_marginTop="@dimen/space_s"
+        android:layout_marginEnd="@dimen/space_m"
+        android:background="@drawable/bg_segmented_container"
+        android:orientation="horizontal"
+        android:padding="4dp">
+
+        <TextView
+            android:id="@+id/taskStepInfo"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:text="1. 基础设置"
+            android:textAppearance="@style/TextAppearance.HX.Label" />
+
+        <TextView
+            android:id="@+id/taskStepImport"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:fontFeatureSettings="tnum"
+            android:text="2. 导入客户"
+            android:textAppearance="@style/TextAppearance.HX.Label" />
+    </LinearLayout>
+
+    <ScrollView
+        android:id="@+id/taskFormScroll"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:overScrollMode="never"
+        android:paddingStart="@dimen/space_m"
+        android:paddingTop="@dimen/space_s"
+        android:paddingEnd="@dimen/space_m"
+        android:paddingBottom="@dimen/space_m">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <!-- ================= 步骤 1：基础配置 ================= -->
+            <LinearLayout
+                android:id="@+id/taskPageInfo"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_card"
+                    android:elevation="@dimen/card_elevation"
+                    android:orientation="vertical"
+                    android:padding="@dimen/space_l">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="任务名称"
+                        android:textAppearance="@style/TextAppearance.HX.Label"
+                        android:textColor="@color/ink_primary" />
+
+                    <EditText
+                        android:id="@+id/taskFormName"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_xxs"
+                        android:background="@drawable/bg_input"
+                        android:hint="例如：12月华东招商新名单首呼"
+                        android:inputType="text"
+                        android:maxLines="1"
+                        android:minHeight="44dp"
+                        android:paddingStart="@dimen/space_m"
+                        android:paddingEnd="@dimen/space_m"
+                        android:textAppearance="@style/TextAppearance.HX.Body"
+                        android:textColor="@color/ink_primary"
+                        android:textColorHint="@color/ink_muted" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_m"
+                        android:text="任务备注"
+                        android:textAppearance="@style/TextAppearance.HX.Label"
+                        android:textColor="@color/ink_primary" />
+
+                    <EditText
+                        android:id="@+id/taskFormNote"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_xxs"
+                        android:background="@drawable/bg_input"
+                        android:gravity="top"
+                        android:hint="说明本次触达重点或话术注意事项…"
+                        android:inputType="textMultiLine"
+                        android:minLines="3"
+                        android:padding="@dimen/space_m"
+                        android:textAppearance="@style/TextAppearance.HX.Body"
+                        android:textColor="@color/ink_primary"
+                        android:textColorHint="@color/ink_muted" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_s"
+                    android:background="@drawable/bg_card"
+                    android:elevation="@dimen/card_elevation"
+                    android:orientation="vertical"
+                    android:paddingTop="@dimen/space_xs"
+                    android:paddingBottom="@dimen/space_l">
+
+                    <LinearLayout
+                        android:id="@+id/taskFormAgentRow"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_row_clickable"
+                        android:gravity="center_vertical"
+                        android:minHeight="48dp"
+                        android:orientation="horizontal"
+                        android:paddingStart="@dimen/space_l"
+                        android:paddingEnd="@dimen/space_m">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="指派智能体"
+                            android:textAppearance="@style/TextAppearance.HX.Label"
+                            android:textColor="@color/ink_primary" />
+
+                        <TextView
+                            android:id="@+id/taskFormAgentValue"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="@dimen/space_s"
+                            android:layout_weight="1"
+                            android:ellipsize="end"
+                            android:gravity="end"
+                            android:maxLines="1"
+                            android:textAppearance="@style/TextAppearance.HX.Body"
+                            android:textColor="@color/brand_primary" />
+
+                        <ImageView
+                            android:layout_width="16dp"
+                            android:layout_height="16dp"
+                            android:layout_marginStart="@dimen/space_xxs"
+                            android:contentDescription="@null"
+                            android:src="@drawable/ic_chevron_right"
+                            android:tint="@color/ink_muted" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/taskFormScheduleRow"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_row_clickable"
+                        android:gravity="center_vertical"
+                        android:minHeight="48dp"
+                        android:orientation="horizontal"
+                        android:paddingStart="@dimen/space_l"
+                        android:paddingEnd="@dimen/space_m">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="拨打时段"
+                            android:textAppearance="@style/TextAppearance.HX.Label"
+                            android:textColor="@color/ink_primary" />
+
+                        <TextView
+                            android:id="@+id/taskFormScheduleValue"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="@dimen/space_s"
+                            android:layout_weight="1"
+                            android:ellipsize="end"
+                            android:gravity="end"
+                            android:maxLines="1"
+                            android:textAppearance="@style/TextAppearance.HX.Body"
+                            android:textColor="@color/ink_secondary" />
+
+                        <ImageView
+                            android:layout_width="16dp"
+                            android:layout_height="16dp"
+                            android:layout_marginStart="@dimen/space_xxs"
+                            android:contentDescription="@null"
+                            android:src="@drawable/ic_chevron_right"
+                            android:tint="@color/ink_muted" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="@dimen/space_l"
+                        android:layout_marginTop="@dimen/space_xs"
+                        android:layout_marginEnd="@dimen/space_l"
+                        android:text="自定义时段（可直接编辑，多段用逗号分隔）"
+                        android:textAppearance="@style/TextAppearance.HX.Caption"
+                        android:textColor="@color/ink_secondary" />
+
+                    <EditText
+                        android:id="@+id/taskFormScheduleInput"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="@dimen/space_l"
+                        android:layout_marginTop="@dimen/space_xxs"
+                        android:layout_marginEnd="@dimen/space_l"
+                        android:background="@drawable/bg_input"
+                        android:hint="例如：09:30-12:00,14:00-18:30"
+                        android:inputType="text"
+                        android:maxLines="1"
+                        android:minHeight="44dp"
+                        android:paddingStart="@dimen/space_m"
+                        android:paddingEnd="@dimen/space_m"
+                        android:textAppearance="@style/TextAppearance.HX.Body"
+                        android:textColor="@color/ink_primary"
+                        android:textColorHint="@color/ink_muted" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="@dimen/space_l"
+                        android:layout_marginTop="@dimen/space_m"
+                        android:layout_marginEnd="@dimen/space_l"
+                        android:text="防频呼间隔（秒）"
+                        android:textAppearance="@style/TextAppearance.HX.Label"
+                        android:textColor="@color/ink_primary" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="@dimen/space_l"
+                        android:layout_marginTop="@dimen/space_xxs"
+                        android:layout_marginEnd="@dimen/space_l"
+                        android:orientation="horizontal">
+
+                        <EditText
+                            android:id="@+id/taskFormIntervalMin"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_input"
+                            android:fontFeatureSettings="tnum"
+                            android:hint="最小"
+                            android:inputType="number"
+                            android:maxLines="1"
+                            android:minHeight="44dp"
+                            android:paddingStart="@dimen/space_m"
+                            android:paddingEnd="@dimen/space_m"
+                            android:textAppearance="@style/TextAppearance.HX.Body"
+                            android:textColor="@color/ink_primary"
+                            android:textColorHint="@color/ink_muted" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="@dimen/space_s"
+                            android:layout_marginEnd="@dimen/space_s"
+                            android:text="~"
+                            android:textAppearance="@style/TextAppearance.HX.Body"
+                            android:textColor="@color/ink_secondary" />
+
+                        <EditText
+                            android:id="@+id/taskFormIntervalMax"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_input"
+                            android:fontFeatureSettings="tnum"
+                            android:hint="最大"
+                            android:inputType="number"
+                            android:maxLines="1"
+                            android:minHeight="44dp"
+                            android:paddingStart="@dimen/space_m"
+                            android:paddingEnd="@dimen/space_m"
+                            android:textAppearance="@style/TextAppearance.HX.Body"
+                            android:textColor="@color/ink_primary"
+                            android:textColorHint="@color/ink_muted" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/taskFormRetryRow"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_s"
+                        android:background="@drawable/bg_row_clickable"
+                        android:gravity="center_vertical"
+                        android:minHeight="48dp"
+                        android:orientation="horizontal"
+                        android:paddingStart="@dimen/space_l"
+                        android:paddingEnd="@dimen/space_m">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="未接重呼策略"
+                            android:textAppearance="@style/TextAppearance.HX.Label"
+                            android:textColor="@color/ink_primary" />
+
+                        <TextView
+                            android:id="@+id/taskFormRetryValue"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="@dimen/space_s"
+                            android:layout_weight="1"
+                            android:ellipsize="end"
+                            android:gravity="end"
+                            android:maxLines="1"
+                            android:textAppearance="@style/TextAppearance.HX.Body"
+                            android:textColor="@color/ink_secondary" />
+
+                        <ImageView
+                            android:layout_width="16dp"
+                            android:layout_height="16dp"
+                            android:layout_marginStart="@dimen/space_xxs"
+                            android:contentDescription="@null"
+                            android:src="@drawable/ic_chevron_right"
+                            android:tint="@color/ink_muted" />
+                    </LinearLayout>
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- ================= 步骤 2：导入客户 ================= -->
+            <LinearLayout
+                android:id="@+id/taskPageImport"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_card"
+                    android:elevation="@dimen/card_elevation"
+                    android:orientation="vertical"
+                    android:padding="@dimen/space_l">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_segmented_container"
+                        android:orientation="horizontal"
+                        android:padding="4dp">
+
+                        <TextView
+                            android:id="@+id/taskImportTabCrm"
+                            android:layout_width="0dp"
+                            android:layout_height="44dp"
+                            android:layout_weight="1"
+                            android:gravity="center"
+                            android:text="客户库多选"
+                            android:textAppearance="@style/TextAppearance.HX.Label" />
+
+                        <TextView
+                            android:id="@+id/taskImportTabCsv"
+                            android:layout_width="0dp"
+                            android:layout_height="44dp"
+                            android:layout_weight="1"
+                            android:gravity="center"
+                            android:text="Excel/CSV"
+                            android:textAppearance="@style/TextAppearance.HX.Label" />
+
+                        <TextView
+                            android:id="@+id/taskImportTabManual"
+                            android:layout_width="0dp"
+                            android:layout_height="44dp"
+                            android:layout_weight="1"
+                            android:gravity="center"
+                            android:text="粘贴导入"
+                            android:textAppearance="@style/TextAppearance.HX.Label" />
+                    </LinearLayout>
+
+                    <!-- ① 客户库多选 -->
+                    <LinearLayout
+                        android:id="@+id/taskImportCrm"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_m"
+                        android:orientation="vertical">
+
+                        <EditText
+                            android:id="@+id/taskCrmSearch"
+                            android:layout_width="match_parent"
+                            android:layout_height="44dp"
+                            android:background="@drawable/bg_input"
+                            android:drawableStart="@drawable/ic_search"
+                            android:drawablePadding="6dp"
+                            android:drawableTint="@color/ink_muted"
+                            android:hint="搜索姓名、手机号或标签"
+                            android:imeOptions="actionSearch"
+                            android:inputType="text"
+                            android:maxLines="1"
+                            android:paddingStart="@dimen/space_m"
+                            android:paddingEnd="@dimen/space_m"
+                            android:textAppearance="@style/TextAppearance.HX.Body"
+                            android:textColor="@color/ink_primary"
+                            android:textColorHint="@color/ink_muted" />
+
+                        <androidx.recyclerview.widget.RecyclerView
+                            android:id="@+id/taskCrmList"
+                            android:layout_width="match_parent"
+                            android:layout_height="260dp"
+                            android:layout_marginTop="@dimen/space_s"
+                            android:nestedScrollingEnabled="true"
+                            android:overScrollMode="never" />
+
+                        <TextView
+                            android:id="@+id/taskCrmEmpty"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="@dimen/space_s"
+                            android:gravity="center"
+                            android:text="客户库暂无匹配客户"
+                            android:textAppearance="@style/TextAppearance.HX.Caption"
+                            android:textColor="@color/ink_muted"
+                            android:visibility="gone" />
+
+                        <com.huixin.outbound.ui.common.PagerBarView
+                            android:id="@+id/taskCrmPager"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content" />
+                    </LinearLayout>
+
+                    <!-- ② CSV 导入 -->
+                    <LinearLayout
+                        android:id="@+id/taskImportCsv"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_m"
+                        android:background="@drawable/bg_input"
+                        android:gravity="center_horizontal"
+                        android:orientation="vertical"
+                        android:padding="@dimen/space_l"
+                        android:visibility="gone">
+
+                        <ImageView
+                            android:layout_width="44dp"
+                            android:layout_height="44dp"
+                            android:contentDescription="@null"
+                            android:src="@drawable/ic_file_spreadsheet"
+                            android:tint="@color/brand_primary" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="@dimen/space_s"
+                            android:gravity="center"
+                            android:text="上传 CSV 客户名单"
+                            android:textAppearance="@style/TextAppearance.HX.Body"
+                            android:textColor="@color/ink_primary" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:gravity="center"
+                            android:text="表头需包含「姓名」与「手机号」，自动识别 UTF-8 / GBK 并去重"
+                            android:textAppearance="@style/TextAppearance.HX.Caption"
+                            android:textColor="@color/ink_secondary" />
+
+                        <TextView
+                            android:id="@+id/taskCsvPick"
+                            android:layout_width="wrap_content"
+                            android:layout_height="44dp"
+                            android:layout_marginTop="@dimen/space_m"
+                            android:background="@drawable/bg_btn_secondary"
+                            android:drawableStart="@drawable/ic_upload"
+                            android:drawablePadding="4dp"
+                            android:drawableTint="@color/brand_primary"
+                            android:gravity="center"
+                            android:minWidth="44dp"
+                            android:paddingStart="@dimen/space_l"
+                            android:paddingEnd="@dimen/space_l"
+                            android:text="选择文件"
+                            android:textAppearance="@style/TextAppearance.HX.Label"
+                            android:textColor="@color/brand_primary" />
+
+                        <TextView
+                            android:id="@+id/taskCsvResult"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="@dimen/space_s"
+                            android:fontFeatureSettings="tnum"
+                            android:gravity="center"
+                            android:textAppearance="@style/TextAppearance.HX.Caption"
+                            android:textColor="@color/ink_secondary" />
+                    </LinearLayout>
+
+                    <!-- ③ 粘贴导入 + 逐条手工录入 -->
+                    <LinearLayout
+                        android:id="@+id/taskImportManual"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_m"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
+                        <EditText
+                            android:id="@+id/taskPasteBox"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_input"
+                            android:gravity="top"
+                            android:hint="每行一位客户，例如：\n郑老板 13866778899 杭州\n13911223344"
+                            android:inputType="textMultiLine"
+                            android:minLines="4"
+                            android:padding="@dimen/space_m"
+                            android:textAppearance="@style/TextAppearance.HX.Body"
+                            android:textColor="@color/ink_primary"
+                            android:textColorHint="@color/ink_muted" />
+
+                        <TextView
+                            android:id="@+id/taskPasteParse"
+                            android:layout_width="match_parent"
+                            android:layout_height="44dp"
+                            android:layout_marginTop="@dimen/space_s"
+                            android:background="@drawable/bg_btn_primary"
+                            android:gravity="center"
+                            android:text="解析号码并加入队列"
+                            android:textAppearance="@style/TextAppearance.HX.Label"
+                            android:textColor="@color/ink_on_brand" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="@dimen/space_m"
+                            android:text="或逐条录入"
+                            android:textAppearance="@style/TextAppearance.HX.Label"
+                            android:textColor="@color/ink_secondary" />
+
+                        <EditText
+                            android:id="@+id/taskManualName"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_input"
+                            android:hint="客户姓名"
+                            android:inputType="text"
+                            android:maxLines="1"
+                            android:minHeight="44dp"
+                            android:paddingStart="@dimen/space_m"
+                            android:paddingEnd="@dimen/space_m"
+                            android:textAppearance="@style/TextAppearance.HX.Body"
+                            android:textColor="@color/ink_primary"
+                            android:textColorHint="@color/ink_muted" />
+
+                        <EditText
+                            android:id="@+id/taskManualPhone"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="@dimen/space_s"
+                            android:background="@drawable/bg_input"
+                            android:fontFeatureSettings="tnum"
+                            android:hint="手机号"
+                            android:inputType="phone"
+                            android:maxLines="1"
+                            android:minHeight="44dp"
+                            android:paddingStart="@dimen/space_m"
+                            android:paddingEnd="@dimen/space_m"
+                            android:textAppearance="@style/TextAppearance.HX.Body"
+                            android:textColor="@color/ink_primary"
+                            android:textColorHint="@color/ink_muted" />
+
+                        <TextView
+                            android:id="@+id/taskManualAdd"
+                            android:layout_width="match_parent"
+                            android:layout_height="44dp"
+                            android:layout_marginTop="@dimen/space_s"
+                            android:background="@drawable/bg_btn_secondary"
+                            android:drawableStart="@drawable/ic_user_plus"
+                            android:drawablePadding="4dp"
+                            android:drawableTint="@color/brand_primary"
+                            android:gravity="center"
+                            android:text="加入待导入名单"
+                            android:textAppearance="@style/TextAppearance.HX.Label"
+                            android:textColor="@color/brand_primary" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_s"
+                    android:background="@drawable/bg_card"
+                    android:elevation="@dimen/card_elevation"
+                    android:orientation="vertical"
+                    android:padding="@dimen/space_l">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="待加入队列"
+                            android:textAppearance="@style/TextAppearance.HX.Label"
+                            android:textColor="@color/ink_primary" />
+
+                        <TextView
+                            android:id="@+id/taskPendingCount"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFeatureSettings="tnum"
+                            android:textAppearance="@style/TextAppearance.HX.Label"
+                            android:textColor="@color/brand_primary" />
+
+                        <TextView
+                            android:id="@+id/taskPendingClear"
+                            android:layout_width="wrap_content"
+                            android:layout_height="44dp"
+                            android:layout_marginStart="@dimen/space_s"
+                            android:gravity="center"
+                            android:minWidth="44dp"
+                            android:paddingStart="@dimen/space_s"
+                            android:paddingEnd="@dimen/space_s"
+                            android:text="清空"
+                            android:textAppearance="@style/TextAppearance.HX.Label"
+                            android:textColor="@color/semantic_danger"
+                            android:visibility="gone" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/taskPendingSummary"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:fontFeatureSettings="tnum"
+                        android:textAppearance="@style/TextAppearance.HX.Caption"
+                        android:textColor="@color/ink_secondary" />
+
+                    <androidx.recyclerview.widget.RecyclerView
+                        android:id="@+id/taskPendingList"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_s"
+                        android:nestedScrollingEnabled="false"
+                        android:overScrollMode="never" />
+
+                    <TextView
+                        android:id="@+id/taskPendingEmpty"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_s"
+                        android:text="尚未选择客户：请从客户库勾选、导入 CSV 或手工录入"
+                        android:textAppearance="@style/TextAppearance.HX.Caption"
+                        android:textColor="@color/ink_muted" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/bg_surface"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/space_m"
+        android:paddingTop="@dimen/space_s"
+        android:paddingEnd="@dimen/space_m"
+        android:paddingBottom="@dimen/space_l">
+
+        <TextView
+            android:id="@+id/taskFormDelete"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:background="@drawable/bg_btn_danger_pill"
+            android:gravity="center"
+            android:minWidth="44dp"
+            android:paddingStart="@dimen/space_l"
+            android:paddingEnd="@dimen/space_l"
+            android:text="删除"
+            android:textAppearance="@style/TextAppearance.HX.Label"
+            android:textColor="@color/semantic_danger"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/taskFormPrev"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:background="@drawable/bg_btn_neutral_pill"
+            android:drawableStart="@drawable/ic_arrow_left"
+            android:drawablePadding="4dp"
+            android:drawableTint="@color/neutral_action_text"
+            android:gravity="center"
+            android:minWidth="44dp"
+            android:paddingStart="@dimen/space_l"
+            android:paddingEnd="@dimen/space_l"
+            android:text="上一步"
+            android:textAppearance="@style/TextAppearance.HX.Label"
+            android:textColor="@color/neutral_action_text"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/taskFormNext"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_btn_primary_pill"
+            android:drawableEnd="@drawable/ic_arrow_right"
+            android:drawablePadding="4dp"
+            android:drawableTint="@color/ink_on_brand"
+            android:gravity="center"
+            android:text="下一步：导入客户"
+            android:textAppearance="@style/TextAppearance.HX.Label"
+            android:textColor="@color/ink_on_brand" />
+
+        <TextView
+            android:id="@+id/taskFormSave"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_marginStart="@dimen/space_s"
+            android:layout_weight="1"
+            android:background="@drawable/bg_btn_primary_pill"
+            android:gravity="center"
+            android:text="保存任务"
+            android:textAppearance="@style/TextAppearance.HX.Label"
+            android:textColor="@color/ink_on_brand"
+            android:visibility="gone" />
+    </LinearLayout>
+
+</LinearLayout>

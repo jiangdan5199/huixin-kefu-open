@@ -1,0 +1,245 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/agentPageBasic"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_card"
+        android:elevation="@dimen/card_elevation"
+        android:orientation="vertical"
+        android:padding="@dimen/space_m">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/agentAvatarPreview"
+                android:layout_width="64dp"
+                android:layout_height="64dp"
+                android:background="@drawable/bg_avatar_ring"
+                android:contentDescription="当前头像"
+                android:scaleType="centerCrop"
+                android:src="@drawable/ic_avatar_placeholder" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/space_m"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="智能体头像"
+                    android:textAppearance="@style/TextAppearance.HX.Body"
+                    android:textColor="@color/ink_primary" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_xs"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/agentAvatarUpload"
+                        android:layout_width="wrap_content"
+                        android:layout_height="44dp"
+                        android:background="@drawable/bg_action_blue"
+                        android:drawableStart="@drawable/ic_upload"
+                        android:drawablePadding="4dp"
+                        android:drawableTint="@color/brand_primary"
+                        android:gravity="center"
+                        android:minWidth="44dp"
+                        android:paddingStart="@dimen/space_m"
+                        android:paddingEnd="@dimen/space_m"
+                        android:text="上传头像"
+                        android:textAppearance="@style/TextAppearance.HX.Label"
+                        android:textColor="@color/brand_primary" />
+
+                    <TextView
+                        android:id="@+id/agentAvatarReset"
+                        android:layout_width="wrap_content"
+                        android:layout_height="44dp"
+                        android:layout_marginStart="@dimen/space_xs"
+                        android:background="@drawable/bg_action_neutral"
+                        android:gravity="center"
+                        android:minWidth="44dp"
+                        android:paddingStart="@dimen/space_m"
+                        android:paddingEnd="@dimen/space_m"
+                        android:text="恢复默认"
+                        android:textAppearance="@style/TextAppearance.HX.Label"
+                        android:textColor="@color/neutral_action_text" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_s"
+            android:text="选择系统默认头像"
+            android:textAppearance="@style/TextAppearance.HX.Caption"
+            android:textColor="@color/ink_secondary" />
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/agentAvatarList"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_xs"
+            android:nestedScrollingEnabled="false"
+            android:overScrollMode="never" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/space_s"
+        android:background="@drawable/bg_card"
+        android:elevation="@dimen/card_elevation"
+        android:orientation="vertical"
+        android:padding="@dimen/space_m">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="智能体名称"
+            android:textAppearance="@style/TextAppearance.HX.Label"
+            android:textColor="@color/ink_primary" />
+
+        <EditText
+            android:id="@+id/agentName"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_xxs"
+            android:background="@drawable/bg_input"
+            android:hint="例如：林悦 · 招商邀约顾问"
+            android:inputType="text"
+            android:maxLines="1"
+            android:minHeight="44dp"
+            android:paddingStart="@dimen/space_m"
+            android:paddingEnd="@dimen/space_m"
+            android:textAppearance="@style/TextAppearance.HX.Body"
+            android:textColor="@color/ink_primary"
+            android:textColorHint="@color/ink_muted" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_s"
+            android:text="简称"
+            android:textAppearance="@style/TextAppearance.HX.Label"
+            android:textColor="@color/ink_primary" />
+
+        <EditText
+            android:id="@+id/agentShortName"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_xxs"
+            android:background="@drawable/bg_input"
+            android:hint="通话中展示的短称呼，例如：林悦"
+            android:inputType="text"
+            android:maxLines="1"
+            android:minHeight="44dp"
+            android:paddingStart="@dimen/space_m"
+            android:paddingEnd="@dimen/space_m"
+            android:textAppearance="@style/TextAppearance.HX.Body"
+            android:textColor="@color/ink_primary"
+            android:textColorHint="@color/ink_muted" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_s"
+            android:text="业务场景"
+            android:textAppearance="@style/TextAppearance.HX.Label"
+            android:textColor="@color/ink_primary" />
+
+        <EditText
+            android:id="@+id/agentScenario"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_xxs"
+            android:background="@drawable/bg_input"
+            android:hint="例如：客户回访 / 意向初筛"
+            android:inputType="text"
+            android:maxLines="1"
+            android:minHeight="44dp"
+            android:paddingStart="@dimen/space_m"
+            android:paddingEnd="@dimen/space_m"
+            android:textAppearance="@style/TextAppearance.HX.Body"
+            android:textColor="@color/ink_primary"
+            android:textColorHint="@color/ink_muted" />
+
+        <LinearLayout
+            android:id="@+id/agentRoleRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_s"
+            android:background="@drawable/bg_row_clickable"
+            android:gravity="center_vertical"
+            android:minHeight="44dp"
+            android:orientation="horizontal"
+            android:paddingStart="@dimen/space_m"
+            android:paddingEnd="@dimen/space_s">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="客户角色"
+                android:textAppearance="@style/TextAppearance.HX.Label"
+                android:textColor="@color/ink_primary" />
+
+            <TextView
+                android:id="@+id/agentRoleValue"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/space_s"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:gravity="end"
+                android:maxLines="1"
+                android:textAppearance="@style/TextAppearance.HX.Body"
+                android:textColor="@color/brand_primary" />
+
+            <ImageView
+                android:layout_width="16dp"
+                android:layout_height="16dp"
+                android:layout_marginStart="@dimen/space_xxs"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_chevron_right"
+                android:tint="@color/ink_muted" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_s"
+            android:gravity="center_vertical"
+            android:minHeight="44dp"
+            android:orientation="horizontal"
+            android:paddingStart="@dimen/space_m"
+            android:paddingEnd="@dimen/space_s">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="启用该智能体"
+                android:textAppearance="@style/TextAppearance.HX.Label"
+                android:textColor="@color/ink_primary" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/agentEnabledSwitch"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

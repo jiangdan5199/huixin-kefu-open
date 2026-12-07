@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginBottom="8dp"
+    android:background="@drawable/bg_callback_item"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/stageIndex"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:background="@drawable/bg_circle_brand"
+            android:fontFeatureSettings="tnum"
+            android:gravity="center"
+            android:textColor="@color/ink_on_brand"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/stageName"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textAppearance="@style/TextAppearance.HX.Body"
+            android:textColor="@color/ink_primary"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/stageSlots"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_chip_brand"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:maxWidth="110dp"
+            android:paddingStart="6dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="6dp"
+            android:paddingBottom="2dp"
+            android:textColor="@color/brand_primary"
+            android:textSize="10sp" />
+
+        <ImageView
+            android:id="@+id/stageUp"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_action_neutral"
+            android:contentDescription="上移"
+            android:padding="8dp"
+            android:src="@drawable/ic_arrow_up"
+            android:tint="@color/ink_secondary" />
+
+        <ImageView
+            android:id="@+id/stageDown"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginStart="4dp"
+            android:background="@drawable/bg_action_neutral"
+            android:contentDescription="下移"
+            android:padding="8dp"
+            android:src="@drawable/ic_arrow_down"
+            android:tint="@color/ink_secondary" />
+
+        <ImageView
+            android:id="@+id/stageEdit"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginStart="4dp"
+            android:background="@drawable/bg_action_blue"
+            android:contentDescription="修改"
+            android:padding="8dp"
+            android:src="@drawable/ic_pencil"
+            android:tint="@color/brand_primary" />
+
+        <ImageView
+            android:id="@+id/stageDelete"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginStart="4dp"
+            android:background="@drawable/bg_action_danger"
+            android:contentDescription="删除"
+            android:padding="8dp"
+            android:src="@drawable/ic_trash_2"
+            android:tint="@color/semantic_danger" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/stagePrompt"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:ellipsize="end"
+        android:maxLines="2"
+        android:textColor="@color/ink_secondary"
+        android:textSize="11sp" />
+
+    <TextView
+        android:id="@+id/stageCondition"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textColor="@color/ink_muted"
+        android:textSize="10sp" />
+
+</LinearLayout>

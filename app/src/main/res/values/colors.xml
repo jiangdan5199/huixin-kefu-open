@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 画布与卡片 -->
+    <color name="bg_canvas">#F2F4F8</color>
+    <color name="bg_header_wash_top">#E5F0FF</color>
+    <color name="bg_header_wash_mid">#EEF4FC</color>
+    <color name="bg_surface">#FFFFFF</color>
+    <color name="bg_input">#F2F4F8</color>
+    <color name="divider_soft">#F0F2F5</color>
+
+    <!-- 品牌与语义色 -->
+    <color name="brand_primary">#1677FF</color>
+    <color name="brand_primary_light">#2E8EFF</color>
+    <color name="brand_tint">#EDF4FF</color>
+    <color name="brand_tint_pressed">#DCEAFF</color>
+    <color name="semantic_green">#00B578</color>
+    <color name="semantic_green_tint">#E8F8F2</color>
+    <color name="semantic_orange">#FF6026</color>
+    <color name="semantic_orange_tint">#FFF2EC</color>
+    <color name="semantic_amber">#D97706</color>
+    <color name="semantic_amber_tint">#FEF7E6</color>
+    <color name="semantic_danger">#E54826</color>
+    <color name="semantic_danger_tint">#FFF1EE</color>
+
+    <!-- 三级文字阶梯 -->
+    <color name="ink_primary">#111827</color>
+    <color name="ink_secondary">#4B5563</color>
+    <color name="ink_muted">#9CA3AF</color>
+    <color name="ink_on_brand">#FFFFFF</color>
+
+    <!-- 常用中性色 -->
+    <color name="neutral_action_bg">#F3F5F8</color>
+    <color name="neutral_action_pressed">#E7EBF2</color>
+    <color name="neutral_action_text">#374151</color>
+    <color name="nav_idle">#8C95A6</color>
+    <color name="scrim">#73111827</color>
+    <color name="ripple_brand">#1F1677FF</color>
+
+    <!-- 客户意向等级徽标（与设计稿一致：A 橙红 / B 琥珀 / C 品牌蓝 / D 中性灰） -->
+    <color name="intent_a_bg">#FFF2EC</color>
+    <color name="intent_a_text">#FF5722</color>
+    <color name="intent_b_bg">#FEF7E6</color>
+    <color name="intent_b_text">#D97706</color>
+    <color name="intent_c_bg">#EDF4FF</color>
+    <color name="intent_c_text">#1677FF</color>
+    <color name="intent_d_bg">#F3F4F6</color>
+    <color name="intent_d_text">#6B7280</color>
+</resources>

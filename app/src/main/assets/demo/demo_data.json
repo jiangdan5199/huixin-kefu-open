@@ -1,0 +1,751 @@
+{
+  "_readme": "演示数据：仅用于界面与链路自检，全部条目带「演示」标识，号码为虚拟固话，可通过「系统配置 → 演示数据」一键写入与清除。",
+  "agent": {
+    "name": "【演示】周晴 · 续费回访顾问",
+    "shortName": "周晴",
+    "avatar": "avatar_zhou_qing",
+    "scenario": "老客续费 / 满意度回访",
+    "voiceId": "亲切客服·周晴",
+    "dialect": "普通话",
+    "bgAudio": "客服中心轻人声",
+    "bgVolume": 15,
+    "customerRole": "近30天已下单的VIP复购客户",
+    "openingText": "您好，我是周晴，这边是慧欣客服中心。看到您上个月在我们平台有一笔订单，今天想用一分钟回访一下使用体验，您现在方便吗？",
+    "interruptLevel": "中",
+    "whisperPresets": [
+      "客户提到价格时，先共情再报出老客专属续费折扣，不要主动降价。",
+      "客户抱怨体验时，先道歉并记录问题，承诺 24 小时内由专员回电，不要现场承诺补偿。",
+      "客户同意续费时，当场核对续费周期与发票抬头，播报完毕再挂断。"
+    ],
+    "stages": [
+      {
+        "sortOrder": 0,
+        "stageName": "身份确认",
+        "targetSlots": "客户称呼,是否方便通话",
+        "advanceCondition": "客户确认是本人并同意继续沟通",
+        "stagePrompt": "自报家门并说明是订单回访，用一句话确认客户现在是否方便接听；若客户在忙，立即致歉并约定回拨时间。"
+      },
+      {
+        "sortOrder": 1,
+        "stageName": "体验回访",
+        "targetSlots": "使用满意度,主要问题",
+        "advanceCondition": "客户说出满意度或具体问题",
+        "stagePrompt": "用两个开放式问题了解使用感受与遇到的问题，只做记录与共情，不在本阶段解释政策。"
+      },
+      {
+        "sortOrder": 2,
+        "stageName": "续费方案",
+        "targetSlots": "核心关切,续费周期",
+        "advanceCondition": "客户对续费方案表示认可或提出具体疑问",
+        "stagePrompt": "结合知识库的老客续费政策说明折扣与权益，客户问细节时只引用知识库内容，未覆盖的由专员微信确认。"
+      },
+      {
+        "sortOrder": 3,
+        "stageName": "收口预约",
+        "targetSlots": "下一步动作,方便联系时间",
+        "advanceCondition": "客户同意续费或约定专员回电时间",
+        "stagePrompt": "给出明确的下一步动作：确认续费、预约专员回电或发送方案；确认后礼貌收尾并复述关键信息。"
+      }
+    ],
+    "intents": [
+      {
+        "intentName": "价格异议",
+        "triggerExamples": "太贵了,能便宜点吗,折扣多少,预算不够",
+        "actionType": "RETURN_STAGE",
+        "targetStageSortOrder": -1,
+        "responsePrompt": "先共情客户的预算顾虑，再引用知识库中的老客续费折扣说明投入产出；安抚完毕保持当前阶段不变。",
+        "enabled": true
+      },
+      {
+        "intentName": "要求加微信",
+        "triggerExamples": "加个微信,发我方案,微信号多少",
+        "actionType": "JUMP_STAGE",
+        "targetStageSortOrder": 3,
+        "responsePrompt": "顺势确认客户要加微信，直接进入收口预约阶段，核对微信号并承诺发送续费方案。",
+        "enabled": true
+      },
+      {
+        "intentName": "开车/开会",
+        "triggerExamples": "在开车,不方便,在开会,稍后再说",
+        "actionType": "CALLBACK_HANGUP",
+        "targetStageSortOrder": -1,
+        "responsePrompt": "立即轻声道歉并停止回访，用一句话确认方便回拨的时间段，播报完毕写入回拨提醒并挂断。",
+        "enabled": true
+      },
+      {
+        "intentName": "明确拒绝",
+        "triggerExamples": "不需要了,别打了,没兴趣,已经换了",
+        "actionType": "REJECT_HANGUP",
+        "targetStageSortOrder": -1,
+        "responsePrompt": "不辩解不纠缠，礼貌致歉并祝对方生活愉快，播报完毕直接挂断并将客户标记为 D 类。",
+        "enabled": true
+      }
+    ]
+  },
+  "customers": [
+    {
+      "name": "陈建国",
+      "phone": "01000000001",
+      "intentGrade": "A",
+      "followStatus": "待加微信",
+      "tag": "演示·官网留资",
+      "customVars": {"城市": "杭州", "预算": "40-50万", "来源": "官网留资"},
+      "notes": [
+        {"text": "已确认杭州余杭铺面 60 平米，预算 45 万左右，要求本周内拿到测算表。", "hoursAgo": 3},
+        {"text": "首次拨打无人接听，2 小时后重呼接通。", "hoursAgo": 50}
+      ],
+      "lastCallHoursAgo": 2
+    },
+    {
+      "name": "李婉清",
+      "phone": "01000000002",
+      "intentGrade": "A",
+      "followStatus": "已约面谈",
+      "tag": "演示·展会名单",
+      "customVars": {"城市": "苏州", "预算": "30-40万", "来源": "展会名单"},
+      "notes": [
+        {"text": "已约定周六下午到苏州门店面谈，需要提前准备区域政策与回本测算。", "hoursAgo": 20},
+        {"text": "客户主动询问加盟费构成与补贴政策。", "hoursAgo": 44}
+      ],
+      "lastCallHoursAgo": 1
+    },
+    {
+      "name": "王志强",
+      "phone": "01000000003",
+      "intentGrade": "B",
+      "followStatus": "跟进中",
+      "tag": "演示·老客转介绍",
+      "customVars": {"城市": "宁波", "预算": "20-30万", "来源": "老客转介绍"},
+      "notes": [
+        {"text": "有餐饮经验但暂无铺面，关注回本周期，需要发送选址建议。", "hoursAgo": 5}
+      ],
+      "lastCallHoursAgo": 4
+    },
+    {
+      "name": "赵敏",
+      "phone": "01000000004",
+      "intentGrade": "B",
+      "followStatus": "待发资料",
+      "tag": "演示·官网留资",
+      "customVars": {"城市": "南京", "预算": "30-40万", "来源": "官网留资"},
+      "notes": [
+        {"text": "两次拨打均无人接听，已留言请客户回电。", "hoursAgo": 6}
+      ],
+      "lastCallHoursAgo": 3
+    },
+    {
+      "name": "刘海涛",
+      "phone": "01000000005",
+      "intentGrade": "C",
+      "followStatus": "待回访",
+      "tag": "演示·线上广告",
+      "customVars": {"城市": "合肥", "预算": "10-20万", "来源": "线上广告"},
+      "notes": [
+        {"text": "预算偏低，暂时观望，建议下月回访一次。", "hoursAgo": 28}
+      ],
+      "lastCallHoursAgo": 27
+    },
+    {
+      "name": "孙丽华",
+      "phone": "01000000006",
+      "intentGrade": "C",
+      "followStatus": "已触达",
+      "tag": "演示·线上广告",
+      "customVars": {"城市": "无锡", "预算": "20-30万", "来源": "线上广告"},
+      "notes": [
+        {"text": "已发送资料，客户表示先内部讨论。", "hoursAgo": 30}
+      ],
+      "lastCallHoursAgo": 29
+    },
+    {
+      "name": "周文博",
+      "phone": "01000000007",
+      "intentGrade": "D",
+      "followStatus": "无效号码",
+      "tag": "演示·线上广告",
+      "customVars": {"城市": "常州", "来源": "线上广告"},
+      "notes": [
+        {"text": "号码为空号，已从外呼名单剔除。", "hoursAgo": 52}
+      ],
+      "lastCallHoursAgo": 0
+    },
+    {
+      "name": "吴天宇",
+      "phone": "01000000008",
+      "intentGrade": "B",
+      "followStatus": "待跟进",
+      "tag": "演示·展会名单",
+      "customVars": {"城市": "温州", "预算": "40-50万", "来源": "展会名单"},
+      "notes": [
+        {"text": "展会现场留资，尚未拨打。", "hoursAgo": 70}
+      ],
+      "lastCallHoursAgo": 0
+    },
+    {
+      "name": "郑雪梅",
+      "phone": "01000000009",
+      "intentGrade": "A",
+      "followStatus": "待加微信",
+      "tag": "演示·老客转介绍",
+      "customVars": {"城市": "杭州", "预算": "50万以上", "来源": "老客转介绍"},
+      "notes": [
+        {"text": "明确要求加微信接收报价单，已核对微信号。", "hoursAgo": 2}
+      ],
+      "lastCallHoursAgo": 1
+    },
+    {
+      "name": "冯建平",
+      "phone": "01000000010",
+      "intentGrade": "C",
+      "followStatus": "跟进中",
+      "tag": "演示·官网留资",
+      "customVars": {"城市": "嘉兴", "预算": "20-30万", "来源": "官网留资"},
+      "notes": [
+        {"text": "在对比两家品牌，需要竞品对比资料。", "hoursAgo": 40}
+      ],
+      "lastCallHoursAgo": 0
+    },
+    {
+      "name": "陈思远",
+      "phone": "01000000011",
+      "intentGrade": "D",
+      "followStatus": "已触达",
+      "tag": "演示·线上广告",
+      "customVars": {"城市": "绍兴", "来源": "线上广告"},
+      "notes": [
+        {"text": "明确表示不需要，态度较激动，已标记 D 类不再拨打。", "hoursAgo": 46}
+      ],
+      "lastCallHoursAgo": 45
+    },
+    {
+      "name": "林嘉怡",
+      "phone": "01000000012",
+      "intentGrade": "B",
+      "followStatus": "待回访",
+      "tag": "演示·展会名单",
+      "customVars": {"城市": "上海", "预算": "40-50万", "来源": "展会名单"},
+      "notes": [
+        {"text": "客户在开车，已约定明天下午回拨。", "hoursAgo": 18}
+      ],
+      "lastCallHoursAgo": 17
+    }
+  ],
+  "tasks": [
+    {
+      "name": "【演示】杭州区域招商邀约",
+      "agentRef": "default",
+      "status": "PAUSED",
+      "scheduleWindow": "09:00-12:00 / 14:00-18:30",
+      "intervalMinSec": 20,
+      "intervalMaxSec": 40,
+      "retryPolicy": "未接通 2 小时后重呼 1 次",
+      "note": "演示任务：验证队列、计数与暂停态展示，请勿真实拨打。",
+      "queue": [
+        {"customer": 0, "callStatus": "CONNECTED", "retryCount": 1},
+        {"customer": 1, "callStatus": "CONNECTED", "retryCount": 0},
+        {"customer": 2, "callStatus": "CONNECTED", "retryCount": 0},
+        {"customer": 3, "callStatus": "MISSED", "retryCount": 1},
+        {"customer": 7, "callStatus": "PENDING", "retryCount": 0},
+        {"customer": 8, "callStatus": "CONNECTED", "retryCount": 0},
+        {"customer": 9, "callStatus": "PENDING", "retryCount": 0}
+      ]
+    },
+    {
+      "name": "【演示】老客续费回访",
+      "agentRef": "demo",
+      "status": "PAUSED",
+      "scheduleWindow": "10:00-19:00",
+      "intervalMinSec": 15,
+      "intervalMaxSec": 30,
+      "retryPolicy": "未接通 1 小时后重呼 1 次",
+      "note": "演示任务：验证智能体与任务绑定关系。",
+      "queue": [
+        {"customer": 4, "callStatus": "CONNECTED", "retryCount": 0},
+        {"customer": 5, "callStatus": "PENDING", "retryCount": 1, "nextRetryHours": 2},
+        {"customer": 10, "callStatus": "CONNECTED", "retryCount": 0},
+        {"customer": 6, "callStatus": "SKIPPED", "retryCount": 0}
+      ]
+    },
+    {
+      "name": "【演示】展会名单首呼",
+      "agentRef": "default",
+      "status": "DONE",
+      "scheduleWindow": "09:00-12:00",
+      "intervalMinSec": 30,
+      "intervalMaxSec": 60,
+      "retryPolicy": "不重呼",
+      "note": "演示任务：已完成态，用于验证进度 100% 与筛选。",
+      "queue": [
+        {"customer": 1, "callStatus": "CONNECTED", "retryCount": 0},
+        {"customer": 2, "callStatus": "CONNECTED", "retryCount": 0},
+        {"customer": 11, "callStatus": "CONNECTED", "retryCount": 0},
+        {"customer": 6, "callStatus": "SKIPPED", "retryCount": 0}
+      ]
+    }
+  ],
+  "records": [
+    {
+      "customer": 0,
+      "agentRef": "default",
+      "attempts": [
+        {
+          "dayOffset": 2,
+          "hour": 10,
+          "minute": 12,
+          "status": "MISSED",
+          "durationSec": 0,
+          "missReason": "无人接听",
+          "note": "首次拨打，响铃 28 秒无人接听",
+          "transcript": []
+        },
+        {
+          "dayOffset": 1,
+          "hour": 15,
+          "minute": 40,
+          "status": "CONNECTED",
+          "durationSec": 186,
+          "note": "二次重呼接通，完成需求摸底",
+          "intentGrade": "B",
+          "intentScore": 72,
+          "intentReason": "确认杭州余杭有铺面、预算 45 万，但对回本周期仍有顾虑",
+          "summary": "客户在杭州余杭有 60 平米铺面，预算 45 万，关注回本周期，要求先看测算表。",
+          "dims": [
+            {"label": "需求明确度", "score": 80},
+            {"label": "预算匹配度", "score": 76},
+            {"label": "决策时机", "score": 62},
+            {"label": "情绪积极度", "score": 70}
+          ],
+          "slots": {
+            "所在城市": "杭州",
+            "开店预算": "45万",
+            "铺面情况": "余杭60平米",
+            "核心关切": "回本周期"
+          },
+          "transcript": [
+            {"role": "ai", "text": "您好，我是林悦，之前您在我们官网留过加盟咨询的信息。今天想用两分钟跟您确认几个开店的小问题，您现在方便接电话吗？", "startMs": 0, "marker": ""},
+            {"role": "customer", "text": "方便，你说。", "startMs": 8200, "marker": ""},
+            {"role": "ai", "text": "您目前是在杭州哪个区看铺面，大概多少平米呢？", "startMs": 10500, "marker": ""},
+            {"role": "customer", "text": "余杭这边，六十平米左右，租金还不便宜。", "startMs": 15800, "marker": ""},
+            {"role": "ai", "text": "明白，那您计划投入的预算大概在什么区间？", "startMs": 21000, "marker": ""},
+            {"role": "customer", "text": "四十五万左右吧，太高了我也拿不出来。", "startMs": 25600, "marker": "price"},
+            {"role": "ai", "text": "好的，费用这块我稍后把构成明细一起发您。您最担心的是回本周期对吗？", "startMs": 31000, "marker": ""},
+            {"role": "customer", "text": "对，主要看多久能回本。", "startMs": 36500, "marker": "objection"},
+            {"role": "ai", "text": "这个我按您所在城市单独测算，稍后让区域经理把测算表发您微信。", "startMs": 41000, "marker": "kb_hit"},
+            {"role": "customer", "text": "行，那你发我看看。", "startMs": 47000, "marker": ""}
+          ]
+        },
+        {
+          "dayOffset": 0,
+          "hour": 9,
+          "minute": 35,
+          "status": "CONNECTED",
+          "durationSec": 242,
+          "note": "三次拨打，客户主动要求加微信",
+          "intentGrade": "A",
+          "intentScore": 93,
+          "intentReason": "已确认铺面与预算，主动要求加微信接收测算表并询问补贴政策",
+          "summary": "客户确认余杭铺面与 45 万预算，同意加微信接收测算表，要求本周内安排区域经理对接。",
+          "dims": [
+            {"label": "需求明确度", "score": 96},
+            {"label": "预算匹配度", "score": 92},
+            {"label": "决策时机", "score": 90},
+            {"label": "情绪积极度", "score": 94}
+          ],
+          "slots": {
+            "所在城市": "杭州",
+            "开店预算": "45万",
+            "铺面情况": "余杭60平米已签意向",
+            "核心关切": "合作费与补贴",
+            "下一步动作": "加微信发测算表"
+          },
+          "transcript": [
+            {"role": "ai", "text": "陈先生您好，我是林悦，上次跟您聊过余杭铺面的事，今天把测算表准备好了，您方便看一下吗？", "startMs": 0, "marker": ""},
+            {"role": "customer", "text": "方便，你直接说吧。", "startMs": 7600, "marker": ""},
+            {"role": "ai", "text": "按您六十平米的铺面和杭州的政策，合作费里包含选址评估、装修指导与开业培训。", "startMs": 11200, "marker": "kb_hit"},
+            {"role": "customer", "text": "那加盟费一共多少钱？", "startMs": 18400, "marker": "price"},
+            {"role": "ai", "text": "具体金额跟城市和面积有关，我按您的条件算完发您，避免报错数字。", "startMs": 23000, "marker": ""},
+            {"role": "customer", "text": "行，那你加我微信发我，我看完再定。", "startMs": 29500, "marker": "high_intent"},
+            {"role": "ai", "text": "好的，您的微信号是手机号吗？我让区域经理今天加您。", "startMs": 35000, "marker": ""},
+            {"role": "customer", "text": "对，就是这个号。", "startMs": 40200, "marker": "high_intent"},
+            {"role": "ai", "text": "收到，我复述一下：杭州余杭、六十平米、预算四十五万，今天加微信发测算表。", "startMs": 44000, "marker": ""},
+            {"role": "customer", "text": "没问题。", "startMs": 52000, "marker": ""}
+          ]
+        }
+      ]
+    },
+    {
+      "customer": 1,
+      "agentRef": "default",
+      "attempts": [
+        {
+          "dayOffset": 1,
+          "hour": 11,
+          "minute": 8,
+          "status": "CONNECTED",
+          "durationSec": 165,
+          "intentGrade": "A",
+          "intentScore": 88,
+          "intentReason": "主动询问加盟费构成与补贴政策，同意进一步沟通",
+          "summary": "客户在苏州已有铺面，重点关注加盟费构成与城市补贴，同意接收政策文件。",
+          "dims": [
+            {"label": "需求明确度", "score": 90},
+            {"label": "预算匹配度", "score": 86},
+            {"label": "决策时机", "score": 84},
+            {"label": "情绪积极度", "score": 92}
+          ],
+          "slots": {
+            "所在城市": "苏州",
+            "开店预算": "35万",
+            "核心关切": "加盟费构成与补贴"
+          },
+          "transcript": [
+            {"role": "ai", "text": "李女士您好，我是林悦，看到您在展会上留了咨询信息，想跟您确认几个开店的小问题。", "startMs": 0, "marker": ""},
+            {"role": "customer", "text": "可以的，我正好想了解你们加盟费怎么算。", "startMs": 9000, "marker": "price"},
+            {"role": "ai", "text": "费用主要包含品牌使用、选址评估、装修指导和开业培训四块，具体按城市政策浮动。", "startMs": 14500, "marker": "kb_hit"},
+            {"role": "customer", "text": "苏州这边有补贴吗？", "startMs": 21000, "marker": "kb_hit"},
+            {"role": "ai", "text": "苏州的区域政策我让区域经理把文件发您，避免我口头说错。", "startMs": 25500, "marker": ""},
+            {"role": "customer", "text": "好，那你发我。", "startMs": 31000, "marker": "high_intent"}
+          ]
+        },
+        {
+          "dayOffset": 0,
+          "hour": 10,
+          "minute": 2,
+          "status": "CONNECTED",
+          "durationSec": 208,
+          "note": "确认面谈时间",
+          "intentGrade": "A",
+          "intentScore": 91,
+          "intentReason": "已约定周六下午到苏州门店面谈，决策时机明确",
+          "summary": "客户确认周六下午到苏州门店面谈，需要提前准备区域政策与回本测算。",
+          "dims": [
+            {"label": "需求明确度", "score": 94},
+            {"label": "预算匹配度", "score": 88},
+            {"label": "决策时机", "score": 92},
+            {"label": "情绪积极度", "score": 90}
+          ],
+          "slots": {
+            "所在城市": "苏州",
+            "开店预算": "35万",
+            "下一步动作": "周六下午门店面谈"
+          },
+          "transcript": [
+            {"role": "ai", "text": "李女士您好，我是林悦，政策文件已经发您了，想问下您看完有什么疑问。", "startMs": 0, "marker": ""},
+            {"role": "customer", "text": "看完了，我想去你们苏州门店实际看看。", "startMs": 8400, "marker": "high_intent"},
+            {"role": "ai", "text": "太好了，您看周六下午方便吗？我帮您约区域经理在门店接待。", "startMs": 14000, "marker": ""},
+            {"role": "customer", "text": "周六下午两点可以。", "startMs": 19500, "marker": "high_intent"},
+            {"role": "ai", "text": "好的，我复述一下：周六下午两点，苏州门店，区域经理接待。", "startMs": 24000, "marker": ""},
+            {"role": "customer", "text": "对，到时候联系。", "startMs": 30000, "marker": ""}
+          ]
+        }
+      ]
+    },
+    {
+      "customer": 2,
+      "agentRef": "default",
+      "attempts": [
+        {
+          "dayOffset": 0,
+          "hour": 9,
+          "minute": 50,
+          "status": "CONNECTED",
+          "durationSec": 152,
+          "intentGrade": "B",
+          "intentScore": 68,
+          "intentReason": "有餐饮经验但暂无铺面，关注回本周期，需进一步跟进",
+          "summary": "客户有三年餐饮经验，暂无铺面，关注回本周期，要求发送选址建议。",
+          "dims": [
+            {"label": "需求明确度", "score": 72},
+            {"label": "预算匹配度", "score": 70},
+            {"label": "决策时机", "score": 58},
+            {"label": "情绪积极度", "score": 72}
+          ],
+          "slots": {
+            "所在城市": "宁波",
+            "开店预算": "25万",
+            "创业经验": "3年餐饮",
+            "核心关切": "回本周期与选址"
+          },
+          "transcript": [
+            {"role": "ai", "text": "王先生您好，我是林悦，您朋友在我们这边做过加盟，今天想跟您聊两句。", "startMs": 0, "marker": ""},
+            {"role": "customer", "text": "嗯，我自己做餐饮三年了，想换个品牌。", "startMs": 8800, "marker": ""},
+            {"role": "ai", "text": "那您现在有看好的铺面吗？", "startMs": 13000, "marker": ""},
+            {"role": "customer", "text": "还没有，铺面不好找。", "startMs": 17500, "marker": "objection"},
+            {"role": "ai", "text": "选址我们有评估团队，可以按您的预算给建议。", "startMs": 22000, "marker": "kb_hit"},
+            {"role": "customer", "text": "那你们回本大概多久？", "startMs": 28000, "marker": "price"},
+            {"role": "ai", "text": "按宁波的门店数据，一般五到七个月，具体要看选址和客流。", "startMs": 32500, "marker": "kb_hit"},
+            {"role": "customer", "text": "行，你把选址建议发我看看。", "startMs": 39000, "marker": ""}
+          ]
+        }
+      ]
+    },
+    {
+      "customer": 3,
+      "agentRef": "default",
+      "attempts": [
+        {
+          "dayOffset": 0,
+          "hour": 9,
+          "minute": 15,
+          "status": "MISSED",
+          "durationSec": 0,
+          "missReason": "无人接听",
+          "note": "首次拨打",
+          "transcript": []
+        },
+        {
+          "dayOffset": 0,
+          "hour": 10,
+          "minute": 20,
+          "status": "MISSED",
+          "durationSec": 0,
+          "missReason": "用户正忙",
+          "note": "按重呼策略 2 小时后重呼，仍未接通",
+          "transcript": []
+        }
+      ]
+    },
+    {
+      "customer": 4,
+      "agentRef": "demo",
+      "attempts": [
+        {
+          "dayOffset": 1,
+          "hour": 16,
+          "minute": 25,
+          "status": "CONNECTED",
+          "durationSec": 138,
+          "intentGrade": "C",
+          "intentScore": 45,
+          "intentReason": "预算明显偏低，近期无明确开店计划",
+          "summary": "客户预算十万左右，暂时观望，建议下月回访一次。",
+          "dims": [
+            {"label": "需求明确度", "score": 48},
+            {"label": "预算匹配度", "score": 35},
+            {"label": "决策时机", "score": 40},
+            {"label": "情绪积极度", "score": 58}
+          ],
+          "slots": {
+            "所在城市": "合肥",
+            "开店预算": "12万",
+            "核心关切": "投入门槛"
+          },
+          "transcript": [
+            {"role": "ai", "text": "刘先生您好，我是周晴，这边是慧欣客服中心，看到您上个月在我们平台有一笔订单，今天想回访一下使用体验。", "startMs": 0, "marker": ""},
+            {"role": "customer", "text": "还行吧，就是价格有点贵。", "startMs": 10500, "marker": "objection"},
+            {"role": "ai", "text": "理解您的顾虑，老客续费是有专属折扣的。", "startMs": 16000, "marker": "kb_hit"},
+            {"role": "customer", "text": "我这边预算不多，明年再说吧。", "startMs": 21500, "marker": "objection"},
+            {"role": "ai", "text": "好的，那我下个月再跟您确认一次，不打扰您。", "startMs": 27000, "marker": ""}
+          ]
+        }
+      ]
+    },
+    {
+      "customer": 5,
+      "agentRef": "demo",
+      "attempts": [
+        {
+          "dayOffset": 1,
+          "hour": 17,
+          "minute": 5,
+          "status": "MISSED",
+          "durationSec": 0,
+          "missReason": "无人接听",
+          "transcript": []
+        }
+      ]
+    },
+    {
+      "customer": 8,
+      "agentRef": "default",
+      "attempts": [
+        {
+          "dayOffset": 0,
+          "hour": 10,
+          "minute": 40,
+          "status": "CONNECTED",
+          "durationSec": 176,
+          "intentGrade": "A",
+          "intentScore": 85,
+          "intentReason": "预算充足并主动要求加微信接收报价单",
+          "summary": "客户预算五十万以上，明确要求加微信接收报价单，已核对微信号。",
+          "dims": [
+            {"label": "需求明确度", "score": 88},
+            {"label": "预算匹配度", "score": 95},
+            {"label": "决策时机", "score": 82},
+            {"label": "情绪积极度", "score": 86}
+          ],
+          "slots": {
+            "所在城市": "杭州",
+            "开店预算": "50万以上",
+            "下一步动作": "加微信发报价单"
+          },
+          "transcript": [
+            {"role": "ai", "text": "郑女士您好，我是林悦，您朋友推荐您咨询我们的加盟项目，想跟您确认几个问题。", "startMs": 0, "marker": ""},
+            {"role": "customer", "text": "对，我朋友说你们回本挺快的。", "startMs": 9200, "marker": ""},
+            {"role": "ai", "text": "回本周期跟选址关系比较大，您目前有看好的位置吗？", "startMs": 14000, "marker": ""},
+            {"role": "customer", "text": "杭州滨江那边，预算五十万以上没问题。", "startMs": 19500, "marker": "high_intent"},
+            {"role": "ai", "text": "好的，我把报价单和滨江的区域政策一起发您。", "startMs": 25000, "marker": "kb_hit"},
+            {"role": "customer", "text": "你加我微信发吧。", "startMs": 30000, "marker": "high_intent"},
+            {"role": "ai", "text": "好的，您的微信号是手机号吗？", "startMs": 34500, "marker": ""},
+            {"role": "customer", "text": "是的。", "startMs": 39000, "marker": ""}
+          ]
+        }
+      ]
+    },
+    {
+      "customer": 10,
+      "agentRef": "demo",
+      "attempts": [
+        {
+          "dayOffset": 2,
+          "hour": 14,
+          "minute": 30,
+          "status": "CONNECTED",
+          "durationSec": 96,
+          "intentGrade": "D",
+          "intentScore": 12,
+          "intentReason": "客户明确表示不需要并要求停止拨打",
+          "summary": "客户明确拒绝并要求不再拨打，已标记 D 类。",
+          "dims": [
+            {"label": "需求明确度", "score": 10},
+            {"label": "预算匹配度", "score": 15},
+            {"label": "决策时机", "score": 8},
+            {"label": "情绪积极度", "score": 12}
+          ],
+          "slots": {
+            "所在城市": "绍兴"
+          },
+          "transcript": [
+            {"role": "ai", "text": "陈先生您好，我是周晴，这边是慧欣客服中心，想回访一下您上个月订单的使用体验。", "startMs": 0, "marker": ""},
+            {"role": "customer", "text": "不需要了，我已经换别家了，别再打了。", "startMs": 9800, "marker": "objection"},
+            {"role": "ai", "text": "非常抱歉打扰到您，我这边帮您标记不再拨打。", "startMs": 15000, "marker": ""},
+            {"role": "customer", "text": "你们这些人怎么这么烦。", "startMs": 20500, "marker": "sensitive"},
+            {"role": "ai", "text": "实在抱歉，祝您生活愉快，再见。", "startMs": 25000, "marker": ""}
+          ]
+        }
+      ]
+    },
+    {
+      "customer": 11,
+      "agentRef": "default",
+      "attempts": [
+        {
+          "dayOffset": 1,
+          "hour": 18,
+          "minute": 10,
+          "status": "CONNECTED",
+          "durationSec": 84,
+          "intentGrade": "B",
+          "intentScore": 70,
+          "intentReason": "客户在开车，约定明天下午回拨",
+          "summary": "客户在开车，同意明天下午三点回拨，已写入回拨提醒。",
+          "dims": [
+            {"label": "需求明确度", "score": 74},
+            {"label": "预算匹配度", "score": 80},
+            {"label": "决策时机", "score": 60},
+            {"label": "情绪积极度", "score": 68}
+          ],
+          "slots": {
+            "所在城市": "上海",
+            "下一步动作": "明天下午三点回拨"
+          },
+          "transcript": [
+            {"role": "ai", "text": "林女士您好，我是林悦，看到您在展会上留了咨询信息。", "startMs": 0, "marker": ""},
+            {"role": "customer", "text": "我在开车，不方便。", "startMs": 7500, "marker": "objection"},
+            {"role": "ai", "text": "抱歉打扰您，那我明天下午三点再跟您联系可以吗？", "startMs": 12000, "marker": ""},
+            {"role": "customer", "text": "可以，明天下午吧。", "startMs": 17000, "marker": ""},
+            {"role": "ai", "text": "好的，明天下午三点联系您，注意安全。", "startMs": 21000, "marker": ""}
+          ]
+        }
+      ]
+    }
+  ],
+  "docs": [
+    {
+      "title": "【演示】2026 城市加盟政策与报价",
+      "category": "产品与报价",
+      "docType": "PDF",
+      "contentPreview": "合作费用包含品牌使用费、选址评估、装修指导与开业培训；各城市按面积与政策浮动，详见分城市报价表。",
+      "hitCount": 18,
+      "chunks": [
+        {
+          "text": "合作费用由四部分构成：品牌使用费、选址评估费、装修指导费与开业培训费。整体投入按城市级别与门店面积浮动，一线城市 60 平米标准店投入约 45 至 55 万。",
+          "keywords": "费用 报价 加盟费 多少钱 构成 投入"
+        },
+        {
+          "text": "回本周期参考：同城市同面积门店开业后 5 至 7 个月回本，其中 60 平米标准店日均订单 120 单以上时回本周期最短。",
+          "keywords": "回本 周期 多久 几个月 利润"
+        },
+        {
+          "text": "区域补贴政策：杭州、苏州、宁波三地新开门店可申请装修补贴与首年品牌使用费减免，具体额度以当地区域经理提供的政策文件为准。",
+          "keywords": "补贴 政策 减免 杭州 苏州 宁波 支持"
+        },
+        {
+          "text": "费用相关承诺红线：严禁在电话中口头承诺具体金额与补贴额度，一律回复由区域经理通过微信发送正式文件确认。",
+          "keywords": "合规 承诺 金额 红线 严禁"
+        }
+      ]
+    },
+    {
+      "title": "【演示】常见异议应答话术",
+      "category": "常见异议话术",
+      "docType": "FAQ",
+      "contentPreview": "价格太贵、考虑一下、再看看、已经在做别的品牌等高频异议的标准应答结构：先共情、再给依据、最后给下一步。",
+      "hitCount": 12,
+      "chunks": [
+        {
+          "text": "客户说太贵了：先共情预算压力，再说明费用包含的四项服务与回本周期，最后引导查看测算表，不要主动降价。",
+          "keywords": "太贵 异议 价格 预算 降价"
+        },
+        {
+          "text": "客户说考虑一下：不要追问原因，用一句话确认需要补充的材料，并约定具体的回访时间点。",
+          "keywords": "考虑一下 再看看 观望 跟进"
+        },
+        {
+          "text": "客户说已经在做别的品牌：礼貌表示理解，确认是否愿意对比了解，留下资料发送方式后结束通话。",
+          "keywords": "竞品 别家 对比 已经买了"
+        }
+      ]
+    },
+    {
+      "title": "【演示】售后服务与退换政策",
+      "category": "售后服务政策",
+      "docType": "WORD",
+      "contentPreview": "老客续费享专属折扣；设备与物料提供 12 个月质保；退换货按订单类型分档处理。",
+      "hitCount": 6,
+      "chunks": [
+        {
+          "text": "老客续费政策：连续 12 个月无投诉的老客户续费可享 8 折优惠，并赠送一次上门巡检服务。",
+          "keywords": "续费 折扣 老客 优惠 巡检"
+        },
+        {
+          "text": "质保与退换：设备提供 12 个月质保，非人为损坏免费维修；定制类物料不支持无理由退换。",
+          "keywords": "质保 退换 维修 售后"
+        }
+      ]
+    },
+    {
+      "title": "【演示】合规话术红线清单",
+      "category": "合规话术",
+      "docType": "MD",
+      "contentPreview": "禁止承诺收益与具体金额、禁止透露其他客户信息、禁止在客户明确拒绝后继续推销。",
+      "hitCount": 4,
+      "chunks": [
+        {
+          "text": "合规红线一：严禁承诺保底收益、投资回报率与具体回本时间，只能引用知识库中的区间数据。",
+          "keywords": "合规 收益 承诺 红线 回报"
+        },
+        {
+          "text": "合规红线二：客户明确表示不需要或要求停止拨打时，必须立即致歉并结束通话，同时标记为 D 类。",
+          "keywords": "拒绝 停止 拨打 D类 投诉"
+        }
+      ]
+    }
+  ],
+  "callbacks": [
+    {"customer": 11, "hoursFromNow": 5, "reason": "演示：客户在开车，约定明天下午三点回拨"},
+    {"customer": 3, "hoursFromNow": 2, "reason": "演示：两次未接通，按重呼策略回拨"},
+    {"customer": 4, "hoursFromNow": 26, "reason": "演示：预算偏低，下月回访确认"}
+  ]
+}

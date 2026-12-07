@@ -1,0 +1,235 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- ==================== 文字阶梯 ==================== -->
+    <style name="TextAppearance.HX.Caption" parent="TextAppearance.Material3.BodySmall">
+        <item name="android:textSize">@dimen/text_caption</item>
+        <item name="android:textColor">@color/ink_muted</item>
+        <item name="android:fontFeatureSettings">tnum</item>
+    </style>
+
+    <style name="TextAppearance.HX.Label" parent="TextAppearance.Material3.LabelMedium">
+        <item name="android:textSize">@dimen/text_label</item>
+        <item name="android:textColor">@color/ink_secondary</item>
+    </style>
+
+    <style name="TextAppearance.HX.Body" parent="TextAppearance.Material3.BodyMedium">
+        <item name="android:textSize">@dimen/text_body</item>
+        <item name="android:textColor">@color/ink_secondary</item>
+    </style>
+
+    <style name="TextAppearance.HX.BodyLg" parent="TextAppearance.Material3.BodyLarge">
+        <item name="android:textSize">@dimen/text_body_lg</item>
+        <item name="android:textColor">@color/ink_primary</item>
+    </style>
+
+    <style name="TextAppearance.HX.Title" parent="TextAppearance.Material3.TitleMedium">
+        <item name="android:textSize">@dimen/text_title</item>
+        <item name="android:textColor">@color/ink_primary</item>
+    </style>
+
+    <style name="TextAppearance.HX.Headline" parent="TextAppearance.Material3.TitleLarge">
+        <item name="android:textSize">@dimen/text_headline</item>
+        <item name="android:textColor">@color/ink_primary</item>
+    </style>
+
+    <style name="TextAppearance.HX.Display" parent="TextAppearance.Material3.HeadlineSmall">
+        <item name="android:textSize">@dimen/text_display</item>
+        <item name="android:textColor">@color/ink_primary</item>
+    </style>
+
+    <style name="TextAppearance.HX.Metric" parent="TextAppearance.Material3.HeadlineMedium">
+        <item name="android:textSize">@dimen/text_metric</item>
+        <item name="android:textColor">@color/ink_primary</item>
+        <item name="android:fontFeatureSettings">tnum</item>
+    </style>
+
+    <!-- ==================== 卡片 ==================== -->
+    <style name="Widget.HX.Card" parent="Widget.Material3.CardView.Elevated">
+        <item name="strokeWidth">0dp</item>
+        <item name="cardCornerRadius">@dimen/radius_card</item>
+        <item name="cardElevation">@dimen/card_elevation</item>
+        <item name="cardBackgroundColor">@color/bg_surface</item>
+    </style>
+
+    <!-- ==================== 按钮 ==================== -->
+    <style name="Widget.HX.Button.Primary" parent="Widget.Material3.Button.UnelevatedButton">
+        <item name="android:minHeight">@dimen/touch_min</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:background">@drawable/bg_btn_primary</item>
+        <item name="android:textColor">@color/ink_on_brand</item>
+        <item name="cornerRadius">@dimen/radius_btn</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+    </style>
+
+    <style name="Widget.HX.Button.Secondary" parent="Widget.Material3.Button.UnelevatedButton">
+        <item name="android:minHeight">@dimen/touch_min</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:background">@drawable/bg_btn_secondary</item>
+        <item name="android:textColor">@color/brand_primary</item>
+        <item name="cornerRadius">@dimen/radius_btn</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+    </style>
+
+    <style name="Widget.HX.Button.Neutral" parent="Widget.Material3.Button.UnelevatedButton">
+        <item name="android:minHeight">@dimen/touch_min</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:background">@drawable/bg_btn_neutral</item>
+        <item name="android:textColor">@color/neutral_action_text</item>
+        <item name="cornerRadius">@dimen/radius_btn</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+    </style>
+
+    <style name="Widget.HX.Button.Danger" parent="Widget.Material3.Button.UnelevatedButton">
+        <item name="android:minHeight">@dimen/touch_min</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:background">@drawable/bg_btn_danger</item>
+        <item name="android:textColor">@color/semantic_danger</item>
+        <item name="cornerRadius">@dimen/radius_btn</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+    </style>
+
+    <style name="Widget.HX.Button.Outline" parent="Widget.Material3.Button.OutlinedButton">
+        <item name="android:minHeight">@dimen/touch_min</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:background">@drawable/bg_btn_outline</item>
+        <item name="android:textColor">@color/brand_primary</item>
+        <item name="cornerRadius">@dimen/radius_btn</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+    </style>
+
+    <!-- ==================== 卡片内小动作按钮 ==================== -->
+    <style name="Widget.HX.ActionButton.Blue" parent="Widget.Material3.Button.UnelevatedButton">
+        <item name="android:minHeight">36dp</item>
+        <item name="android:paddingStart">12dp</item>
+        <item name="android:paddingEnd">12dp</item>
+        <item name="android:paddingHorizontal">12dp</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:background">@drawable/bg_action_blue</item>
+        <item name="android:textColor">@color/brand_primary</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+    </style>
+
+    <style name="Widget.HX.ActionButton.Neutral" parent="Widget.Material3.Button.UnelevatedButton">
+        <item name="android:minHeight">36dp</item>
+        <item name="android:paddingStart">12dp</item>
+        <item name="android:paddingEnd">12dp</item>
+        <item name="android:paddingHorizontal">12dp</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:background">@drawable/bg_action_neutral</item>
+        <item name="android:textColor">@color/neutral_action_text</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+    </style>
+
+    <style name="Widget.HX.ActionButton.Danger" parent="Widget.Material3.Button.UnelevatedButton">
+        <item name="android:minHeight">36dp</item>
+        <item name="android:paddingStart">12dp</item>
+        <item name="android:paddingEnd">12dp</item>
+        <item name="android:paddingHorizontal">12dp</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:background">@drawable/bg_action_danger</item>
+        <item name="android:textColor">@color/semantic_danger</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+    </style>
+
+    <!-- ==================== 输入框 ==================== -->
+    <style name="Widget.HX.TextInput" parent="Widget.Material3.TextInputLayout.FilledBox">
+        <item name="boxBackgroundColor">@color/bg_input</item>
+        <item name="boxCornerRadiusTopStart">@dimen/radius_input</item>
+        <item name="boxCornerRadiusTopEnd">@dimen/radius_input</item>
+        <item name="boxCornerRadiusBottomStart">@dimen/radius_input</item>
+        <item name="boxCornerRadiusBottomEnd">@dimen/radius_input</item>
+        <item name="boxStrokeWidth">0dp</item>
+        <item name="boxStrokeWidthFocused">0dp</item>
+        <item name="hintTextColor">@color/ink_muted</item>
+    </style>
+
+    <!-- ==================== 状态标签（TextView 承载，Chip 组件不支持自定义 background） ==================== -->
+    <style name="Widget.HX.Chip.Brand" parent="Widget.AppCompat.TextView">
+        <item name="android:background">@drawable/bg_chip_brand</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:textColor">@color/brand_primary</item>
+        <item name="android:paddingStart">8dp</item>
+        <item name="android:paddingEnd">8dp</item>
+        <item name="android:paddingHorizontal">8dp</item>
+        <item name="android:minHeight">22dp</item>
+        <item name="android:gravity">center</item>
+    </style>
+
+    <style name="Widget.HX.Chip.Green" parent="Widget.AppCompat.TextView">
+        <item name="android:background">@drawable/bg_chip_green</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:textColor">@color/semantic_green</item>
+        <item name="android:paddingStart">8dp</item>
+        <item name="android:paddingEnd">8dp</item>
+        <item name="android:paddingHorizontal">8dp</item>
+        <item name="android:minHeight">22dp</item>
+        <item name="android:gravity">center</item>
+    </style>
+
+    <style name="Widget.HX.Chip.Orange" parent="Widget.AppCompat.TextView">
+        <item name="android:background">@drawable/bg_chip_orange</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:textColor">@color/semantic_orange</item>
+        <item name="android:paddingStart">8dp</item>
+        <item name="android:paddingEnd">8dp</item>
+        <item name="android:paddingHorizontal">8dp</item>
+        <item name="android:minHeight">22dp</item>
+        <item name="android:gravity">center</item>
+    </style>
+
+    <style name="Widget.HX.Chip.Danger" parent="Widget.AppCompat.TextView">
+        <item name="android:background">@drawable/bg_chip_danger</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:textColor">@color/semantic_danger</item>
+        <item name="android:paddingStart">8dp</item>
+        <item name="android:paddingEnd">8dp</item>
+        <item name="android:paddingHorizontal">8dp</item>
+        <item name="android:minHeight">22dp</item>
+        <item name="android:gravity">center</item>
+    </style>
+
+    <style name="Widget.HX.Chip.Neutral" parent="Widget.AppCompat.TextView">
+        <item name="android:background">@drawable/bg_chip_neutral</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:textColor">@color/neutral_action_text</item>
+        <item name="android:paddingStart">8dp</item>
+        <item name="android:paddingEnd">8dp</item>
+        <item name="android:paddingHorizontal">8dp</item>
+        <item name="android:minHeight">22dp</item>
+        <item name="android:gravity">center</item>
+    </style>
+
+    <style name="Widget.HX.Chip.Amber" parent="Widget.AppCompat.TextView">
+        <item name="android:background">@drawable/bg_chip_amber</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:textColor">@color/semantic_amber</item>
+        <item name="android:paddingStart">8dp</item>
+        <item name="android:paddingEnd">8dp</item>
+        <item name="android:paddingHorizontal">8dp</item>
+        <item name="android:minHeight">22dp</item>
+        <item name="android:gravity">center</item>
+    </style>
+
+    <!-- ==================== 分割线 ==================== -->
+    <style name="Widget.HX.Divider" parent="android:Widget">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">1dp</item>
+        <item name="android:background">@color/divider_soft</item>
+    </style>
+
+</resources>

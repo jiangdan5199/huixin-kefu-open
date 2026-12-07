@@ -1,0 +1,749 @@
+package com.huixin.outbound.service.call;
+
+import android.content.Context;
+import android.hardware.usb.UsbDevice;
+import android.hardware.usb.UsbDeviceConnection;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+
+import com.huixin.outbound.data.db.entity.AgentEntity;
+import com.huixin.outbound.data.prefs.SecurePrefsManager;
+import com.huixin.outbound.data.repository.CallRepository;
+import com.huixin.outbound.data.repository.RepositoryCallback;
+import com.huixin.outbound.hardware.hfp.HfpBridgeController;
+import com.huixin.outbound.hardware.hfp.HfpNativeEvent;
+import com.huixin.outbound.hardware.hfp.PcmResampler;
+import com.huixin.outbound.hardware.hfp.RawUsbTransport;
+import com.huixin.outbound.hardware.hfp.ScoAudioRouter;
+import com.huixin.outbound.hardware.hfp.UsbBtDongleManager;
+import com.huixin.outbound.service.ai.BailianConfig;
+import com.huixin.outbound.service.ai.BailianDuplexVoiceEngine;
+import com.huixin.outbound.service.ai.PostCallIntentAnalyzer;
+import com.huixin.outbound.service.ai.StageIntentOrchestrator;
+import com.huixin.outbound.service.ai.WhisperQueue;
+import com.huixin.outbound.util.AppExecutors;
+import com.huixin.outbound.util.Logger;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 单通通话会话编排：把 USB/HFP 硬件链路、SCO 音频路由、百炼语音引擎、阶段编排与通话档案串成一条闭环。
+ *
+ * <p>生命周期：{@link #startCall} → HFP 接通 → 录音 + AI 开场 → 客户/AI 往返（含打断与敏感词预警）
+ * → 挂断 → 写回 call_attempts → 触发挂断后意向分析。
+ */
+public class CallSessionManager {
+
+    private static final String TAG = "CallSession";
+    private static final long TICK_INTERVAL_MS = 50L;
+
+    /** 会话事件回调（UI 与服务使用）。 */
+    public interface Listener {
+        void onSensitiveWord(String word);
+
+        void onCallEnded(long recordId, long attemptId);
+
+        void onError(String message);
+    }
+
+    private static volatile CallSessionManager instance;
+
+    private final Object lock = new Object();
+    private final ScheduledExecutorService tickExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "hx-hfp-tick");
+        thread.setPriority(Thread.NORM_PRIORITY);
+        return thread;
+    });
+    private ScheduledFuture<?> tickFuture;
+
+    private Context appContext;
+    private SecurePrefsManager prefs;
+    private HfpBridgeController hfpController;
+    private CallLinkSupervisor linkSupervisor;
+    private RawUsbTransport usbTransport;
+    private ScoAudioRouter audioRouter;
+    private SensitiveWordFilter sensitiveWordFilter;
+    private Listener listener;
+
+    private volatile BailianDuplexVoiceEngine voiceEngine;
+    private volatile StageIntentOrchestrator orchestrator;
+    private volatile WavRecorder recorder;
+    private volatile File recordingFile;
+    private volatile BailianConfig bailianConfig;
+    private volatile long connectedAtMs;
+    /** 本通拨号起始时间；接通或结束后清零，供拨号看门狗使用。 */
+    private volatile long dialStartedAtMs;
+    private volatile boolean lastCallConnected;
+    private volatile int lastCallDurationSec;
+    private volatile long lastCustomerSpeechAtMs;
+    /** 本通电话已做的静默探测次数（客户一开口即归零）。 */
+    private volatile int silenceProbeCount;
+    private volatile long lastSilenceCheckAtMs;
+    private volatile boolean callActive;
+    private volatile boolean tickRunning;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final CallMarkerDetector markerDetector = new CallMarkerDetector();
+
+    private final Runnable tickRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!tickRunning) {
+                return;
+            }
+            try {
+                hfpController.tick();
+                checkCustomerSilence();
+                checkDialWatchdog();
+                checkMaxDuration();
+                linkSupervisor.supervise(callActive, connectedAtMs);
+            } catch (Exception error) {
+                Logger.w(TAG, "hfp tick failed", error);
+            }
+        }
+    };
+
+    /**
+     * 拨号看门狗：手动拨号此前没有任何超时保护，一旦对端不回终态事件，
+     * 会话会永久卡在拨号/振铃态（批量任务路径由 OutboundCallService 兜底，手动路径没有）。
+     */
+    private void checkDialWatchdog() {
+        if (!callActive || dialStartedAtMs <= 0L || connectedAtMs > 0L) {
+            return;
+        }
+        long elapsed = System.currentTimeMillis() - dialStartedAtMs;
+        if (elapsed <= Math.max(5, prefs.getRingTimeoutSec()) * 1000L) {
+            return;
+        }
+        Logger.w(TAG, "dial watchdog timeout elapsed=" + elapsed + "ms, end call as not connected");
+        dialStartedAtMs = 0L;
+        if (hfpController != null && hfpController.isHfpReady()) hfpController.sendAtCommand("AT+CHUP\r");
+        endCall(false, "响铃超时无人接听");
+    }
+
+    private void checkMaxDuration() {
+        int maxSec = callActive && connectedAtMs > 0L ? prefs.getMaxCallDurationSec() : 0;
+        if (maxSec > 0 && System.currentTimeMillis() - connectedAtMs > maxSec * 1000L) {
+            Logger.w(TAG, "max call duration reached, hangup");
+            CallController.get().hangup(appContext);
+        }
+    }
+
+    /**
+     * 客户长时间静默时按阶梯交给模型判断是继续引导还是结束通话。
+     *
+     * <p>三点约定：① AI 正在播报期间不计静默，等客户把话听完再开始计时；
+     * ② 每次探测后重新计时，但累计探测次数，用于阶梯式追问；
+     * ③ 达到上限后不再追问，避免对无应答客户反复打扰。
+     */
+    private void checkCustomerSilence() {
+        if (!callActive || connectedAtMs <= 0L || orchestrator == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - lastSilenceCheckAtMs < 1000L) {
+            return;
+        }
+        lastSilenceCheckAtMs = now;
+        if (CallSession.get().current().humanTakeover) {
+            lastCustomerSpeechAtMs = now;
+            return;
+        }
+        int thresholdSec = prefs.getSilenceCheckSec();
+        if (thresholdSec <= 0) {
+            return;
+        }
+        BailianDuplexVoiceEngine engine = voiceEngine;
+        if (engine != null && engine.isSpeaking()) {
+            lastCustomerSpeechAtMs = now;
+            return;
+        }
+        long silentMs = now - lastCustomerSpeechAtMs;
+        if (silentMs < thresholdSec * 1000L) {
+            return;
+        }
+        lastCustomerSpeechAtMs = now;
+        if (silenceProbeCount >= StageIntentOrchestrator.MAX_SILENCE_PROBES) {
+            return;
+        }
+        int probeIndex = ++silenceProbeCount;
+        Logger.i(TAG, "customer silent " + (silentMs / 1000L) + "s, probe #" + probeIndex);
+        orchestrator.onSilenceDetected((int) (silentMs / 1000L), probeIndex);
+    }
+
+    private CallSessionManager() {
+    }
+
+    public static CallSessionManager get() {
+        if (instance == null) {
+            synchronized (CallSessionManager.class) {
+                if (instance == null) {
+                    instance = new CallSessionManager();
+                }
+            }
+        }
+        return instance;
+    }
+
+    public void setListener(Listener listener) {
+        this.listener = listener;
+    }
+
+    /** 应用启动时初始化硬件链路与敏感词库（幂等）。 */
+    public void init(Context context) {
+        synchronized (lock) {
+            if (appContext != null) {
+                return;
+            }
+        }
+        this.appContext = context.getApplicationContext();
+        this.prefs = SecurePrefsManager.get(appContext);
+        this.hfpController = HfpBridgeController.get(appContext);
+        this.usbTransport = RawUsbTransport.get();
+        this.linkSupervisor = new CallLinkSupervisor(appContext, hfpController, usbTransport);
+        this.audioRouter = ScoAudioRouter.get();
+        this.sensitiveWordFilter = SensitiveWordFilter.get();
+        this.sensitiveWordFilter.loadAsync(appContext);
+        this.markerDetector.load(appContext);
+
+        hfpController.setHciPacketSink(usbTransport);
+        hfpController.setScoAudioBridge(audioRouter);
+        hfpController.setWhisperSink(WhisperQueue.get());
+        hfpController.registerCallLink();
+
+        usbTransport.setIncomingPacketListener(hfpController::feedIncoming);
+        usbTransport.setScoTransportListener(new RawUsbTransport.ScoTransportListener() {
+            @Override
+            public void onScoTransportReady(int fileDescriptor, int interfaceNumber, int alternateSetting,
+                                            int inEndpointAddress, int outEndpointAddress,
+                                            int inMaxPacketSize, int outMaxPacketSize) {
+                linkSupervisor.onScoTransportReady(fileDescriptor, interfaceNumber, alternateSetting,
+                        inEndpointAddress, outEndpointAddress, inMaxPacketSize, outMaxPacketSize);
+            }
+
+            @Override
+            public void onScoTransportStopped(String reason) {
+                linkSupervisor.onScoTransportStopped(reason);
+            }
+        });
+        usbTransport.setTransportErrorListener(reason -> {
+            Logger.w(TAG, "usb transport error callback reason=" + reason);
+            onUsbDetached();
+            UsbBtDongleManager.getInstance(appContext).markTransportFailed(null, reason);
+        });
+
+        audioRouter.setDownlinkSink((pcm, sampleRate) -> {
+            BailianDuplexVoiceEngine engine = voiceEngine;
+            if (engine == null || !callActive) {
+                return;
+            }
+            int asrRate = bailianConfig == null ? 8000 : bailianConfig.getAsrSampleRate();
+            byte[] frame = sampleRate == asrRate ? pcm : PcmResampler.resampleTo(pcm, sampleRate, asrRate);
+            engine.pushDownlinkAudio(frame);
+        });
+        audioRouter.setUplinkWriter(pcm -> {
+            if (hfpController != null) {
+                hfpController.injectScoAudio(pcm);
+            }
+        });
+
+        UsbBtDongleManager.getInstance(appContext).addListener(new UsbBtDongleManager.Listener() {
+            @Override
+            public void onUsbStateChanged(int state, UsbDevice device) {
+                if (state == UsbBtDongleManager.STATE_DETACHED) {
+                    onUsbDetached();
+                }
+            }
+
+            @Override
+            public void onUsbConnectionReady(UsbDevice device, UsbDeviceConnection connection) {
+                openUsbTransport(device, connection);
+            }
+        });
+
+        hfpController.addStatusListener(this::onHfpStateChanged);
+        // 固件必须在 USB 传输就绪之前预加载（与参考实现一致），否则原生栈初始化时会跳过 Realtek 补丁
+        hfpController.preloadFirmware();
+        UsbBtDongleManager.getInstance(appContext).start();
+        startTick();
+    }
+
+    private void openUsbTransport(UsbDevice device, UsbDeviceConnection connection) {
+        boolean opened = usbTransport.open(device, connection);
+        if (!opened) {
+            Logger.e(TAG, "raw usb transport open failed");
+            UsbBtDongleManager.getInstance(appContext).markTransportFailed(device, "raw_usb_open_failed");
+            notifyError("USB 蓝牙适配器初始化失败");
+            return;
+        }
+        int fd = connection.getFileDescriptor();
+        hfpController.onUsbTransportReady(fd, device.getVendorId(), device.getProductId());
+        // 发布端点配置与 SCO 负载上限提示；是否立即启动原生 SCO ISO 由 CallLinkSupervisor 门控到 HFP SLC。
+        usbTransport.publishScoTransportConfig();
+    }
+
+    private void onUsbDetached() {
+        Logger.w(TAG, "usb detached during session");
+        if (callActive) {
+            endCall(false, "USB 适配器拔出");
+        }
+        linkSupervisor.onUsbDetachedOrBroken();
+        usbTransport.close();
+        if (hfpController != null) {
+            hfpController.onUsbTransportClosed("adapter_detached");
+        }
+    }
+
+    private void startTick() {
+        if (tickRunning) {
+            return;
+        }
+        tickRunning = true;
+        if (tickFuture == null || tickFuture.isCancelled()) {
+            tickFuture = tickExecutor.scheduleWithFixedDelay(
+                    tickRunnable, 0L, TICK_INTERVAL_MS, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    private void onHfpStateChanged(HfpBridgeController.State state) {
+        if (state == null) {
+            return;
+        }
+        linkSupervisor.onHfpStatusEvent(state, tickExecutor);
+        CallEventParser.Outcome outcome = CallEventParser.parse(state, callActive, connectedAtMs > 0L);
+        switch (outcome.type) {
+            case IDLE_CLEANUP_SESSION:
+                if (CallSession.get().current().isActive()) {
+                    CallSession.get().end();
+                }
+                break;
+            case END_ACL_DISCONNECTED:
+                Logger.w(TAG, "ACL disconnected during active call");
+                endCall(connectedAtMs > 0L, outcome.reason);
+                break;
+            case ERROR:
+                notifyError(outcome.reason);
+                break;
+            case UPDATE_DIALING:
+                if (connectedAtMs <= 0L) {
+                    CallSession.get().updateState(CallSession.STATE_DIALING, outcome.reason);
+                }
+                break;
+            case UPDATE_RINGING:
+                if (connectedAtMs <= 0L) {
+                    CallSession.get().updateState(CallSession.STATE_RINGING, outcome.reason);
+                }
+                break;
+            case ON_CONNECTED:
+                if (connectedAtMs <= 0L) {
+                    onCallConnected();
+                }
+                break;
+            case END_REJECTED:
+            case END_LOCAL_CANCEL:
+                endCall(false, outcome.reason);
+                break;
+            case END_LOCAL_HANGUP:
+            case END_REMOTE_HANGUP:
+                endCall(true, outcome.reason);
+                break;
+            case END_SETUP_CLEARED:
+            case END_IDLE_TEXT:
+                endCall(connectedAtMs > 0L, outcome.reason);
+                break;
+            case NONE:
+            default:
+                break;
+        }
+    }
+
+    // ---------------- 通话生命周期 ----------------
+
+    /** 发起通话后的会话准备（录音、AI 引擎与编排器）。同一通电话内幂等。 */
+    public void prepareCall(long agentId, long customerId, String customerName, String phone) {
+        prepareCall(null, agentId, customerId, customerName, phone);
+    }
+
+    /** 带预加载智能体的会话准备：确保 onCallConnected 前已完成音色与静音阈值配置。 */
+    public void prepareCall(AgentEntity agent, long agentId, long customerId, String customerName, String phone) {
+        synchronized (lock) {
+            if (callActive) {
+                Logger.i(TAG, "prepareCall ignored: a call session is already active");
+                return;
+            }
+            callActive = true;
+            connectedAtMs = 0L;
+            dialStartedAtMs = System.currentTimeMillis();
+            lastCustomerSpeechAtMs = System.currentTimeMillis();
+            lastSilenceCheckAtMs = 0L;
+            silenceProbeCount = 0;
+        }
+        mainHandler.removeCallbacksAndMessages(null);
+        BailianConfig config = BailianConfig.from(prefs);
+        this.bailianConfig = config;
+        if (!config.isConfigured()) {
+            notifyError("尚未配置百炼 API Key，无法进行 AI 通话");
+        }
+        voiceEngine = new BailianDuplexVoiceEngine(appContext, config, new EngineListener());
+        if (agent != null) {
+            voiceEngine.configureForAgent(appContext, agent);
+        }
+        voiceEngine.setAudioFlushControl(audioRouter);
+        audioRouter.setAsrSampleRate(config.getAsrSampleRate());
+
+        StageIntentOrchestrator newOrchestrator = new StageIntentOrchestrator(
+                appContext, voiceEngine, agentId, customerId, customerName, new OrchestratorCallback());
+        newOrchestrator.setCustomerPhone(phone);
+        this.orchestrator = newOrchestrator;
+        newOrchestrator.prepare(() -> Logger.i(TAG, "orchestrator ready"));
+    }
+
+    /** HFP 判定已接通：启动录音、AI 引擎与开场白。 */
+    private void onCallConnected() {
+        synchronized (lock) {
+            if (connectedAtMs > 0L) {
+                return;
+            }
+            connectedAtMs = System.currentTimeMillis();
+            dialStartedAtMs = 0L;
+        }
+        Logger.i(TAG, "call connected, start audio + ai");
+        CallSession.get().updateState(CallSession.STATE_CONNECTED, "已接通");
+
+        int sampleRate = 8000;
+        if (prefs.isAutoSaveRecordingEnabled()) {
+            try {
+                File baseDir = appContext.getExternalFilesDir(null);
+                if (baseDir == null) {
+                    baseDir = appContext.getFilesDir();
+                }
+                File dir = new File(baseDir, "recordings");
+                if (!dir.exists() && !dir.mkdirs()) {
+                    Logger.w(TAG, "create recordings dir failed");
+                }
+                recordingFile = new File(dir, "call_" + connectedAtMs + ".wav");
+                recorder = new WavRecorder(recordingFile, sampleRate);
+                recorder.start();
+                audioRouter.setRecorder(recorder);
+            } catch (Exception error) {
+                Logger.e(TAG, "start recorder failed", error);
+                recorder = null;
+                recordingFile = null;
+            }
+        } else {
+            Logger.i(TAG, "auto save recording disabled by user");
+            recordingFile = null;
+            recorder = null;
+        }
+
+        audioRouter.startCallAudio(sampleRate);
+        if (voiceEngine != null) {
+            voiceEngine.start();
+        }
+        StageIntentOrchestrator current = orchestrator;
+        if (current != null) {
+            current.startWithOpening();
+        }
+    }
+
+    /** 结束通话：写回档案并触发挂断后分析。 */
+    public void endCall(boolean connected, String missReason) {
+        synchronized (lock) {
+            if (!callActive) {
+                return;
+            }
+            callActive = false;
+            dialStartedAtMs = 0L;
+        }
+        long endedAt = System.currentTimeMillis();
+        int durationSec = connectedAtMs > 0L ? (int) ((endedAt - connectedAtMs) / 1000L) : 0;
+        String recordingPath = recordingFile == null ? "" : recordingFile.getAbsolutePath();
+        lastCallConnected = connectedAtMs > 0L;
+        lastCallDurationSec = durationSec;
+
+        List<TranscriptLine> lines = CallSession.get().transcript();
+        String transcriptJson = PostCallIntentAnalyzer.buildTranscriptJson(lines);
+        String transcriptText = PostCallIntentAnalyzer.buildTranscriptText(lines);
+
+        CallSession.Snapshot snapshot = CallSession.get().current();
+        long recordId = snapshot.recordId;
+        long attemptId = snapshot.attemptId;
+        boolean wasConnected = connectedAtMs > 0L;
+        final BailianDuplexVoiceEngine engineForAnalysis = voiceEngine;
+
+        stopAudioAndEngine();
+
+        CallRepository.get(appContext).finishAttempt(recordId, attemptId, wasConnected, durationSec,
+                recordingPath, missReason == null ? "" : missReason, transcriptJson,
+                new RepositoryCallback<Boolean>() {
+                    @Override
+                    public void onSuccess(Boolean result) {
+                        CallPostProcessor.runPostAnalysis(appContext, prefs, engineForAnalysis,
+                                recordId, attemptId, snapshot.customerId, snapshot.customerName,
+                                snapshot.phone, transcriptText, wasConnected);
+                    }
+
+                    @Override
+                    public void onError(Throwable error) {
+                        Logger.e(TAG, "finish attempt failed", error);
+                    }
+                });
+
+        CallSession.get().end();
+        CallPostProcessor.touchCustomerLastCall(appContext, snapshot.customerId);
+        if (listener != null) {
+            listener.onCallEnded(recordId, attemptId);
+        }
+    }
+
+    private void stopAudioAndEngine() {
+        mainHandler.removeCallbacksAndMessages(null);
+        BailianDuplexVoiceEngine engine = voiceEngine;
+        voiceEngine = null;
+        if (engine != null) {
+            engine.finishAsrTask();
+            engine.stop();
+        }
+        audioRouter.stopCallAudio();
+        WavRecorder current = recorder;
+        recorder = null;
+        if (current != null) {
+            AppExecutors.audio().execute(() -> {
+                try {
+                    current.stop();
+                } catch (Exception error) {
+                    Logger.w(TAG, "stop recorder failed", error);
+                }
+            });
+        }
+        StageIntentOrchestrator orchestratorRef = orchestrator;
+        orchestrator = null;
+        if (orchestratorRef != null) {
+            orchestratorRef.stop();
+        }
+        audioRouter.setRecorder(null);
+    }
+
+    // ---------------- 引擎回调 ----------------
+
+    private final class EngineListener implements BailianDuplexVoiceEngine.Listener {
+
+        @Override
+        public void onAsrStarted() {
+            Logger.i(TAG, "asr started");
+        }
+
+        @Override
+        public void onAsrPartial(String text) {
+            if (!callActive) {
+                return;
+            }
+            lastCustomerSpeechAtMs = System.currentTimeMillis();
+            silenceProbeCount = 0;
+            CallSession.get().updateSpeaking(false, true);
+        }
+
+        @Override
+        public void onAsrFinal(String text, long beginMs, long endMs) {
+            if (!callActive) {
+                return;
+            }
+            lastCustomerSpeechAtMs = System.currentTimeMillis();
+            silenceProbeCount = 0;
+            CallSession.get().updateSpeaking(false, false);
+            CallSession.get().appendTranscript(new TranscriptLine(
+                    TranscriptLine.ROLE_CUSTOMER, text, relativeMs(beginMs), resolveMarker(text)));
+            StageIntentOrchestrator current = orchestrator;
+            if (current != null) {
+                current.onCustomerSentence(text);
+            }
+        }
+
+        @Override
+        public void onAiSentence(String sentence) {
+            if (!callActive) {
+                return;
+            }
+            CallSession.get().updateSpeaking(true, false);
+            CallSession.get().appendTranscript(new TranscriptLine(
+                    TranscriptLine.ROLE_AI, sentence, relativeMs(0L), resolveMarker(sentence)));
+        }
+
+        @Override
+        public void onAiAudio(byte[] pcm) {
+            if (!callActive) {
+                return;
+            }
+            int ttsRate = bailianConfig == null ? 8000 : bailianConfig.getTtsSampleRate();
+            audioRouter.onAiAudio(pcm, ttsRate);
+        }
+
+        @Override
+        public void onAiRoundFinished() {
+            if (!callActive) {
+                return;
+            }
+            CallSession.get().updateSpeaking(false, false);
+            StageIntentOrchestrator current = orchestrator;
+            if (current != null) {
+                current.onAiRoundFinished();
+            }
+        }
+
+        @Override
+        public void onBargeIn() {
+            if (!callActive) {
+                return;
+            }
+            CallSession.get().updateSpeaking(false, true);
+            CallSession.get().appendTranscript(new TranscriptLine(
+                    TranscriptLine.ROLE_SYSTEM, "客户插话，已停止播报", relativeMs(0L), TranscriptLine.MARKER_NONE));
+        }
+
+        @Override
+        public void onError(String message) {
+            Logger.w(TAG, "engine error: " + message);
+        }
+
+        @Override
+        public void onMetrics(BailianDuplexVoiceEngine.Metrics metrics) {
+            if (!callActive) {
+                return;
+            }
+            CallSession.get().updateMetrics(metrics.asrFirstResultMs, metrics.llmFirstTokenMs,
+                    metrics.ttsFirstAudioMs);
+        }
+    }
+
+    private final class OrchestratorCallback implements StageIntentOrchestrator.Callback {
+        @Override
+        public void onStageChanged(int index, int total, String stageName) {
+            if (!callActive) {
+                return;
+            }
+            CallSession.get().updateStage(index, total, stageName);
+        }
+
+        @Override
+        public void onIntentBanner(String text) {
+            if (!callActive) {
+                return;
+            }
+            CallSession.get().updateIntentBanner(text);
+        }
+
+        @Override
+        public void onHangupAfterSpeech(String reason) {
+            if (!callActive) {
+                return;
+            }
+            long delayMs = Math.max(150L, Math.min(2500L, audioRouter.pendingUplinkMs() + 180L));
+            Logger.i(TAG, "hangup after speech: " + reason + " delayMs=" + delayMs);
+            mainHandler.removeCallbacksAndMessages(null);
+            mainHandler.postDelayed(() -> {
+                if (callActive) {
+                    CallController.get().hangup(appContext);
+                }
+            }, delayMs);
+        }
+
+        @Override
+        public void onMarkCustomerGrade(String grade) {
+            Logger.i(TAG, "customer marked as " + grade);
+        }
+
+        @Override
+        public void onCallbackReminderCreated(long remindAtMs, String reason) {
+            Logger.i(TAG, "callback reminder at " + remindAtMs + " reason=" + reason);
+        }
+
+        @Override
+        public void onError(String message) {
+            if (!callActive) {
+                return;
+            }
+            notifyError(message);
+        }
+    }
+
+    // ---------------- 辅助 ----------------
+
+    private String resolveMarker(String text) {
+        return checkSensitive(text) ? TranscriptLine.MARKER_SENSITIVE : markerDetector.detect(text);
+    }
+
+    private long relativeMs(long asrBeginMs) {
+        long base = connectedAtMs > 0L ? connectedAtMs : System.currentTimeMillis();
+        long now = System.currentTimeMillis();
+        long elapsed = Math.max(0L, now - base);
+        return asrBeginMs > 0L ? Math.min(asrBeginMs, elapsed) : elapsed;
+    }
+
+    /** 检测敏感词；命中时触发预警并返回 true。 */
+    private boolean checkSensitive(String text) {
+        if (sensitiveWordFilter == null || !prefs.isSensitiveWordAlertEnabled()) {
+            return false;
+        }
+        String word = sensitiveWordFilter.firstMatch(text);
+        if (word == null) {
+            return false;
+        }
+        Logger.w(TAG, "sensitive word hit: " + word);
+        if (listener != null) {
+            listener.onSensitiveWord(word);
+        }
+        if (prefs.isVibrateOnSensitiveWord()) {
+            try {
+                Vibrator vibrator = (Vibrator) appContext.getSystemService(Context.VIBRATOR_SERVICE);
+                if (vibrator != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        vibrator.vibrate(VibrationEffect.createOneShot(200L, VibrationEffect.DEFAULT_AMPLITUDE));
+                    } else {
+                        vibrator.vibrate(200L);
+                    }
+                }
+            } catch (SecurityException error) {
+                Logger.w(TAG, "vibrate permission denied", error);
+            }
+        }
+        return true;
+    }
+
+    private void notifyError(String message) {
+        Logger.e(TAG, message);
+        if (listener != null) {
+            listener.onError(message);
+        }
+    }
+
+    private static String messageOf(Throwable error) {
+        return error == null || error.getMessage() == null ? "未知错误" : error.getMessage();
+    }
+
+    public boolean isCallActive() {
+        return callActive;
+    }
+
+    /** 上一通通话是否真正接通（供批量调度判定接通/未接）。 */
+    public boolean wasLastCallConnected() {
+        return lastCallConnected;
+    }
+
+    /** 上一通通话的接通时长（秒）。 */
+    public int getLastCallDurationSec() {
+        return lastCallDurationSec;
+    }
+
+    /** 供服务层在通话接通后查询录音文件。 */
+    public File getRecordingFile() {
+        return recordingFile;
+    }
+}

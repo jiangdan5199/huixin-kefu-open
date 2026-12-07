@@ -1,0 +1,222 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_dialog"
+    android:orientation="vertical"
+    android:paddingBottom="@dimen/space_l">
+
+    <View
+        android:layout_width="40dp"
+        android:layout_height="4dp"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginTop="10dp"
+        android:background="@drawable/bg_sheet_handle" />
+
+    <androidx.constraintlayout.widget.ConstraintLayout xmlns:app="http://schemas.android.com/apk/res-auto"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="@dimen/space_l"
+        android:paddingTop="@dimen/space_s"
+        android:paddingEnd="@dimen/space_s">
+
+        <TextView
+            android:id="@+id/crmDetailName"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textAppearance="@style/TextAppearance.HX.Title"
+            android:textColor="@color/ink_primary"
+            app:layout_constrainedWidth="true"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toStartOf="@id/crmDetailGrade"
+            app:layout_constraintHorizontal_bias="0"
+            app:layout_constraintHorizontal_chainStyle="packed"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent" />
+
+        <TextView
+            android:id="@+id/crmDetailGrade"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/space_xs"
+            android:layout_marginEnd="@dimen/space_s"
+            android:paddingStart="@dimen/space_s"
+            android:paddingTop="2dp"
+            android:paddingEnd="@dimen/space_s"
+            android:paddingBottom="2dp"
+            android:textAppearance="@style/TextAppearance.HX.Caption"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toStartOf="@id/crmDetailClose"
+            app:layout_constraintStart_toEndOf="@id/crmDetailName"
+            app:layout_constraintTop_toTopOf="parent" />
+
+        <ImageView
+            android:id="@+id/crmDetailClose"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="关闭"
+            android:padding="12dp"
+            android:src="@drawable/ic_x"
+            android:tint="@color/ink_secondary"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toTopOf="parent" />
+    </androidx.constraintlayout.widget.ConstraintLayout>
+
+    <TextView
+        android:id="@+id/crmDetailMeta"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/space_l"
+        android:layout_marginEnd="@dimen/space_l"
+        android:fontFeatureSettings="tnum"
+        android:textAppearance="@style/TextAppearance.HX.Caption"
+        android:textColor="@color/ink_secondary" />
+
+    <com.huixin.outbound.ui.common.BoundedNestedScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:overScrollMode="never"
+        android:paddingStart="@dimen/space_l"
+        android:paddingTop="@dimen/space_m"
+        android:paddingEnd="@dimen/space_l">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="基本信息"
+                android:textAppearance="@style/TextAppearance.HX.Label"
+                android:textColor="@color/ink_primary" />
+
+            <LinearLayout
+                android:id="@+id/crmDetailBase"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_xs"
+                android:background="@drawable/bg_input"
+                android:orientation="vertical"
+                android:padding="@dimen/space_m" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_m"
+                android:text="自定义变量"
+                android:textAppearance="@style/TextAppearance.HX.Label"
+                android:textColor="@color/ink_primary" />
+
+            <LinearLayout
+                android:id="@+id/crmDetailVars"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_xs"
+                android:background="@drawable/bg_input"
+                android:orientation="vertical"
+                android:padding="@dimen/space_m" />
+
+            <TextView
+                android:id="@+id/crmDetailRecord"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="@dimen/space_m"
+                android:background="@drawable/bg_action_blue"
+                android:drawableStart="@drawable/ic_play"
+                android:drawableEnd="@drawable/ic_chevron_right"
+                android:drawablePadding="6dp"
+                android:drawableTint="@color/brand_primary"
+                android:gravity="center_vertical"
+                android:paddingStart="@dimen/space_m"
+                android:paddingEnd="@dimen/space_m"
+                android:textAppearance="@style/TextAppearance.HX.Label"
+                android:textColor="@color/brand_primary"
+                android:visibility="gone" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_m"
+                android:text="跟进记录"
+                android:textAppearance="@style/TextAppearance.HX.Label"
+                android:textColor="@color/ink_primary" />
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/crmDetailNotes"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_xs"
+                android:nestedScrollingEnabled="false"
+                android:overScrollMode="never" />
+
+            <TextView
+                android:id="@+id/crmDetailNotesEmpty"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_xs"
+                android:text="暂无跟进记录"
+                android:textAppearance="@style/TextAppearance.HX.Caption"
+                android:textColor="@color/ink_muted" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_s"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <EditText
+                    android:id="@+id/crmDetailNoteInput"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_input"
+                    android:hint="写一条新跟进记录…"
+                    android:inputType="text"
+                    android:maxLines="1"
+                    android:paddingStart="@dimen/space_m"
+                    android:paddingEnd="@dimen/space_m"
+                    android:textAppearance="@style/TextAppearance.HX.Body"
+                    android:textColor="@color/ink_primary"
+                    android:textColorHint="@color/ink_muted" />
+
+                <TextView
+                    android:id="@+id/crmDetailNoteAdd"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:layout_marginStart="@dimen/space_xs"
+                    android:background="@drawable/bg_btn_secondary"
+                    android:drawableStart="@drawable/ic_send"
+                    android:drawablePadding="4dp"
+                    android:drawableTint="@color/brand_primary"
+                    android:gravity="center"
+                    android:minWidth="44dp"
+                    android:paddingStart="@dimen/space_m"
+                    android:paddingEnd="@dimen/space_m"
+                    android:text="添加跟进"
+                    android:textAppearance="@style/TextAppearance.HX.Label"
+                    android:textColor="@color/brand_primary" />
+            </LinearLayout>
+        </LinearLayout>
+    </com.huixin.outbound.ui.common.BoundedNestedScrollView>
+
+    <TextView
+        android:id="@+id/crmDetailDial"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:layout_marginStart="@dimen/space_l"
+        android:layout_marginTop="@dimen/space_m"
+        android:layout_marginEnd="@dimen/space_l"
+        android:background="@drawable/bg_btn_primary"
+        android:gravity="center"
+        android:text="立即拨打此客户"
+        android:textAppearance="@style/TextAppearance.HX.BodyLg"
+        android:textColor="@color/ink_on_brand" />
+
+</LinearLayout>

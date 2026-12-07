@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- 智能体 · 方言 -->
+    <string-array name="agent_dialect_options">
+        <item>普通话</item>
+        <item>粤语</item>
+        <item>四川话</item>
+        <item>东北话</item>
+        <item>河南话</item>
+        <item>陕西话</item>
+        <item>上海话</item>
+        <item>闽南语</item>
+        <item>湖南话</item>
+    </string-array>
+
+    <!-- 智能体 · 音色 -->
+    <string-array name="agent_voice_options">
+        <item>温柔女声·林悦</item>
+        <item>沉稳男声·陈安</item>
+        <item>亲切客服·周晴</item>
+        <item>活力女声·小欣</item>
+        <item>播音女声·标准</item>
+        <item>磁性男声·商务</item>
+    </string-array>
+
+    <!-- 智能体 · 背景音 -->
+    <string-array name="agent_bg_audio_options">
+        <item>无背景音</item>
+        <item>轻柔办公室白噪音</item>
+        <item>客服中心轻人声</item>
+        <item>咖啡厅环境音</item>
+        <item>户外轻微风声</item>
+    </string-array>
+
+    <!-- 智能体 · 打断灵敏度 -->
+    <string-array name="agent_interrupt_options">
+        <item>高（随时响应）</item>
+        <item>中（自然打断）</item>
+        <item>低（仅实质插话才打断）</item>
+    </string-array>
+
+    <!-- 智能体 · 客户角色 -->
+    <string-array name="agent_customer_role_options">
+        <item>咨询过加盟项目的潜在创业者</item>
+        <item>近30天已下单的VIP复购客户</item>
+        <item>留资领取试听课的学员</item>
+        <item>已完成工单处理的客户</item>
+        <item>首次留资的新客户</item>
+    </string-array>
+
+    <!-- 外呼任务 · 状态 -->
+    <string-array name="task_status_options">
+        <item>运行中</item>
+        <item>已暂停</item>
+        <item>已完成</item>
+    </string-array>
+
+    <!-- 客户管理 · 意向等级 -->
+    <string-array name="crm_intent_grade_options">
+        <item>全部</item>
+        <item>A</item>
+        <item>B</item>
+        <item>C</item>
+        <item>D</item>
+    </string-array>
+
+    <!-- 客户管理 · 跟进状态 -->
+    <string-array name="crm_follow_status_options">
+        <item>待跟进</item>
+        <item>跟进中</item>
+        <item>待加微信</item>
+        <item>已约面谈</item>
+        <item>待发资料</item>
+        <item>待回访</item>
+        <item>已触达</item>
+        <item>无效号码</item>
+    </string-array>
+
+    <!-- 知识库 · 分类 -->
+    <string-array name="kb_category_options">
+        <item>全部</item>
+        <item>产品与报价</item>
+        <item>常见异议话术</item>
+        <item>售后服务政策</item>
+        <item>竞品对比</item>
+        <item>合规话术</item>
+    </string-array>
+
+    <!-- 知识库 · 文档类型 -->
+    <string-array name="kb_doc_type_options">
+        <item>PDF</item>
+        <item>WORD</item>
+        <item>CSV</item>
+        <item>TXT</item>
+        <item>MD</item>
+        <item>FAQ</item>
+    </string-array>
+
+    <!-- 外呼任务 · 拨打时段 -->
+    <string-array name="schedule_window_options">
+        <item>09:00-12:00</item>
+        <item>14:00-18:30</item>
+        <item>09:00-12:00 / 14:00-18:30</item>
+        <item>10:00-19:00</item>
+        <item>08:00-22:00</item>
+    </string-array>
+
+    <!-- 外呼任务 · 未接通重呼策略 -->
+    <string-array name="retry_policy_options">
+        <item>不重呼</item>
+        <item>未接通 1 小时后重呼 1 次</item>
+        <item>未接通 2 小时后重呼 1 次</item>
+        <item>未接通次日重呼 1 次</item>
+    </string-array>
+
+</resources>

@@ -1,0 +1,360 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_dialog"
+    android:orientation="vertical"
+    android:paddingBottom="@dimen/space_l">
+
+    <View
+        android:layout_width="40dp"
+        android:layout_height="4dp"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginTop="10dp"
+        android:background="@drawable/bg_sheet_handle" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/space_l"
+        android:paddingTop="@dimen/space_s"
+        android:paddingEnd="@dimen/space_s">
+
+        <TextView
+            android:id="@+id/crmFormTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textAppearance="@style/TextAppearance.HX.Title"
+            android:textColor="@color/ink_primary" />
+
+        <ImageView
+            android:id="@+id/crmFormClose"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="关闭"
+            android:padding="12dp"
+            android:src="@drawable/ic_x"
+            android:tint="@color/ink_secondary" />
+    </LinearLayout>
+
+    <com.huixin.outbound.ui.common.BoundedNestedScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:overScrollMode="never"
+        android:paddingStart="@dimen/space_l"
+        android:paddingEnd="@dimen/space_l">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="姓名"
+                android:textAppearance="@style/TextAppearance.HX.Label"
+                android:textColor="@color/ink_primary" />
+
+            <EditText
+                android:id="@+id/crmFormName"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_xxs"
+                android:background="@drawable/bg_input"
+                android:hint="客户姓名"
+                android:inputType="text"
+                android:maxLines="1"
+                android:minHeight="44dp"
+                android:paddingStart="@dimen/space_m"
+                android:paddingEnd="@dimen/space_m"
+                android:textAppearance="@style/TextAppearance.HX.Body"
+                android:textColor="@color/ink_primary"
+                android:textColorHint="@color/ink_muted" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_m"
+                android:text="手机号"
+                android:textAppearance="@style/TextAppearance.HX.Label"
+                android:textColor="@color/ink_primary" />
+
+            <EditText
+                android:id="@+id/crmFormPhone"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_xxs"
+                android:background="@drawable/bg_input"
+                android:fontFeatureSettings="tnum"
+                android:hint="11 位手机号"
+                android:inputType="phone"
+                android:maxLines="1"
+                android:minHeight="44dp"
+                android:paddingStart="@dimen/space_m"
+                android:paddingEnd="@dimen/space_m"
+                android:textAppearance="@style/TextAppearance.HX.Body"
+                android:textColor="@color/ink_primary"
+                android:textColorHint="@color/ink_muted" />
+
+            <LinearLayout
+                android:id="@+id/crmFormGradeRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_m"
+                android:background="@drawable/bg_row_clickable"
+                android:gravity="center_vertical"
+                android:minHeight="48dp"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/space_m"
+                android:paddingEnd="@dimen/space_s">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="意向等级"
+                    android:textAppearance="@style/TextAppearance.HX.Label"
+                    android:textColor="@color/ink_primary" />
+
+                <TextView
+                    android:id="@+id/crmFormGradeValue"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_s"
+                    android:layout_weight="1"
+                    android:gravity="end"
+                    android:textAppearance="@style/TextAppearance.HX.Body"
+                    android:textColor="@color/brand_primary" />
+
+                <ImageView
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
+                    android:layout_marginStart="@dimen/space_xxs"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_chevron_right"
+                    android:tint="@color/ink_muted" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/crmFormFollowRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_xs"
+                android:background="@drawable/bg_row_clickable"
+                android:gravity="center_vertical"
+                android:minHeight="48dp"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/space_m"
+                android:paddingEnd="@dimen/space_s">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="跟进状态"
+                    android:textAppearance="@style/TextAppearance.HX.Label"
+                    android:textColor="@color/ink_primary" />
+
+                <TextView
+                    android:id="@+id/crmFormFollowValue"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_s"
+                    android:layout_weight="1"
+                    android:gravity="end"
+                    android:textAppearance="@style/TextAppearance.HX.Body"
+                    android:textColor="@color/ink_secondary" />
+
+                <ImageView
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
+                    android:layout_marginStart="@dimen/space_xxs"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_chevron_right"
+                    android:tint="@color/ink_muted" />
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_m"
+                android:text="标签"
+                android:textAppearance="@style/TextAppearance.HX.Label"
+                android:textColor="@color/ink_primary" />
+
+            <EditText
+                android:id="@+id/crmFormTag"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_xxs"
+                android:background="@drawable/bg_input"
+                android:hint="例如：华东招商"
+                android:inputType="text"
+                android:maxLines="1"
+                android:minHeight="44dp"
+                android:paddingStart="@dimen/space_m"
+                android:paddingEnd="@dimen/space_m"
+                android:textAppearance="@style/TextAppearance.HX.Body"
+                android:textColor="@color/ink_primary"
+                android:textColorHint="@color/ink_muted" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_m"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="城市"
+                        android:textAppearance="@style/TextAppearance.HX.Label"
+                        android:textColor="@color/ink_primary" />
+
+                    <EditText
+                        android:id="@+id/crmFormCity"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_xxs"
+                        android:background="@drawable/bg_input"
+                        android:hint="城市"
+                        android:inputType="text"
+                        android:maxLines="1"
+                        android:minHeight="44dp"
+                        android:paddingStart="@dimen/space_m"
+                        android:paddingEnd="@dimen/space_m"
+                        android:textAppearance="@style/TextAppearance.HX.Body"
+                        android:textColor="@color/ink_primary"
+                        android:textColorHint="@color/ink_muted" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_s"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="预算"
+                        android:textAppearance="@style/TextAppearance.HX.Label"
+                        android:textColor="@color/ink_primary" />
+
+                    <EditText
+                        android:id="@+id/crmFormBudget"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_xxs"
+                        android:background="@drawable/bg_input"
+                        android:hint="预算"
+                        android:inputType="text"
+                        android:maxLines="1"
+                        android:minHeight="44dp"
+                        android:paddingStart="@dimen/space_m"
+                        android:paddingEnd="@dimen/space_m"
+                        android:textAppearance="@style/TextAppearance.HX.Body"
+                        android:textColor="@color/ink_primary"
+                        android:textColorHint="@color/ink_muted" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_s"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="来源"
+                        android:textAppearance="@style/TextAppearance.HX.Label"
+                        android:textColor="@color/ink_primary" />
+
+                    <EditText
+                        android:id="@+id/crmFormSource"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_xxs"
+                        android:background="@drawable/bg_input"
+                        android:hint="来源"
+                        android:inputType="text"
+                        android:maxLines="1"
+                        android:minHeight="44dp"
+                        android:paddingStart="@dimen/space_m"
+                        android:paddingEnd="@dimen/space_m"
+                        android:textAppearance="@style/TextAppearance.HX.Body"
+                        android:textColor="@color/ink_primary"
+                        android:textColorHint="@color/ink_muted" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_m"
+                android:text="备注"
+                android:textAppearance="@style/TextAppearance.HX.Label"
+                android:textColor="@color/ink_primary" />
+
+            <EditText
+                android:id="@+id/crmFormNote"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_xxs"
+                android:background="@drawable/bg_input"
+                android:gravity="top"
+                android:hint="首次跟进备注（可选）"
+                android:inputType="textMultiLine"
+                android:minLines="3"
+                android:padding="@dimen/space_m"
+                android:textAppearance="@style/TextAppearance.HX.Body"
+                android:textColor="@color/ink_primary"
+                android:textColorHint="@color/ink_muted" />
+        </LinearLayout>
+    </com.huixin.outbound.ui.common.BoundedNestedScrollView>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/space_l"
+        android:layout_marginTop="@dimen/space_l"
+        android:layout_marginEnd="@dimen/space_l"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/crmFormCancel"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_btn_neutral_pill"
+            android:gravity="center"
+            android:text="取消"
+            android:textAppearance="@style/TextAppearance.HX.Label"
+            android:textColor="@color/neutral_action_text" />
+
+        <TextView
+            android:id="@+id/crmFormSave"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_marginStart="@dimen/space_s"
+            android:layout_weight="1"
+            android:background="@drawable/bg_btn_primary_pill"
+            android:gravity="center"
+            android:text="保存客户"
+            android:textAppearance="@style/TextAppearance.HX.Label"
+            android:textColor="@color/ink_on_brand" />
+    </LinearLayout>
+
+</LinearLayout>

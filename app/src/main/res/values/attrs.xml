@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <declare-styleable name="BoundedScrollView">
+        <!-- 滚动区最多占屏幕高度的比例（0~1）。 -->
+        <attr name="maxHeightRatio" format="float" />
+    </declare-styleable>
+</resources>

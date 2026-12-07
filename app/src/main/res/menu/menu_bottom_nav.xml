@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/tab_workbench"
+        android:icon="@drawable/ic_nav_workbench"
+        android:title="@string/tab_workbench" />
+    <item
+        android:id="@+id/tab_tasks"
+        android:icon="@drawable/ic_nav_tasks"
+        android:title="@string/tab_tasks" />
+    <item
+        android:id="@+id/tab_dialer"
+        android:icon="@drawable/ic_nav_dialer"
+        android:title="@string/tab_dialer" />
+    <item
+        android:id="@+id/tab_agents"
+        android:icon="@drawable/ic_nav_agents"
+        android:title="@string/tab_agents" />
+    <item
+        android:id="@+id/tab_crm"
+        android:icon="@drawable/ic_nav_crm"
+        android:title="@string/tab_crm" />
+</menu>

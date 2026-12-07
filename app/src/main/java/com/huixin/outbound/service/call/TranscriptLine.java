@@ -1,0 +1,44 @@
+package com.huixin.outbound.service.call;
+
+/**
+ * 单条通话转写记录（声文联动用）。
+ */
+public class TranscriptLine {
+
+    public static final String ROLE_AI = "ai";
+    public static final String ROLE_CUSTOMER = "customer";
+    public static final String ROLE_SYSTEM = "system";
+
+    /** 关键节点标记。 */
+    public static final String MARKER_NONE = "";
+    public static final String MARKER_PRICE = "price";
+    public static final String MARKER_OBJECTION = "objection";
+    public static final String MARKER_KB_HIT = "kb_hit";
+    public static final String MARKER_HIGH_INTENT = "high_intent";
+    public static final String MARKER_SENSITIVE = "sensitive";
+
+    public final String role;
+    public final String text;
+    /** 该句在录音中的起始时间（毫秒）。 */
+    public final long startMs;
+    public final String marker;
+
+    public TranscriptLine(String role, String text, long startMs, String marker) {
+        this.role = role == null ? ROLE_SYSTEM : role;
+        this.text = text == null ? "" : text;
+        this.startMs = Math.max(0L, startMs);
+        this.marker = marker == null ? MARKER_NONE : marker;
+    }
+
+    public boolean isCustomer() {
+        return ROLE_CUSTOMER.equals(role);
+    }
+
+    public boolean isAi() {
+        return ROLE_AI.equals(role);
+    }
+
+    public boolean hasMarker() {
+        return !MARKER_NONE.equals(marker);
+    }
+}
