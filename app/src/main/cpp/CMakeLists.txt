@@ -61,9 +61,9 @@ target_include_directories(huixin_hfp PRIVATE
 
 target_compile_features(huixin_hfp PRIVATE cxx_std_20)
 
-# 拆分为多编译单元后，用 LTO 回收跨文件内联与体积（实测 .so 从 6.7MB 回到 5.0MB）。
+# 拆分为多编译单元后，用 LTO 回收跨文件内联与体积，并显式启用 16 KB ELF 页对齐以兼容 Android 15+/16。
 target_compile_options(huixin_hfp PRIVATE -flto)
-target_link_options(huixin_hfp PRIVATE -flto)
+target_link_options(huixin_hfp PRIVATE -flto -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384)
 
 find_library(log-lib log)
 

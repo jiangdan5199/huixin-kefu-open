@@ -163,6 +163,11 @@ public final class SecurePrefsManager {
         return instance;
     }
 
+    /** 当前是否在使用 Android Keystore 硬件加密存储（false 表示降级到本地 AES 兜底）。 */
+    public boolean isUsingHardwareKeystore() {
+        return encrypted;
+    }
+
     // ---------------- 阿里云百炼 ----------------
 
     public String getBailianApiKey() {

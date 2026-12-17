@@ -319,6 +319,7 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
     // ---------------- 音频线程处理 ----------------
 
     private void runDownlinkLoop() {
+        AppExecutors.boostThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO, Thread.MAX_PRIORITY);
         while (workerRunning && !Thread.currentThread().isInterrupted()) {
             byte[] downlinkChunk;
             synchronized (downlinkLock) {
@@ -347,6 +348,7 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
     }
 
     private void runUplinkLoop() {
+        AppExecutors.boostThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO, Thread.MAX_PRIORITY);
         while (workerRunning && !Thread.currentThread().isInterrupted()) {
             UplinkChunk uplinkChunk;
             long flushGenSnapshot;

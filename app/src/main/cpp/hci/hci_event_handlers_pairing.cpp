@@ -68,6 +68,7 @@ std::vector<NativeEvent> HfpStackEngine::handleHciInquiryResult(const std::vecto
 
 
 std::vector<NativeEvent> HfpStackEngine::handleHciInquiryComplete(const std::vector<uint8_t>& bytes) {
+    (void) bytes;
     std::vector<NativeEvent> out;
     discoverStarted_ = false;
 

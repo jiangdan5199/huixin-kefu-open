@@ -327,13 +327,17 @@ public class BailianAsrClient {
         }
     }
 
-    /** 构建带心跳的共享 OkHttp 客户端。 */
-    public static OkHttpClient defaultHttpClient() {
-        return new OkHttpClient.Builder()
+    private static final class SharedHttpClientHolder {
+        private static final OkHttpClient INSTANCE = new OkHttpClient.Builder()
                 .pingInterval(15, TimeUnit.SECONDS)
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(0, TimeUnit.MILLISECONDS)
                 .retryOnConnectionFailure(true)
                 .build();
+    }
+
+    /** 获取全局共享、带心跳与连接池复用的 OkHttp 客户端单例。 */
+    public static OkHttpClient defaultHttpClient() {
+        return SharedHttpClientHolder.INSTANCE;
     }
 }

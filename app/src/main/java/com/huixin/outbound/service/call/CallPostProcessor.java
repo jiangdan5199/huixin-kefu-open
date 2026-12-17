@@ -2,6 +2,8 @@ package com.huixin.outbound.service.call;
 
 import android.content.Context;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 
@@ -52,6 +54,7 @@ final class CallPostProcessor {
             Logger.e(TAG, "skip finishAttempt: invalid attemptId=0 record=" + recordId);
         }
         touchCustomerLastCall(appContext, customerId);
+        RecordingStorageCleaner.pruneInBackground(appContext, recordingPath);
     }
 
     static boolean checkSensitiveAndAlert(Context appContext, SecurePrefsManager prefs,
@@ -108,6 +111,12 @@ final class CallPostProcessor {
             return;
         }
         PostCallIntentAnalyzer analyzer = new PostCallIntentAnalyzer(appContext, engine);
+        analyzeWithRetry(analyzer, transcriptText, recordId, attemptId, customerId, customerName, phone, 0);
+    }
+
+    private static void analyzeWithRetry(PostCallIntentAnalyzer analyzer, String transcriptText,
+                                         long recordId, long attemptId, long customerId,
+                                         String customerName, String phone, int retryCount) {
         analyzer.analyze(transcriptText, recordId, attemptId, customerId, customerName, phone,
                 new PostCallIntentAnalyzer.Callback() {
                     @Override
@@ -117,7 +126,15 @@ final class CallPostProcessor {
 
                     @Override
                     public void onError(Throwable error) {
-                        Logger.w(TAG, "post analysis failed", error);
+                        if (retryCount < 1) {
+                            Logger.w(TAG, "post analysis failed, retry once in 2500ms", error);
+                            new Handler(Looper.getMainLooper()).postDelayed(
+                                    () -> analyzeWithRetry(analyzer, transcriptText, recordId,
+                                            attemptId, customerId, customerName, phone, retryCount + 1),
+                                    2500L);
+                            return;
+                        }
+                        Logger.w(TAG, "post analysis failed after retry", error);
                     }
                 });
     }

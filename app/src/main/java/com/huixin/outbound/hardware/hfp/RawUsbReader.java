@@ -7,7 +7,9 @@ import static com.huixin.outbound.hardware.hfp.RawUsbConstants.TAG;
 import android.hardware.usb.UsbConstants;
 import android.hardware.usb.UsbDeviceConnection;
 import android.hardware.usb.UsbEndpoint;
+import android.os.Process;
 
+import com.huixin.outbound.util.AppExecutors;
 import com.huixin.outbound.util.Logger;
 
 import java.util.Arrays;
@@ -78,6 +80,7 @@ final class RawUsbReader {
     }
 
     private void runBulkOrInterruptLoop(UsbDeviceConnection connection, UsbEndpoint endpoint) {
+        AppExecutors.boostThreadPriority(Process.THREAD_PRIORITY_AUDIO, Thread.MAX_PRIORITY);
         byte[] buffer = new byte[4096];
         int fastErrorStreak = 0;
         while (running && !Thread.currentThread().isInterrupted()) {
@@ -128,6 +131,7 @@ final class RawUsbReader {
     }
 
     private void runScoLoop(UsbDeviceConnection connection, UsbEndpoint scoInEndpoint) {
+        AppExecutors.boostThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO, Thread.MAX_PRIORITY);
         byte[] buffer = new byte[4096];
         while (running && !Thread.currentThread().isInterrupted()) {
             try {

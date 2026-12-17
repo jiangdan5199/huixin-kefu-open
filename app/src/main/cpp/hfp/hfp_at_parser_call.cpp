@@ -83,14 +83,6 @@ void HfpStackEngine::handleCallIndicators(
         emitCallPartyNumber(raw, "HFP dialed number=", source);
     };
 
-    auto emitCallEvent = [&](const std::string& key, const std::string& detail = std::string()) {
-        std::string msg = "HFP call event " + key;
-        if (!detail.empty()) {
-            msg += " " + detail;
-        }
-        emitStatus(out, STAGE_READY, msg);
-    };
-
     if (context.sawRing || context.sawClip) {
         context.observedCallSignal = true;
         if (callSetupIndicatorValue_ == 0 && !callActive_) {

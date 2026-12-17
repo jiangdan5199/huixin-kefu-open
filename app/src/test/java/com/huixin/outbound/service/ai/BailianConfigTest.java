@@ -18,4 +18,12 @@ public class BailianConfigTest {
         Assert.assertNotNull(BailianConfig.validateWorkspaceId("ws/123"));
         Assert.assertNotNull(BailianConfig.validateWorkspaceId("工作空间"));
     }
+
+    @Test
+    public void defaultHttpClientReusesSingleSharedInstance() {
+        okhttp3.OkHttpClient first = BailianAsrClient.defaultHttpClient();
+        okhttp3.OkHttpClient second = BailianAsrClient.defaultHttpClient();
+        Assert.assertNotNull(first);
+        Assert.assertSame(first, second);
+    }
 }

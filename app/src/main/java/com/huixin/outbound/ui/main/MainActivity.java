@@ -10,6 +10,7 @@ import android.text.TextUtils;
 import android.view.View;
 import android.widget.Toast;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
@@ -64,6 +65,19 @@ public class MainActivity extends AppCompatActivity implements MainNavigator {
     private boolean miniBarShown;
     private boolean lastCallStateActive;
 
+    private final OnBackPressedCallback backPressedCallback = new OnBackPressedCallback(false) {
+        @Override
+        public void handleOnBackPressed() {
+            if (canPop()) {
+                pop();
+                return;
+            }
+            if (currentTab != TAB_WORKBENCH) {
+                selectTab(TAB_WORKBENCH);
+            }
+        }
+    };
+
     private final Runnable tickRunnable = new Runnable() {
         @Override
         public void run() {
@@ -88,6 +102,7 @@ public class MainActivity extends AppCompatActivity implements MainNavigator {
         super.onCreate(savedInstanceState);
         binding = ActivityMainBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
+        getOnBackPressedDispatcher().addCallback(this, backPressedCallback);
         applyWindowInsets();
 
         binding.bottomNav.setOnTabSelectedListener(this::selectTab);
@@ -171,6 +186,7 @@ public class MainActivity extends AppCompatActivity implements MainNavigator {
         super.onResume();
         refreshWorkbenchHeader();
         refreshMiniBar();
+        updateBackCallbackEnabled();
     }
 
     @Override
@@ -346,17 +362,8 @@ public class MainActivity extends AppCompatActivity implements MainNavigator {
         }
     }
 
-    @Override
-    public void onBackPressed() {
-        if (canPop()) {
-            pop();
-            return;
-        }
-        if (currentTab != TAB_WORKBENCH) {
-            selectTab(TAB_WORKBENCH);
-            return;
-        }
-        super.onBackPressed();
+    private void updateBackCallbackEnabled() {
+        backPressedCallback.setEnabled(canPop() || currentTab != TAB_WORKBENCH);
     }
 
     // ---------------- 顶栏 / 底栏 / 迷你条 ----------------
@@ -415,6 +422,7 @@ public class MainActivity extends AppCompatActivity implements MainNavigator {
             refreshWorkbenchHeader();
         }
         refreshMiniBar();
+        updateBackCallbackEnabled();
     }
 
     private void refreshWorkbenchHeader() {

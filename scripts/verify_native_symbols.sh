@@ -5,17 +5,30 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CPP_DIR="$ROOT/app/src/main/cpp"
-SDK="${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}"
+SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+if [ -z "$SDK" ]; then
+  if [ -d "$HOME/Library/Android/sdk" ]; then
+    SDK="$HOME/Library/Android/sdk"
+  else
+    SDK="$HOME/Android/Sdk"
+  fi
+fi
 CMAKE="$SDK/cmake/3.22.1/bin/cmake"
 NINJA="$SDK/cmake/3.22.1/bin/ninja"
-NDK="$SDK/ndk/27.0.12077973"
+NDK="${ANDROID_NDK_HOME:-$SDK/ndk/27.0.12077973}"
 TOOLCHAIN="$NDK/build/cmake/android.toolchain.cmake"
-NM="$NDK/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-nm"
+case "$(uname -s)" in
+  Darwin) HOST_TAG="darwin-x86_64" ;;
+  Linux) HOST_TAG="linux-x86_64" ;;
+  *) HOST_TAG="linux-x86_64" ;;
+esac
+NM="$NDK/toolchains/llvm/prebuilt/$HOST_TAG/bin/llvm-nm"
+OBJDUMP="$NDK/toolchains/llvm/prebuilt/$HOST_TAG/bin/llvm-objdump"
 
 ABI="${1:-arm64-v8a}"
 BUILD_DIR="/tmp/huixin-native-verify-$ABI"
 
-for tool in "$CMAKE" "$NINJA" "$NM"; do
+for tool in "$CMAKE" "$NINJA" "$NM" "$OBJDUMP"; do
   if [ ! -x "$tool" ]; then
     echo "缺少工具: $tool" >&2
     exit 1
@@ -52,4 +65,12 @@ if [ "$WARNINGS" -gt 0 ]; then
   exit 1
 fi
 
-echo "原生层校验通过"
+if "$OBJDUMP" -p "$SO" | grep -q "LOAD"; then
+  if "$OBJDUMP" -p "$SO" | grep "LOAD" | grep -vq "2\*\*14"; then
+    echo "警告: 存在非 16KB 对齐 LOAD 段（检查 max-page-size）" >&2
+    "$OBJDUMP" -p "$SO" | grep "LOAD" >&2
+    exit 1
+  fi
+fi
+
+echo "原生层校验通过（16KB 页对齐已验证）"

@@ -2,6 +2,7 @@ package com.huixin.outbound.util;
 
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Process;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -82,6 +83,21 @@ public final class AppExecutors {
             task.run();
         } else {
             main().post(task);
+        }
+    }
+
+    /** 在当前线程安全提升系统调度优先级，兼容 JVM 单测与受限设备。 */
+    public static void boostThreadPriority(int osPriority, int jvmPriority) {
+        int clampedJvm = Math.max(Thread.MIN_PRIORITY, Math.min(Thread.MAX_PRIORITY, jvmPriority));
+        try {
+            Thread.currentThread().setPriority(clampedJvm);
+        } catch (Throwable ignored) {
+            // 忽略虚拟机策略限制
+        }
+        try {
+            Process.setThreadPriority(osPriority);
+        } catch (Throwable ignored) {
+            // JVM 单元测试或非特权环境下保持安全降级
         }
     }
 
