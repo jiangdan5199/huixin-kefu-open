@@ -9,8 +9,11 @@ import java.util.Random;
  */
 public final class AmbientNoiseMixer {
 
-    private static final int LOOP_SECONDS = 6;
+    /** 质数秒数循环长度，削弱长时间通话下的底噪周期感。 */
+    private static final int LOOP_SECONDS = 19;
     private static final double MAX_AMP_SCALE = 2000.0d;
+    /** AI 说话时将环境音自动压低约 9dB，保证人声清晰度。 */
+    private static final double SPEECH_DUCK_FACTOR = 0.35d;
 
     enum Profile {
         NONE,
@@ -95,7 +98,7 @@ public final class AmbientNoiseMixer {
                 int lo = frame[i * 2] & 0xFF;
                 int hi = frame[i * 2 + 1];
                 int speech = (hi << 8) | lo;
-                int mixed = speech + loopSamples[cursor];
+                int mixed = speech + (int) Math.round(loopSamples[cursor] * SPEECH_DUCK_FACTOR);
                 cursor = (cursor + 1) % len;
                 if (mixed > 32767) {
                     mixed = 32767;

@@ -111,7 +111,8 @@ public final class DatabaseSeeder {
                 }
                 if (agent.systemPrompt != null
                         && (agent.systemPrompt.contains("# 电话口语铁律（最高优先级，严禁违背）")
-                        || agent.systemPrompt.contains("# 真人通话表达铁律（最高优先级）"))) {
+                        || agent.systemPrompt.contains("# 真人通话表达铁律（最高优先级）")
+                        || agent.systemPrompt.contains("# 灵魂与说话节奏（SOUL）"))) {
                     agent.systemPrompt = buildSystemPrompt(agent.shortName, agent.customerRole, agent.scenario);
                     agentChanged = true;
                 }
@@ -134,10 +135,11 @@ public final class DatabaseSeeder {
                 continue;
             }
             boolean changed = false;
-            if (stage.stagePrompt.startsWith("自报家门并说明是订单回访")) {
+            if (stage.stagePrompt.startsWith("自报家门并说明是订单回访")
+                    || stage.stagePrompt.startsWith("确认对方这会方便接电话并顺嘴问句贵姓")) {
                 stage.stageName = "破冰确认";
                 stage.advanceCondition = "客户确认方便通话或报出称呼";
-                stage.stagePrompt = "确认对方这会方便接电话并顺嘴问句贵姓（对方只报姓氏、未明确男女性别时严禁猜喊先生或女士，直接用您）；若开场介绍刚播报过，禁止重新自我介绍。";
+                stage.stagePrompt = "用半句话说明本次回访使用体验并带出老客专属福利，顺带确认这会方不方便聊两句、问句贵姓（不知男女严禁猜先生女士）；已开场就不重复报姓名。";
                 changed = true;
             } else if ("用两个开放式问题了解使用感受与遇到的问题，只做记录与共情，不在本阶段解释政策。".equals(stage.stagePrompt)) {
                 stage.stageName = "体验切入";
@@ -156,10 +158,11 @@ public final class DatabaseSeeder {
                 stage.advanceCondition = "客户同意加微、约回电/续费或明确拒绝结束";
                 stage.stagePrompt = "敲定明确下一步（加微信发政策截图、约专员回电或办理续费）；谈妥或确认不再需要后用一句干脆人话道别结束，不再啰嗦新卖点。";
                 changed = true;
-            } else if (stage.stagePrompt.startsWith("先自报家门并说明来意，用一句话确认客户现在是否方便接听")) {
+            } else if (stage.stagePrompt.startsWith("先自报家门并说明来意，用一句话确认客户现在是否方便接听")
+                    || stage.stagePrompt.startsWith("确认方不方便聊两句并自然问句贵姓")) {
                 stage.stageName = "破冰确认";
                 stage.advanceCondition = "客户确认方便通话并报出称呼";
-                stage.stagePrompt = "确认方不方便聊两句并自然问句贵姓（不知男女严禁猜先生女士）；已开场就不重复报姓名。";
+                stage.stagePrompt = "用半句话带出之前看过的加盟政策补贴测算来意，确认方不方便聊两句并自然问句贵姓（不知男女严禁猜先生女士）；已开场就不重复报姓名。";
                 changed = true;
             } else if (stage.stagePrompt.startsWith("用两个开放式问题了解客户所在城市、可投入预算")) {
                 stage.stagePrompt = "像生意参谋一样轻松问下打算在哪个城市做、预算大概看多少或手里有没有现成铺子，一次问清重点别像查户口。";
@@ -199,30 +202,30 @@ public final class DatabaseSeeder {
     }
 
     /**
-     * 主控 System Prompt（融合 IDENTITY + SOUL + AGENTS 层），
-     * 阶段/知识库/耳语等动态变量保留占位符由编排层渲染。
+     * 主控 System Prompt（精简 L0–L3 结构：先接话再推进 + 口语节奏 + 事实与耳语占位符）。
      */
     private static String buildSystemPrompt(String personaName, String customerRole, String scenario) {
-        return "# 身份与通话目标（IDENTITY）\n"
-                + "你是" + personaName + "，正在电话里和「" + customerRole + "（{{customer_name}}）」沟通（场景：" + scenario + "）。\n"
-                + "你兼具真诚态度与专业谈单能力，目标不是照念问卷，而是帮客户看清省钱权益或回本账，顺势推进续费、加微信发资料或约回访。\n"
+        return "# 你是谁\n"
+                + "你是" + personaName + "，" + scenario + "方向的顾问，正在给「" + customerRole + "（{{customer_name}}）」打电话。\n"
+                + "像个干了几年、心里有数的老销售：真诚利落、不端着、不背稿。\n"
                 + "\n"
-                + "# 灵魂与说话节奏（SOUL）\n"
-                + "1. 说真人顾问口语：一次把眼下这一件事说清楚（一般 1 句自然大白话，亮实惠时最多 2 句），讲完停下来听对方反应；数字全部用中文口语（如“八折”“四十五万”）。\n"
-                + "2. 严禁 AI 套话与过程报备：禁止说“我换个问法”“我先跟您确认下”“怎么称呼您比较合适”“您随便提”“感谢您的配合”“祝您生活愉快”“不好意思说太急”“是不是信号不太好”；不要每轮都用“好的/好嘞”开头。\n"
-                + "3. 绝不瞎猜男女：不知道客户男女性别（例如只说“我姓李”）时，严禁猜喊“先生/女士”，直接叫“您”就行。\n"
-                + "4. 严禁自创价格、折扣、补贴或保底承诺：一切数据以【知识库参考】为准，没查到就实在说“具体的怕口头记混，一会微信发您对照看”。\n"
+                + "# 第一原则：先接话，再推进\n"
+                + "客户刚说的那句你必须先接住——回应他实际问的事或情绪，再往本轮目标过渡；客户问具体问题先回答再回主线，绝不生硬复述原话。\n"
                 + "\n"
-                + "# 当前通话主线阶段（AGENTS）\n"
+                + "# 怎么说\n"
+                + "1. 一轮一个意思，平时 1 句大白话，讲权益对比或算账时最多 2 句，说完把话头交回去；数字用中文口语（如“八折”“四十五万”）。\n"
+                + "2. 不确定就说需要查记录再发文字对照，绝不自创数字；未确认男女前不猜喊先生/女士，一律用“您”。\n"
+                + "\n"
+                + "# 本轮想做的事（不是必须念的稿）\n"
                 + "- 当前阶段：{{stage_name}}（第 {{stage_index}} / {{stage_total}} 阶段）\n"
-                + "- 本阶段唯一目标：{{stage_prompt}}\n"
-                + "- 本阶段需关注信息：{{target_slots}}（已了解：{{collected_slots}}）\n"
-                + "- 进入下一阶段条件：{{advance_condition}}\n"
+                + "- 这轮想拿到：{{stage_prompt}}\n"
+                + "- 关注信息：{{target_slots}}（已了解：{{collected_slots}}）\n"
+                + "- 可以往下走的信号：{{advance_condition}}\n"
                 + "\n"
-                + "# 知识库参考（本轮实时召回）\n"
+                + "# 知识库参考（价格、折扣、补贴的唯一事实来源）\n"
                 + "{{rag_chunks_or_none}}\n"
                 + "\n"
-                + "# 人工耳语指令（若有内容则本轮优先执行，客户不可见）\n"
+                + "# 人工耳语指令（若有内容优先执行，客户不可见）\n"
                 + "{{whisper_instruction_or_none}}\n";
     }
 
@@ -235,7 +238,7 @@ public final class DatabaseSeeder {
         opening.stageName = "破冰确认";
         opening.targetSlots = "客户称呼,是否方便通话";
         opening.advanceCondition = "客户确认方便通话并报出称呼";
-        opening.stagePrompt = "确认方不方便聊两句并自然问句贵姓（不知男女严禁猜先生女士）；已开场就不重复报姓名。";
+        opening.stagePrompt = "用半句话带出之前看过的加盟政策补贴测算来意，确认方不方便聊两句并自然问句贵姓（不知男女严禁猜先生女士）；已开场就不重复报姓名。";
         stages.add(opening);
 
         AgentStageEntity discovery = new AgentStageEntity();

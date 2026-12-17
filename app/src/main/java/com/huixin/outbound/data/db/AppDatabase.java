@@ -47,7 +47,7 @@ import com.huixin.outbound.data.db.entity.TaskQueueItemEntity;
                 CallbackReminderEntity.class
         },
         version = 2,
-        exportSchema = false
+        exportSchema = true
 )
 public abstract class AppDatabase extends RoomDatabase {
 

@@ -53,6 +53,10 @@ public class BailianTtsClient {
     private volatile WebSocket webSocket;
     private volatile WebSocket connectingSocket;
     private volatile boolean connected;
+    private volatile WebSocket standbySocket;
+    private volatile WebSocket standbyConnectingSocket;
+    private volatile boolean standbyConnected;
+    private volatile boolean standbyEnabled = true;
     private volatile boolean roundActive;
     private volatile boolean taskStarted;
     private volatile boolean closed;
@@ -85,31 +89,77 @@ public class BailianTtsClient {
         this.roundSeed = java.util.concurrent.ThreadLocalRandom.current().nextInt(0, 65536);
     }
 
+    /** 是否启用双连接热备（默认开启；单测可关闭以便精确断言单连接生命周期）。 */
+    void setStandbyEnabled(boolean enabled) {
+        this.standbyEnabled = enabled;
+    }
+
     /** 建立长连接（可多次调用，幂等）。 */
     public void connect() {
+        Request request;
         synchronized (lock) {
-            if (closed || connected || connectingSocket != null) {
+            if (closed) {
                 return;
             }
-            Request request;
-            try {
-                Request.Builder builder = new Request.Builder()
-                        .url(config.websocketUrl())
-                        .addHeader("Authorization", config.authorizationHeader())
-                        .addHeader("user-agent", "HuixinOutbound/2.0 (Android)");
-                if (config.hasWorkspaceId()) {
-                    builder.addHeader("X-DashScope-WorkSpace", config.getWorkspaceId());
-                }
-                request = builder.build();
-            } catch (IllegalArgumentException error) {
-                Logger.e(TAG, "invalid tts request config", error);
-                if (listener != null) {
-                    listener.onError("TTS 配置包含非法字符，请检查百炼密钥与空间设置");
-                }
+            if (connected || connectingSocket != null) {
+                connectStandbyLocked();
                 return;
             }
-            connectingSocket = httpClient.newWebSocket(request, new TtsWebSocketListener());
+            if (standbySocket != null && standbyConnected) {
+                webSocket = standbySocket;
+                connected = true;
+                standbySocket = null;
+                standbyConnected = false;
+                connectStandbyLocked();
+                return;
+            }
+            request = buildWsRequestLocked();
+            if (request == null) {
+                return;
+            }
+            connectingSocket = httpClient.newWebSocket(request, new TtsWebSocketListener(false));
         }
+    }
+
+    private void connectStandbyLocked() {
+        if (!standbyEnabled || closed || standbyConnected || standbyConnectingSocket != null || standbySocket != null) {
+            return;
+        }
+        Request request = buildWsRequestQuietly();
+        if (request != null) {
+            standbyConnectingSocket = httpClient.newWebSocket(request, new TtsWebSocketListener(true));
+        }
+    }
+
+    private Request buildWsRequestLocked() {
+        try {
+            return buildWsRequest();
+        } catch (IllegalArgumentException error) {
+            Logger.e(TAG, "invalid tts request config", error);
+            if (listener != null) {
+                listener.onError("TTS 配置包含非法字符，请检查百炼密钥与空间设置");
+            }
+            return null;
+        }
+    }
+
+    private Request buildWsRequestQuietly() {
+        try {
+            return buildWsRequest();
+        } catch (IllegalArgumentException error) {
+            return null;
+        }
+    }
+
+    private Request buildWsRequest() {
+        Request.Builder builder = new Request.Builder()
+                .url(config.websocketUrl())
+                .addHeader("Authorization", config.authorizationHeader())
+                .addHeader("user-agent", "HuixinOutbound/2.0 (Android)");
+        if (config.hasWorkspaceId()) {
+            builder.addHeader("X-DashScope-WorkSpace", config.getWorkspaceId());
+        }
+        return builder.build();
     }
 
     /**
@@ -129,9 +179,10 @@ public class BailianTtsClient {
         endRound();
     }
 
-    /** 开启新一轮合成（每轮使用全新 task_id）。 */
+    /** 开启新一轮合成（每轮使用全新 task_id；若主连接失效则优先无感晋升热备连接）。 */
     public void beginRound() {
         WebSocket socketToSend = null;
+        boolean needConnect = false;
         synchronized (lock) {
             roundActive = true;
             taskStarted = false;
@@ -139,20 +190,25 @@ public class BailianTtsClient {
             pendingChunks = new ArrayList<>();
             if (webSocket != null && connected) {
                 socketToSend = webSocket;
+            } else if (standbySocket != null && standbyConnected) {
+                webSocket = standbySocket;
+                connected = true;
+                standbySocket = null;
+                standbyConnected = false;
+                socketToSend = webSocket;
+                Logger.i(TAG, "promoted hot-standby tts socket for new round");
+                connectStandbyLocked();
+            } else {
+                needConnect = true;
             }
         }
-        if (socketToSend == null) {
+        if (needConnect) {
+            TurnMetrics.noteTtsReconnect();
             connect();
             return;
         }
         if (!socketToSend.send(buildRunTask())) {
-            synchronized (lock) {
-                if (webSocket == socketToSend) {
-                    webSocket = null;
-                    connected = false;
-                }
-            }
-            connect();
+            handleSendFailure(socketToSend, null);
         }
     }
 
@@ -161,13 +217,18 @@ public class BailianTtsClient {
         if (chunk == null || chunk.trim().isEmpty() || !roundActive) {
             return;
         }
-        WebSocket socket = webSocket;
-        if (socket != null && connected && taskStarted) {
-            socket.send(buildContinueTask(chunk));
-            return;
-        }
+        WebSocket socket;
+        boolean ready;
         synchronized (lock) {
-            pendingChunks.add(chunk);
+            socket = webSocket;
+            ready = socket != null && connected && taskStarted;
+            if (!ready) {
+                pendingChunks.add(chunk);
+                return;
+            }
+        }
+        if (!socket.send(buildContinueTask(chunk))) {
+            handleSendFailure(socket, chunk);
         }
     }
 
@@ -176,20 +237,61 @@ public class BailianTtsClient {
         if (!roundActive) {
             return;
         }
-        WebSocket socket = webSocket;
-        if (socket != null && connected && taskStarted) {
-            socket.send(buildFinishTask());
-            return;
-        }
+        WebSocket socket;
+        boolean ready;
         synchronized (lock) {
-            if (!pendingChunks.contains(END_ROUND_MARKER)) {
-                pendingChunks.add(END_ROUND_MARKER);
+            socket = webSocket;
+            ready = socket != null && connected && taskStarted;
+            if (!ready) {
+                if (!pendingChunks.contains(END_ROUND_MARKER)) {
+                    pendingChunks.add(END_ROUND_MARKER);
+                }
+                return;
             }
+        }
+        if (!socket.send(buildFinishTask())) {
+            handleSendFailure(socket, END_ROUND_MARKER);
+        }
+    }
+
+    private void handleSendFailure(WebSocket failedSocket, String retryToken) {
+        boolean needConnect = false;
+        WebSocket promoted = null;
+        synchronized (lock) {
+            if (webSocket == failedSocket) {
+                webSocket = null;
+                connected = false;
+                taskStarted = false;
+            }
+            if (roundActive) {
+                if (retryToken != null) {
+                    pendingChunks.add(retryToken);
+                }
+                if (standbySocket != null && standbyConnected) {
+                    webSocket = standbySocket;
+                    connected = true;
+                    standbySocket = null;
+                    standbyConnected = false;
+                    promoted = webSocket;
+                    connectStandbyLocked();
+                } else {
+                    needConnect = true;
+                }
+            }
+        }
+        if (promoted != null) {
+            Logger.i(TAG, "promoted hot-standby tts socket after send failure");
+            if (!promoted.send(buildRunTask())) {
+                handleSendFailure(promoted, null);
+            }
+        } else if (needConnect) {
+            TurnMetrics.noteTtsReconnect();
+            connect();
         }
     }
 
     /**
-     * 停止当前轮播报。仅当确实存在在途任务（roundActive）时关闭连接；
+     * 停止当前轮播报。仅当存在在途任务（roundActive）时关闭主连接并立即晋升热备连接；
      * 空闲健康连接予以保留以便下一轮复用，免去重复 TCP/TLS/WS 握手。
      */
     public void cancelRound() {
@@ -208,6 +310,14 @@ public class BailianTtsClient {
                 connectingSocket = null;
                 connected = false;
                 taskId = null;
+                if (standbySocket != null && standbyConnected) {
+                    webSocket = standbySocket;
+                    connected = true;
+                    standbySocket = null;
+                    standbyConnected = false;
+                    Logger.i(TAG, "barge-in switched immediately to standby tts socket");
+                    connectStandbyLocked();
+                }
             }
         }
         if (!hadActiveRound) {
@@ -226,6 +336,8 @@ public class BailianTtsClient {
     public void close() {
         WebSocket socket;
         WebSocket pending;
+        WebSocket standby;
+        WebSocket standbyPending;
         synchronized (lock) {
             closed = true;
             roundActive = false;
@@ -235,13 +347,22 @@ public class BailianTtsClient {
             pending = connectingSocket;
             connectingSocket = null;
             connected = false;
+            standby = standbySocket;
+            standbySocket = null;
+            standbyPending = standbyConnectingSocket;
+            standbyConnectingSocket = null;
+            standbyConnected = false;
             pendingChunks = new ArrayList<>();
         }
-        if (socket != null) {
-            socket.close(1000, "client close");
-        }
-        if (pending != null && pending != socket) {
-            pending.close(1000, "client close");
+        closeQuietly(socket, "client close");
+        closeQuietly(pending != socket ? pending : null, "client close");
+        closeQuietly(standby, "client close");
+        closeQuietly(standbyPending != standby ? standbyPending : null, "client close");
+    }
+
+    private static void closeQuietly(WebSocket ws, String reason) {
+        if (ws != null) {
+            ws.close(1000, reason);
         }
     }
 
@@ -360,26 +481,81 @@ public class BailianTtsClient {
         }
     }
 
+    void attachSocketsForTest(WebSocket primary, WebSocket standby) {
+        synchronized (lock) {
+            this.webSocket = primary;
+            this.connected = primary != null;
+            this.standbySocket = standby;
+            this.standbyConnected = standby != null;
+        }
+    }
+
+    void setRoundActiveForTest(String testTaskId, boolean started) {
+        synchronized (lock) {
+            this.roundActive = true;
+            this.taskId = testTaskId;
+            this.taskStarted = started;
+        }
+    }
+
+    boolean hasActiveSocketForTest() {
+        synchronized (lock) {
+            return webSocket != null && connected;
+        }
+    }
+
+    void deliverTextEventForTest(String json) {
+        handleTextEvent(json);
+    }
+
     private final class TtsWebSocketListener extends WebSocketListener {
+
+        private final boolean isStandbyRole;
+
+        TtsWebSocketListener(boolean isStandbyRole) {
+            this.isStandbyRole = isStandbyRole;
+        }
 
         @Override
         public void onOpen(WebSocket socket, Response response) {
-            boolean sendRunTask;
+            boolean sendRunTask = false;
             synchronized (lock) {
-                if (closed || socket != connectingSocket) {
-                    if (socket != webSocket) {
-                        socket.close(1000, "stale socket");
-                    }
+                if (closed) {
+                    socket.close(1000, "closed");
                     return;
                 }
-                connectingSocket = null;
-                webSocket = socket;
-                connected = true;
-                sendRunTask = roundActive;
+                if (isStandbyRole) {
+                    if (socket != standbyConnectingSocket) {
+                        socket.close(1000, "stale standby");
+                        return;
+                    }
+                    standbyConnectingSocket = null;
+                    if (webSocket == null && !connected) {
+                        webSocket = socket;
+                        connected = true;
+                        sendRunTask = roundActive;
+                        connectStandbyLocked();
+                    } else {
+                        standbySocket = socket;
+                        standbyConnected = true;
+                    }
+                } else {
+                    if (socket != connectingSocket) {
+                        if (socket != webSocket) {
+                            socket.close(1000, "stale socket");
+                        }
+                        return;
+                    }
+                    connectingSocket = null;
+                    webSocket = socket;
+                    connected = true;
+                    sendRunTask = roundActive;
+                    connectStandbyLocked();
+                }
             }
-            Logger.i(TAG, "tts socket opened");
-            if (sendRunTask) {
-                socket.send(buildRunTask());
+            Logger.i(TAG, isStandbyRole ? "tts standby socket opened" : "tts socket opened");
+            if (sendRunTask && !socket.send(buildRunTask())) {
+                handleSendFailure(socket, null);
             }
         }
 
@@ -412,12 +588,18 @@ public class BailianTtsClient {
         public void onClosed(WebSocket socket, int code, String reason) {
             boolean notifyFinished = false;
             synchronized (lock) {
+                if (socket == standbySocket || socket == standbyConnectingSocket) {
+                    if (socket == standbyConnectingSocket) standbyConnectingSocket = null;
+                    if (socket == standbySocket) {
+                        standbySocket = null;
+                        standbyConnected = false;
+                    }
+                    return;
+                }
                 if (socket != webSocket && socket != connectingSocket) {
                     return;
                 }
-                if (socket == connectingSocket) {
-                    connectingSocket = null;
-                }
+                if (socket == connectingSocket) connectingSocket = null;
                 if (socket == webSocket) {
                     webSocket = null;
                     connected = false;
@@ -438,10 +620,16 @@ public class BailianTtsClient {
             boolean active;
             boolean notifyFinished = false;
             synchronized (lock) {
-                active = (socket == webSocket || socket == connectingSocket);
-                if (socket == connectingSocket) {
-                    connectingSocket = null;
+                if (socket == standbySocket || socket == standbyConnectingSocket) {
+                    if (socket == standbyConnectingSocket) standbyConnectingSocket = null;
+                    if (socket == standbySocket) {
+                        standbySocket = null;
+                        standbyConnected = false;
+                    }
+                    return;
                 }
+                active = (socket == webSocket || socket == connectingSocket);
+                if (socket == connectingSocket) connectingSocket = null;
                 if (socket == webSocket) {
                     webSocket = null;
                     connected = false;
@@ -477,7 +665,7 @@ public class BailianTtsClient {
             String event = header.optString("event");
             String eventTaskId = header.optString("task_id", "");
             String activeTaskId = taskId;
-            if (!eventTaskId.isEmpty() && activeTaskId != null && !eventTaskId.equals(activeTaskId)) {
+            if (!eventTaskId.isEmpty() && (activeTaskId == null || !eventTaskId.equals(activeTaskId))) {
                 Logger.i(TAG, "ignore stale tts event " + event + " task=" + eventTaskId);
                 return;
             }
@@ -512,11 +700,11 @@ public class BailianTtsClient {
                 case "task-failed":
                     String message = header.optString("error_message", "语音合成任务失败");
                     Logger.e(TAG, "tts task-failed: " + message);
+                    boolean wasActive = roundActive;
                     taskStarted = false;
                     roundActive = false;
-                    if (listener != null) {
+                    if (wasActive && listener != null) {
                         listener.onError(message);
-                        listener.onRoundFinished();
                     }
                     break;
                 default:

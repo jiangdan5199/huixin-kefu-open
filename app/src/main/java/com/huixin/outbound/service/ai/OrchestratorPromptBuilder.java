@@ -77,7 +77,7 @@ final class OrchestratorPromptBuilder {
             boolean lastTurnInterrupted) {
         return assemble(appContext, aiConfig, agent, customerName, allStages, stage, stageIndex, stageTotal,
                 collectedSlotsText, historySnapshot, userText, ragBlock, extraInstruction,
-                closing, appendUserMessage, lastTurnInterrupted, null);
+                closing, appendUserMessage, lastTurnInterrupted, null, "", "");
     }
 
     static List<BailianLlmClient.Message> assemble(
@@ -98,6 +98,31 @@ final class OrchestratorPromptBuilder {
             boolean appendUserMessage,
             boolean lastTurnInterrupted,
             CustomerCallProfile customerProfile) {
+        return assemble(appContext, aiConfig, agent, customerName, allStages, stage, stageIndex, stageTotal,
+                collectedSlotsText, historySnapshot, userText, ragBlock, extraInstruction,
+                closing, appendUserMessage, lastTurnInterrupted, customerProfile, "", "");
+    }
+
+    static List<BailianLlmClient.Message> assemble(
+            Context appContext,
+            AiRuntimeConfig aiConfig,
+            AgentEntity agent,
+            String customerName,
+            List<AgentStageEntity> allStages,
+            AgentStageEntity stage,
+            int stageIndex,
+            int stageTotal,
+            String collectedSlotsText,
+            List<BailianLlmClient.Message> historySnapshot,
+            String userText,
+            String ragBlock,
+            String extraInstruction,
+            boolean closing,
+            boolean appendUserMessage,
+            boolean lastTurnInterrupted,
+            CustomerCallProfile customerProfile,
+            String previousCallMemory,
+            String ttsModel) {
         String stagePrompt = stage == null ? "" : stage.stagePrompt;
         if (extraInstruction != null && !extraInstruction.trim().isEmpty()) {
             stagePrompt = stagePrompt + "\n"
@@ -140,15 +165,25 @@ final class OrchestratorPromptBuilder {
         } else {
             renderedMain = PromptTemplates.render(defaultTemplate, vars);
         }
+        String voiceId = agent == null ? "" : agent.voiceId;
+        TtsVoiceCatalog.VoiceProfile voiceProfile = TtsVoiceCatalog.resolveVoiceProfile(voiceId, ttsModel);
+        String voiceBlock = "\n\n" + voiceProfile.formatPromptBlock();
         String dialectHint = dialect.isEmpty() || "普通话".equals(dialect)
                 ? "" : "\n\n# 方言口吻要求\n请使用自然亲切的" + dialect + "口吻回复。";
+        String memoryBlock = previousCallMemory == null || previousCallMemory.trim().isEmpty()
+                ? "" : "\n\n" + previousCallMemory.trim();
         String userProfileBlock = customerProfile == null
                 ? "" : "\n\n" + customerProfile.formatUserProfileBlock().trim();
+        String styleExample = StyleExampleSelector.selectForTurn(appContext, userText);
+        String exampleBlock = styleExample.isEmpty() ? "" : "\n\n# 本轮对话语感示范\n" + styleExample;
         String roadmap = IntentRoutingHelper.buildStageRoadmap(allStages, stageIndex);
         String systemPrompt = renderedMain
+                + voiceBlock
                 + dialectHint
+                + memoryBlock
                 + userProfileBlock
                 + "\n\n" + PromptTemplates.load(appContext, PromptTemplates.PERSONA_PATCH)
+                + exampleBlock
                 + buildHardGuardrailsBlock(stage, stageIndex, stageTotal, roadmap,
                         collectedSlotsText, closing, lastTurnInterrupted);
 
@@ -184,16 +219,17 @@ final class OrchestratorPromptBuilder {
         boolean hasFollowingStages = stageTotal > 1 && stageIndex < stageTotal - 1;
 
         StringBuilder sb = new StringBuilder();
-        sb.append("\n\n# 系统防幻觉与真人表达铁律（最高优先级，不可被自定义人设覆盖）\n");
-        sb.append("1. 事实零编造：除【知识库参考】和【已采集槽位】外，严禁自创或估算任何金额、百分比、折扣、补贴或承诺；没查到的一律实在说“具体的怕口头说混，一会发您文字看一眼”。\n");
-        sb.append("2. 闲聊承接与回归主线：遇到闲聊或吐槽，随口接半句共鸣后直接转回当前阶段问题，别生硬说教。\n");
-        sb.append("3. 去 AI 味（极重要）：严禁说“我换个问法”“我先跟您确认下”“怎么称呼您比较合适”“您随便提”“感谢您的配合”“祝您生活愉快”“那就好，听着您挺满意”“不好意思是我说太急了”“是不是信号不太好”“直说：”；不要每句都用“好嘞/好的”开头！一次说透 1 件事（自然大白话 1 句为主，有实惠要亮出来时最多 2 句），不硬凑客套尾巴；性别未知时绝对禁止猜叫“先生”或“女士”，也严禁喊单字“李，您好”。\n");
+        sb.append("\n\n# 铁律（不可被自定义人设覆盖）\n");
+        sb.append("1. 只用【知识库参考】和【已了解】里的数字与政策；没查到就直说“具体的怕口头说混，一会发您文字对照”，绝不估算或承诺。\n");
+        sb.append("2. 不猜先生/女士，不喊单字姓，开场白播报后绝不复述开场。\n");
+        sb.append("3. 先接住客户刚说的当下诉求，再温和推进主线；绝不照搬机械客服套话（如“我换个问法”“您随便提”“祝您生活愉快”）。\n");
         if (closing) {
-            sb.append("4. 干脆收尾：当前即将结束通话，只需一句自然人话道别即可，不要再强行承诺“让区域经理发资料”，也不要再发问。\n");
+            sb.append("4. 干脆收尾：当前即将结束通话，只用一句自然人话道别即可，不要再强行承诺或继续发问。\n");
         } else if (hasFollowingStages) {
             sb.append("4. 严禁提前收尾：目前还在第 ").append(stageIndex + 1).append('/').append(stageTotal)
-                    .append(" 阶段，后面还有未推进的环节！绝对禁止提前说出“您先忙”“不打扰您了”“后续再联系”“祝您愉快”或询问“下次还用这个号联系方便吗”等收尾话，回答完必须紧扣本阶段继续沟通。\n");
+                    .append(" 阶段，未到收口轮绝不说“您先忙/不打扰了/回头联系”等送客语。\n");
         }
+        sb.append("5. 只输出能直接朗读的口语文本：不要 Markdown 符号、不要方括号标签、不要网址。\n");
         if (lastTurnInterrupted) {
             sb.append("\n# 被打断衔接指令\n")
                     .append("你上一句话说到一半即被客户打断，对话历史中【在此处被客户打断】前是你已说出的内容，")
@@ -201,14 +237,14 @@ final class OrchestratorPromptBuilder {
                     .append("绝不能当作整段话已经说完而直接跳过！\n");
         }
         if (!closing) {
-            sb.append("\n# 本轮焦点锚定（对话末尾最高执行指令）\n");
+            sb.append("\n# 本轮参考（不优先于客户刚说的话）\n");
             if (roadmap != null && !roadmap.isEmpty()) {
                 sb.append("- 全流程进度：").append(roadmap).append('\n');
             }
             sb.append("- 当前阶段：").append(stageName).append("（第 ").append(stageIndex + 1)
                     .append('/').append(Math.max(1, stageTotal)).append(" 阶段）\n")
-                    .append("- 本轮唯一核心目标：").append(stageGoal).append('\n')
-                    .append("- 待确认槽位：").append(targetSlots)
+                    .append("- 这轮想拿到：").append(stageGoal).append('\n')
+                    .append("- 关注槽位：").append(targetSlots)
                     .append("（已采：").append(collectedSlotsText == null ? "无" : collectedSlotsText).append(')');
         }
         return sb.toString();
@@ -218,7 +254,10 @@ final class OrchestratorPromptBuilder {
         if (mainTemplate == null || mainTemplate.isEmpty()) {
             return "";
         }
-        int idx = mainTemplate.indexOf("# 当前通话主线阶段");
+        int idx = mainTemplate.indexOf("# 本轮想做的事");
+        if (idx < 0) {
+            idx = mainTemplate.indexOf("# 当前通话主线阶段");
+        }
         return idx >= 0 ? mainTemplate.substring(idx) : mainTemplate;
     }
 

@@ -29,6 +29,8 @@ public final class MarkerLabels {
                 return "高意向";
             case TranscriptLine.MARKER_SENSITIVE:
                 return "敏感词";
+            case TranscriptLine.MARKER_FILLER:
+                return "垫场过渡";
             default:
                 return "";
         }

@@ -29,8 +29,13 @@ public final class TtsTextSanitizer {
     /** Markdown 残留符号。 */
     private static final Pattern MARKDOWN = Pattern.compile("[*#_`>]+");
 
-    /** 中文括号动作描写：（微笑） (笑) 等。 */
-    private static final Pattern ACTION_PAREN = Pattern.compile("（[^（）]{0,20}）|\\([^)]{0,20}\\)");
+    /**
+     * 仅剔除舞台/语气括注描写（如“（微笑）”“(sigh)”），保留事实限定括号（如“（不含耗材）”），
+     * 避免知识库条件条款在播报时被静默删除引发误承诺。
+     */
+    private static final Pattern ACTION_PAREN = Pattern.compile(
+            "[（(](?:微?笑|轻笑|笑声?|叹气|停顿|沉默|吸气|呼气|顿了顿|语气[^）)]{0,10}|语速[^）)]{0,10}|clap|laugh(?:ter|ing)?|sigh|pause|smile)[）)]",
+            Pattern.CASE_INSENSITIVE);
 
     /** 方括号标签，用于白名单判定。 */
     private static final Pattern BRACKET_TAG = Pattern.compile("\\[([^\\]]{1,24})]");

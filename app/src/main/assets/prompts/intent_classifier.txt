@@ -30,6 +30,13 @@
 5. advanceStage：当 utteranceType 为 "ON_TOPIC" 且客户发言已满足「进入下一阶段条件」时（例如体验阶段客户已说出满意度“还好吧”或回答“没有问题”、身份阶段已同意沟通/报出称呼），必须设为 true 果断推进，不要死卡在同一阶段；若为 "SMALL_TALK"、"FILLER" 或静默探测，advanceStage 必须为 false！
 6. extractedCallbackTime 仅在 actionType 为 CALLBACK_HANGUP 时填写口述时间，其余填 null；confidence（0~1）低于 0.6 时 matched 设为 false。
 
+7. 仅重复或含糊敷衍判定：当 AI 上一句在问开放式问题（如“您贵姓”“用着哪块别扭”“预算大概看多少”），而客户只含糊回“嗯/行/好”或仅复读你刚说的话、未回答具体问题时，utteranceType 必须是 "FILLER"；只有真正给出具体回答、同意明确动作（如“行发我吧/就是这号/方便”）、或提问咨询时，才算 "ON_TOPIC"。
+8. 身份核实规则：客户问“你是谁/哪家/干什么的/什么事”属于 "ON_TOPIC" 且 advanceStage 必须为 false（绝不可因客户在核实身份而跳过当前阶段）。
+9. sentiment（客户情绪倾向）固定输出 "positive" / "neutral" / "negative" 之一：
+   - "negative"：语速急促、明显不耐烦、嫌贵烦躁或急于结束；
+   - "positive"：语气友好、配合提问、主动询问细节；
+   - "neutral"：其余平和常规状态。
+
 输出格式：
 {
   "matched": false,
@@ -38,5 +45,6 @@
   "extractedCallbackTime": null,
   "confidence": 0.90,
   "utteranceType": "ON_TOPIC",
-  "advanceStage": true
+  "advanceStage": true,
+  "sentiment": "neutral"
 }

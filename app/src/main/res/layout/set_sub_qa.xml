@@ -236,7 +236,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="每通通话录制双声道 WAV（客户 + AI）"
+                        android:text="默认关闭；需先通过名单授权或合同等非通话渠道告知后开启（无通话内语音提示）"
                         android:textColor="@color/ink_muted"
                         android:textSize="12sp" />
                 </LinearLayout>

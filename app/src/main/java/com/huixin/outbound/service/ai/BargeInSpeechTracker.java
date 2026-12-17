@@ -19,7 +19,29 @@ import java.util.List;
  */
 public final class BargeInSpeechTracker {
 
-    /** 单语速经验值（毫秒/字）：CosyVoice rate=1.05 中文含停顿约 185ms/字。 */
+    /** 附和词分类：纯语气附和（可豁免）、可作答确认词（仅句中豁免）、非附和实质内容。 */
+    enum BackchannelKind {
+        NONE,
+        PURE_TONE,
+        ANSWERABLE
+    }
+
+    static final class BackchannelWordLists {
+        final List<String> pureTone;
+        final List<String> answerable;
+        final List<String> combined;
+
+        BackchannelWordLists(List<String> pureTone, List<String> answerable) {
+            this.pureTone = new ArrayList<>(pureTone);
+            this.answerable = new ArrayList<>(answerable);
+            this.combined = new ArrayList<>(pureTone.size() + answerable.size());
+            this.combined.addAll(pureTone);
+            this.combined.addAll(answerable);
+            this.pureTone.sort((a, b) -> b.length() - a.length());
+            this.answerable.sort((a, b) -> b.length() - a.length());
+            this.combined.sort((a, b) -> b.length() - a.length());
+        }
+    }
     private static final long AVG_CHAR_DURATION_MS = 185L;
     /** 低于该有效播放时长（含线路延迟）视为客户尚未听到任何正文。 */
     private static final long MIN_AUDIBLE_PLAYED_MS = 80L;
@@ -199,6 +221,47 @@ public final class BargeInSpeechTracker {
             return "";
         }
         return text.replaceAll("[\\s，。！？、,.!?~～…·:：;；\"'“”‘’()（）\\[\\]【】]", "");
+    }
+
+    /** 按 [PURE_TONE] / [ANSWERABLE] 区块加载分级附和词表。 */
+    static BackchannelWordLists loadSegmentedBackchannels(Context context, String assetPath,
+                                                        String tag, String errLog) {
+        List<String> pure = new ArrayList<>();
+        List<String> answerable = new ArrayList<>();
+        boolean inAnswerable = false;
+        try (InputStream in = context.getApplicationContext().getAssets().open(assetPath);
+             BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                String text = line.trim();
+                if (text.isEmpty()) continue;
+                if (text.startsWith("#")) {
+                    if (text.contains("[ANSWERABLE]")) inAnswerable = true;
+                    else if (text.contains("[PURE_TONE]")) inAnswerable = false;
+                    continue;
+                }
+                if (inAnswerable) answerable.add(text);
+                else pure.add(text);
+            }
+            return new BackchannelWordLists(pure, answerable);
+        } catch (Exception error) {
+            Logger.w(tag, errLog, error);
+            return new BackchannelWordLists(Collections.emptyList(), Collections.emptyList());
+        }
+    }
+
+    /** 分级识别附和词：全由 pureTone 组成返回 PURE_TONE；含肯定答复词但仍属短应答则返回 ANSWERABLE。 */
+    static BackchannelKind classifyBackchannel(BackchannelWordLists lists, String normalized) {
+        if (lists == null || normalized == null || normalized.isEmpty()) {
+            return BackchannelKind.NONE;
+        }
+        if (isBackchannel(lists.pureTone, normalized)) {
+            return BackchannelKind.PURE_TONE;
+        }
+        if (isBackchannel(lists.combined, normalized)) {
+            return BackchannelKind.ANSWERABLE;
+        }
+        return BackchannelKind.NONE;
     }
 
     /** 逐段剥离附和词（最长优先），全部剥离完即视为无信息量的附和。 */

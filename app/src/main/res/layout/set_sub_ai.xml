@@ -429,7 +429,51 @@
                 android:singleLine="true"
                 android:textColor="@color/ink_primary"
                 android:textSize="14sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:text="接听让位窗口（毫秒）"
+                android:textColor="@color/ink_primary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <EditText
+                android:id="@+id/setAiGreetWindowMs"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginTop="6dp"
+                android:background="@drawable/bg_input"
+                android:fontFeatureSettings="tnum"
+                android:importantForAutofill="no"
+                android:inputType="number"
+                android:maxLength="4"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:singleLine="true"
+                android:textColor="@color/ink_primary"
+                android:textSize="14sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="接通后先让客户说“喂”的时间上限（0–1500，推荐 500）"
+                android:textAppearance="@style/TextAppearance.HX.Caption" />
         </LinearLayout>
+
+        <TextView
+            android:id="@+id/setAiResetDefaults"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_btn_secondary"
+            android:gravity="center"
+            android:text="恢复推荐通话参数"
+            android:textColor="@color/brand_primary"
+            android:textSize="14sp"
+            android:textStyle="bold" />
 
         <TextView
             android:id="@+id/setAiSpeedTest"

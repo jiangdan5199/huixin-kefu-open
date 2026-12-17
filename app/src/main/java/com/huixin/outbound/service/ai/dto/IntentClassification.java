@@ -29,6 +29,10 @@ public class IntentClassification {
     @SerializedName("utteranceType")
     public String utteranceType;
 
+    /** positive / neutral / negative */
+    @SerializedName("sentiment")
+    public String sentiment;
+
     public static IntentClassification none() {
         IntentClassification result = new IntentClassification();
         result.matched = false;
@@ -38,7 +42,16 @@ public class IntentClassification {
         result.confidence = 0.0d;
         result.advanceStage = false;
         result.utteranceType = "ON_TOPIC";
+        result.sentiment = "neutral";
         return result;
+    }
+
+    public boolean isNegativeSentiment() {
+        return "negative".equalsIgnoreCase(sentiment);
+    }
+
+    public boolean isPositiveSentiment() {
+        return "positive".equalsIgnoreCase(sentiment);
     }
 
     public boolean isSmallTalk() {

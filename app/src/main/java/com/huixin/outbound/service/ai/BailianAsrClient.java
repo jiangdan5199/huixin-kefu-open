@@ -60,6 +60,8 @@ public class BailianAsrClient {
     private volatile int reconnectAttempts;
     private volatile String taskId;
     private volatile int maxSentenceSilenceMs = 700;
+    /** 首帧音频真正发上当前 ASR 流的时间原点（供 sentence.end_time 转墙钟时间）。 */
+    private volatile long streamOriginWallMs;
 
     public BailianAsrClient(BailianConfig config, OkHttpClient httpClient, Listener listener) {
         this.config = config;
@@ -92,6 +94,7 @@ public class BailianAsrClient {
         Request request = builder.build();
         taskId = UUID.randomUUID().toString().replace("-", "");
         taskStarted = false;
+        streamOriginWallMs = 0L;
         httpClient.newWebSocket(request, new AsrWebSocketListener());
     }
 
@@ -110,7 +113,9 @@ public class BailianAsrClient {
         if (socket == null || !taskStarted) {
             return;
         }
-        socket.send(ByteString.of(pcmFrame));
+        if (socket.send(ByteString.of(pcmFrame)) && streamOriginWallMs == 0L) {
+            streamOriginWallMs = TurnMetrics.elapsedNowMs();
+        }
     }
 
     /** 通知服务端结束本次识别任务。 */
@@ -127,6 +132,7 @@ public class BailianAsrClient {
         WebSocket socket = webSocket;
         webSocket = null;
         taskStarted = false;
+        streamOriginWallMs = 0L;
         if (socket != null) {
             socket.close(1000, "client stop");
         }
@@ -137,6 +143,10 @@ public class BailianAsrClient {
 
     public boolean isTaskStarted() {
         return taskStarted;
+    }
+
+    public long getStreamOriginWallMs() {
+        return streamOriginWallMs;
     }
 
     private String buildRunTask() {
@@ -195,7 +205,9 @@ public class BailianAsrClient {
     private void flushPendingFrames(WebSocket socket) {
         synchronized (lock) {
             for (byte[] frame : pendingFrames) {
-                socket.send(ByteString.of(frame));
+                if (socket.send(ByteString.of(frame)) && streamOriginWallMs == 0L) {
+                    streamOriginWallMs = TurnMetrics.elapsedNowMs();
+                }
             }
         }
     }

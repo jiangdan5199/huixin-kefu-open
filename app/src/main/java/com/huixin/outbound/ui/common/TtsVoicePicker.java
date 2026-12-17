@@ -35,7 +35,7 @@ public final class TtsVoicePicker {
         boolean cosy = TtsVoiceCatalog.isCosyVoiceModel(ttsModel);
         String subtitle = cosy
                 ? "与智能体共享人设音色，CosyVoice 模型直连对应男女声线"
-                : "与智能体共享音色；情感由大模型按人设实时表达，当前 Qwen 模型统一走已验证声线";
+                : "与智能体共享音色（含男女声线分化），大模型与 TTS 同步适配声线语气";
 
         List<ActionSheetPickerDialog.Option> options = new ArrayList<>();
         for (TtsVoiceCatalog.Entry entry : TtsVoiceCatalog.presets()) {

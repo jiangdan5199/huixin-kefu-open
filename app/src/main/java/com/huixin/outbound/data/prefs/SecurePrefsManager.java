@@ -84,6 +84,8 @@ public final class SecurePrefsManager {
     private static final String K_SELECTED_AGENT_ID = "selected_agent_id";
     private static final String K_REQUESTED_PERMISSIONS = "requested_permissions";
     private static final String K_DEMO_IDS = "demo_ids_json";
+    private static final String K_PREFS_VERSION = "prefs_version";
+    private static final int CURRENT_PREFS_VERSION = 2;
 
     private static final String DEFAULT_REGION = "cn-beijing";
     private static final String DEFAULT_ASR_MODEL = "fun-asr-flash-8k-realtime";
@@ -101,13 +103,14 @@ public final class SecurePrefsManager {
     private static final int DEFAULT_MAX_RETRY = 1;
     private static final int DEFAULT_DIALOG_HISTORY_ROUNDS = 6;
     private static final int DEFAULT_MAX_TURNS_PER_STAGE = 5;
-    private static final int DEFAULT_ASR_SILENCE_HIGH_MS = 600;
-    private static final int DEFAULT_ASR_SILENCE_MID_MS = 850;
-    private static final int DEFAULT_ASR_SILENCE_LOW_MS = 1100;
+    private static final int DEFAULT_ASR_SILENCE_HIGH_MS = 550;
+    private static final int DEFAULT_ASR_SILENCE_MID_MS = 700;
+    private static final int DEFAULT_ASR_SILENCE_LOW_MS = 950;
     /** 0 表示不限制，单通时长完全由模型决定何时结束。 */
     private static final int DEFAULT_MAX_CALL_DURATION_SEC = 0;
-    private static final int DEFAULT_SILENCE_CHECK_SEC = 7;
+    private static final int DEFAULT_SILENCE_CHECK_SEC = 5;
     private static final int DEFAULT_ANSWER_GREET_WINDOW_MS = 500;
+    private static final boolean DEFAULT_AUTO_SAVE_RECORDING = false;
 
     private static final AtomicBoolean FALLBACK_LOGGED = new AtomicBoolean(false);
 
@@ -152,6 +155,55 @@ public final class SecurePrefsManager {
                 Logger.w(TAG, "EncryptedSharedPreferences 不可用，已降级为本地 AES 兜底存储", failure);
             }
         }
+        migrateDefaultsIfNeeded();
+    }
+
+    private void migrateDefaultsIfNeeded() {
+        int ver = prefs.getInt(K_PREFS_VERSION, 1);
+        if (ver >= CURRENT_PREFS_VERSION) {
+            return;
+        }
+        SharedPreferences.Editor ed = prefs.edit();
+        upgradeIfLegacyInt(ed, K_ASR_SILENCE_HIGH_MS, DEFAULT_ASR_SILENCE_HIGH_MS, 650, 600);
+        upgradeIfLegacyInt(ed, K_ASR_SILENCE_MID_MS, DEFAULT_ASR_SILENCE_MID_MS, 950, 850);
+        upgradeIfLegacyInt(ed, K_ASR_SILENCE_LOW_MS, DEFAULT_ASR_SILENCE_LOW_MS, 1200, 1100);
+        upgradeIfLegacyInt(ed, K_SILENCE_CHECK_SEC, DEFAULT_SILENCE_CHECK_SEC, 8, 7);
+        if (prefs.contains(K_LLM_TEMPERATURE)) {
+            float t = prefs.getFloat(K_LLM_TEMPERATURE, DEFAULT_LLM_TEMPERATURE);
+            if (Math.abs(t - 0.65f) < 0.005f) {
+                ed.putFloat(K_LLM_TEMPERATURE, DEFAULT_LLM_TEMPERATURE);
+            }
+        }
+        upgradeIfLegacyInt(ed, K_LLM_MAX_TOKENS, DEFAULT_LLM_MAX_TOKENS, 120);
+        ed.putInt(K_PREFS_VERSION, CURRENT_PREFS_VERSION).apply();
+    }
+
+    private void upgradeIfLegacyInt(SharedPreferences.Editor ed, String key, int target, int... legacyValues) {
+        if (!prefs.contains(key)) {
+            return;
+        }
+        int cur = prefs.getInt(key, -1);
+        for (int oldVal : legacyValues) {
+            if (cur == oldVal) {
+                ed.putInt(key, target);
+                return;
+            }
+        }
+    }
+
+    /** 将通话节奏与 AI 生成参数恢复为当前推荐默认值（保留 API Key 与业务空间）。 */
+    public void applyRecommendedCallDefaults() {
+        prefs.edit()
+                .putInt(K_ASR_SILENCE_HIGH_MS, DEFAULT_ASR_SILENCE_HIGH_MS)
+                .putInt(K_ASR_SILENCE_MID_MS, DEFAULT_ASR_SILENCE_MID_MS)
+                .putInt(K_ASR_SILENCE_LOW_MS, DEFAULT_ASR_SILENCE_LOW_MS)
+                .putInt(K_SILENCE_CHECK_SEC, DEFAULT_SILENCE_CHECK_SEC)
+                .putInt(K_ANSWER_GREET_WINDOW_MS, DEFAULT_ANSWER_GREET_WINDOW_MS)
+                .putFloat(K_LLM_TEMPERATURE, DEFAULT_LLM_TEMPERATURE)
+                .putInt(K_LLM_MAX_TOKENS, DEFAULT_LLM_MAX_TOKENS)
+                .putBoolean(K_FILLER_ENABLED, true)
+                .putInt(K_PREFS_VERSION, CURRENT_PREFS_VERSION)
+                .apply();
     }
 
     public static SecurePrefsManager get(Context context) {
@@ -460,9 +512,9 @@ public final class SecurePrefsManager {
         prefs.edit().putBoolean(K_FILLER_ENABLED, value).apply();
     }
 
-    /** 是否自动保存本机双声道录音。 */
+    /** 是否自动保存本机双声道录音（默认关闭，需非通话渠道获授权后开启）。 */
     public boolean isAutoSaveRecordingEnabled() {
-        return prefs.getBoolean(K_AUTO_SAVE_RECORDING, true);
+        return prefs.getBoolean(K_AUTO_SAVE_RECORDING, DEFAULT_AUTO_SAVE_RECORDING);
     }
 
     public void setAutoSaveRecordingEnabled(boolean value) {

@@ -72,6 +72,8 @@ public final class CustomerCallProfile {
     private int substantiveUserTurns;
     private boolean benefitPitched;
     private int softRejectionCount;
+    /** 0=平和, 1=犹豫/顾虑, 2=急躁/不耐烦 */
+    private int moodLevel;
     private final List<String> notedFacts = new ArrayList<>();
 
     CustomerCallProfile() {
@@ -87,6 +89,7 @@ public final class CustomerCallProfile {
         this.substantiveUserTurns = 0;
         this.benefitPitched = false;
         this.softRejectionCount = 0;
+        this.moodLevel = 0;
         this.notedFacts.clear();
         seedInitialName(this.initialCustomerName);
     }
@@ -305,7 +308,37 @@ public final class CustomerCallProfile {
         if (!notedFacts.isEmpty()) {
             sb.append("- 前面已聊实情（不要重复再问）：").append(String.join("；", notedFacts)).append('\n');
         }
+        String moodHint = formatMoodHint();
+        if (!moodHint.isEmpty()) {
+            sb.append("- 当下情绪节奏：").append(moodHint).append('\n');
+        }
         return sb.toString();
+    }
+
+    /** 依据意图分类器情绪标签与口语信号动态维护客户紧张度（0~2）。 */
+    synchronized void updateMoodSignal(String sentiment, String userText) {
+        if ("negative".equalsIgnoreCase(sentiment)
+                || (userText != null && (userText.contains("啰嗦") || userText.contains("快点说") || userText.contains("很忙")))) {
+            moodLevel = 2;
+        } else if ("positive".equalsIgnoreCase(sentiment)) {
+            moodLevel = 0;
+        } else if (userText != null && (userText.contains("贵") || userText.contains("考虑") || userText.contains("犹豫"))) {
+            moodLevel = Math.max(moodLevel, 1);
+        }
+    }
+
+    synchronized int getMoodLevel() {
+        return moodLevel;
+    }
+
+    synchronized String formatMoodHint() {
+        if (moodLevel >= 2) {
+            return "客户语气偏急或显不耐烦，回应压缩到最短一句重点，不绕弯不寒暄。";
+        }
+        if (moodLevel == 1) {
+            return "客户目前偏犹豫有顾虑，语气放慢实在共情，用具体对比数字帮他放心。";
+        }
+        return "";
     }
 
     /**
@@ -354,11 +387,12 @@ public final class CustomerCallProfile {
         final int substantiveUserTurns;
         final boolean benefitPitched;
         final int softRejectionCount;
+        final int moodLevel;
         final List<String> notedFacts;
 
         ProfileSnapshot(String surname, String confirmedTitle, Gender gender, boolean introSpoken,
                         int substantiveUserTurns, boolean benefitPitched, int softRejectionCount,
-                        List<String> notedFacts) {
+                        int moodLevel, List<String> notedFacts) {
             this.surname = surname;
             this.confirmedTitle = confirmedTitle;
             this.gender = gender;
@@ -366,13 +400,14 @@ public final class CustomerCallProfile {
             this.substantiveUserTurns = substantiveUserTurns;
             this.benefitPitched = benefitPitched;
             this.softRejectionCount = softRejectionCount;
+            this.moodLevel = moodLevel;
             this.notedFacts = new ArrayList<>(notedFacts);
         }
     }
 
     synchronized ProfileSnapshot captureSnapshot() {
         return new ProfileSnapshot(surname, confirmedTitle, gender, introSpoken,
-                substantiveUserTurns, benefitPitched, softRejectionCount, notedFacts);
+                substantiveUserTurns, benefitPitched, softRejectionCount, moodLevel, notedFacts);
     }
 
     synchronized void restoreSnapshot(ProfileSnapshot snapshot) {
@@ -384,6 +419,7 @@ public final class CustomerCallProfile {
         this.substantiveUserTurns = snapshot.substantiveUserTurns;
         this.benefitPitched = snapshot.benefitPitched;
         this.softRejectionCount = snapshot.softRejectionCount;
+        this.moodLevel = snapshot.moodLevel;
         this.notedFacts.clear();
         this.notedFacts.addAll(snapshot.notedFacts);
     }

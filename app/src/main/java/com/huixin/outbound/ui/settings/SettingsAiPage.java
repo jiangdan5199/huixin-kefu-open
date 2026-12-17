@@ -29,7 +29,7 @@ import java.util.Locale;
 final class SettingsAiPage implements SettingsSubPageFragment.Page {
 
     private static final float TEMPERATURE_STEP = 0.05f;
-    private static final float TEMPERATURE_FALLBACK = 0.65f;
+    private static final float TEMPERATURE_FALLBACK = 0.72f;
 
     private final SettingsSubPageFragment host;
     private final List<Runnable> commits = new ArrayList<>();
@@ -47,6 +47,7 @@ final class SettingsAiPage implements SettingsSubPageFragment.Page {
     private TextView statusChip;
     private TextView voiceView;
     private EditText maxTokensInput;
+    private EditText greetWindowInput;
     private Slider temperatureSlider;
     private TextView speedTestView;
     private TextView speedResultView;
@@ -79,6 +80,7 @@ final class SettingsAiPage implements SettingsSubPageFragment.Page {
         statusChip = root.findViewById(R.id.setAiStatusChip);
         voiceView = root.findViewById(R.id.setAiVoice);
         maxTokensInput = root.findViewById(R.id.setAiMaxTokens);
+        greetWindowInput = root.findViewById(R.id.setAiGreetWindowMs);
         temperatureSlider = root.findViewById(R.id.setAiTemperature);
         // 范围与步长在代码中设置：Material Slider 的 valueFrom/valueTo/stepSize 走 android 命名空间，
         // 仅 API 26+ 存在，直接写在 XML 里会在 Android 7.0 上失效。
@@ -88,6 +90,13 @@ final class SettingsAiPage implements SettingsSubPageFragment.Page {
 
         commits.add(NumberPrefField.bind(maxTokensInput, 16, 2000, prefs::getLlmMaxTokens,
                 prefs::setLlmMaxTokens));
+        commits.add(NumberPrefField.bind(greetWindowInput, 0, 1500, prefs::getAnswerGreetWindowMs,
+                prefs::setAnswerGreetWindowMs));
+        root.findViewById(R.id.setAiResetDefaults).setOnClickListener(v -> {
+            prefs.applyRecommendedCallDefaults();
+            refresh();
+            android.widget.Toast.makeText(context, "已恢复推荐通话参数", android.widget.Toast.LENGTH_SHORT).show();
+        });
         voiceView.setOnClickListener(v -> TtsVoicePicker.show(context, true,
                 prefs.getTtsVoice(), value -> {
                     prefs.setTtsVoice(value);
@@ -204,6 +213,10 @@ final class SettingsAiPage implements SettingsSubPageFragment.Page {
         if (!maxTokensInput.hasFocus()) {
             maxTokensInput.setText(String.valueOf(prefs.getLlmMaxTokens()));
             maxTokensInput.setError(null);
+        }
+        if (!greetWindowInput.hasFocus()) {
+            greetWindowInput.setText(String.valueOf(prefs.getAnswerGreetWindowMs()));
+            greetWindowInput.setError(null);
         }
 
         float stored = prefs.getLlmTemperature();

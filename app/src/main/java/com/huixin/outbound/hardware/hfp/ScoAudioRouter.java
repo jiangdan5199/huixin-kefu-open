@@ -70,6 +70,7 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
     private long uplinkDropped;
     private long pendingAiMs;
     private long roundPlayedAiMs;
+    private volatile long lastAiSpeechAtMs;
     private volatile short lastUplinkSample;
     private volatile boolean roundAudible;
     private Thread downlinkThread;
@@ -77,7 +78,15 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
     private final ScoTakeoverAudio takeoverAudio = new ScoTakeoverAudio(this::onLocalMicFrame);
     private final AmbientNoiseMixer ambientMixer = new AmbientNoiseMixer();
 
-    private ScoAudioRouter() {
+    enum ChunkKind {
+        AI_SPEECH,
+        LOCAL_MIC,
+        LISTENER_CLIP,
+        FADE
+    }
+
+    /** 构造实例；生产路径请用 {@link #get()}，单测可直接构造独立实例。 */
+    ScoAudioRouter() {
     }
 
     public static ScoAudioRouter get() {
@@ -139,6 +148,7 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
                 nextUplinkDeadlineNs = 0L;
                 pendingAiMs = 0L;
                 roundPlayedAiMs = 0L;
+                lastAiSpeechAtMs = 0L;
                 lastUplinkSample = 0;
                 roundAudible = false;
                 uplinkFlushGeneration++;
@@ -228,16 +238,37 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
             while (uplinkQueue.size() >= UPLINK_QUEUE_CAPACITY) {
                 UplinkChunk dropped = uplinkQueue.pollFirst();
                 uplinkDropped += 1;
-                if (dropped != null && !dropped.fromMic) {
+                if (dropped != null && dropped.kind == ChunkKind.AI_SPEECH) {
                     pendingAiMs = Math.max(0L, pendingAiMs - pcmDurationMs(dropped.pcm.length, dropped.sampleRate));
                 }
                 if (uplinkDropped % 100 == 1) {
                     Logger.w(TAG, "uplink queue full, drop oldest total=" + uplinkDropped);
                 }
             }
-            uplinkQueue.addLast(new UplinkChunk(pcm16Mono, rate, false));
+            uplinkQueue.addLast(new UplinkChunk(pcm16Mono, rate, ChunkKind.AI_SPEECH));
             pendingAiMs += chunkMs;
             uplinkLock.notifyAll();
+        }
+    }
+
+    /**
+     * 独立注入听众短反馈/打断让位短音（如“嗯”“哎，您说”）：
+     * 不计入 {@code pendingAiMs}、{@code roundPlayedAiMs}，也不触发 {@link TurnMetrics}。
+     */
+    @Override
+    public void injectListenerClip(byte[] pcm16Mono, int sampleRate) {
+        if (pcm16Mono == null || pcm16Mono.length == 0 || !callActive || humanTakeover || muted) {
+            return;
+        }
+        int rate = sampleRate > 0 ? sampleRate : scoSampleRate;
+        synchronized (uplinkLock) {
+            if (pendingAiMs > 0L) {
+                return;
+            }
+            if (uplinkQueue.size() < UPLINK_QUEUE_CAPACITY) {
+                uplinkQueue.addLast(new UplinkChunk(pcm16Mono, rate, ChunkKind.LISTENER_CLIP));
+                uplinkLock.notifyAll();
+            }
         }
     }
 
@@ -257,14 +288,20 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
         AppExecutors.audio().execute(() -> takeoverAudio.applyTakeoverAudio(takeover));
     }
 
-    /** 打断：立即暂停并清空本地播放，同时追加一帧 20ms 线性淡出避免非零点硬切爆音。 */
+    /** 打断：立即暂停并清空本地播放；仅当本轮确曾播出过 AI 语音且非零采样时追加 20ms 淡出帧。 */
     @Override
     public void flushAiPlayback() {
         short tail = lastUplinkSample;
+        boolean emittedFade = false;
         synchronized (uplinkLock) {
+            boolean hadAiAudio = pendingAiMs > 0L || roundPlayedAiMs > 0L;
             uplinkQueue.clear();
             uplinkTail = new byte[0];
-            if (tail != 0 && frameBytes > 0) {
+            pendingAiMs = 0L;
+            roundPlayedAiMs = 0L;
+            roundAudible = false;
+            lastAiSpeechAtMs = 0L;
+            if (hadAiAudio && tail != 0 && frameBytes > 0) {
                 byte[] fade = new byte[frameBytes];
                 int samples = frameBytes / 2;
                 int denom = Math.max(1, samples - 1);
@@ -274,10 +311,8 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
                     fade[i * 2] = (byte) (value & 0xFF);
                     fade[i * 2 + 1] = (byte) ((value >> 8) & 0xFF);
                 }
-                uplinkQueue.addLast(new UplinkChunk(fade, scoSampleRate, false));
-                pendingAiMs = FRAME_MS;
-            } else {
-                pendingAiMs = 0L;
+                uplinkQueue.addLast(new UplinkChunk(fade, scoSampleRate, ChunkKind.FADE));
+                emittedFade = true;
             }
             nextUplinkDeadlineNs = 0L;
             uplinkFlushGeneration++;
@@ -285,18 +320,18 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
         }
         lastUplinkSample = 0;
         takeoverAudio.flushPlayback();
-        Logger.i(TAG, "flush ai playback (with 20ms fade)");
+        if (emittedFade) {
+            Logger.i(TAG, "flush ai playback (with 20ms fade)");
+        }
     }
 
     @Override
-    public void configureAmbientAudio(String bgAudio, int bgVolume) {
-        int rate = scoSampleRate > 0 ? scoSampleRate : DEFAULT_SCO_SAMPLE_RATE;
-        ambientMixer.configure(bgAudio, bgVolume, rate);
+    public void beginReplyRound() {
         synchronized (uplinkLock) {
-            uplinkLock.notifyAll();
+            roundAudible = false;
+            roundPlayedAiMs = 0L;
+            lastAiSpeechAtMs = 0L;
         }
-        Logger.i(TAG, "ambient audio configured: " + bgAudio + " vol=" + bgVolume
-                + " enabled=" + ambientMixer.isEnabled());
     }
 
     @Override
@@ -304,6 +339,7 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
         synchronized (uplinkLock) {
             roundAudible = false;
             roundPlayedAiMs = 0L;
+            lastAiSpeechAtMs = 0L;
         }
     }
 
@@ -315,6 +351,17 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
     }
 
     @Override
+    public boolean isAiAudibleNow() {
+        synchronized (uplinkLock) {
+            if (pendingAiMs > 0L) {
+                return true;
+            }
+            long last = lastAiSpeechAtMs;
+            return last > 0L && (TurnMetrics.elapsedNowMs() - last) < 220L;
+        }
+    }
+
+    @Override
     public long getPlayedAiMs() {
         synchronized (uplinkLock) {
             return roundPlayedAiMs;
@@ -322,12 +369,10 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
     }
 
     /** 当前尚在队列中等待发往 SCO 的 AI 播报尾音时长（毫秒）。 */
+    @Override
     public long pendingUplinkMs() {
         synchronized (uplinkLock) {
-            if (pendingAiMs > 0L) {
-                return pendingAiMs;
-            }
-            return uplinkQueue.size() * (long) FRAME_MS;
+            return Math.max(0L, pendingAiMs);
         }
     }
 
@@ -396,7 +441,7 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
             } else if (emitAmbient && waitForNextUplinkSlot(flushGenSnapshot)) {
                 byte[] ambient = ambientMixer.nextFrame(frameBytes);
                 if (ambient != null) {
-                    sendUplinkFrame(ambient, false, false);
+                    sendUplinkFrame(ambient, ChunkKind.FADE, false);
                 }
             }
         }
@@ -417,15 +462,17 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
         if (pcm.length == 0) {
             return;
         }
+        boolean fromMic = chunk.kind == ChunkKind.LOCAL_MIC;
+        boolean aiSpeech = chunk.kind == ChunkKind.AI_SPEECH;
         for (byte[] frame : cutFrames(pcm, false)) {
             if (!workerRunning || uplinkFlushGeneration != flushGenSnapshot) {
                 return;
             }
-            if (!chunk.fromMic && !waitForNextUplinkSlot(flushGenSnapshot)) {
+            if (!fromMic && !waitForNextUplinkSlot(flushGenSnapshot)) {
                 return;
             }
-            dispatchUplinkFrame(frame, chunk.fromMic);
-            if (!chunk.fromMic) {
+            dispatchUplinkFrame(frame, chunk.kind);
+            if (aiSpeech) {
                 synchronized (uplinkLock) {
                     if (uplinkFlushGeneration == flushGenSnapshot) {
                         pendingAiMs = Math.max(0L, pendingAiMs - FRAME_MS);
@@ -434,7 +481,7 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
                 }
             }
         }
-        if (!chunk.fromMic) {
+        if (aiSpeech) {
             synchronized (uplinkLock) {
                 if (uplinkFlushGeneration == flushGenSnapshot
                         && uplinkQueue.isEmpty() && uplinkTail.length < frameBytes) {
@@ -476,20 +523,48 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
         return true;
     }
 
+    /** 供纯 JVM 单测直驱上行分帧路径（验证环境音/淡出不污染 TurnMetrics）。 */
+    void processUplinkChunkForTest(byte[] pcm, int sampleRate, ChunkKind kind) {
+        boolean fromMic = kind == ChunkKind.LOCAL_MIC;
+        boolean aiSpeech = kind == ChunkKind.AI_SPEECH;
+        byte[] resampled = sampleRate == scoSampleRate
+                ? pcm
+                : PcmResampler.resampleToStateful(pcm, sampleRate, scoSampleRate, uplinkResampleState);
+        for (byte[] frame : cutFrames(resampled, false)) {
+            dispatchUplinkFrame(frame, kind);
+            if (aiSpeech) {
+                synchronized (uplinkLock) {
+                    pendingAiMs = Math.max(0L, pendingAiMs - FRAME_MS);
+                    roundPlayedAiMs += FRAME_MS;
+                }
+            }
+        }
+        if (aiSpeech && !fromMic) {
+            synchronized (uplinkLock) {
+                if (uplinkTail.length < frameBytes) {
+                    pendingAiMs = 0L;
+                }
+            }
+        }
+    }
+
     /** 把分块拼到尾部缓存上并切成 20ms 帧；尾部残留留到下一块。 */
     private List<byte[]> cutFrames(byte[] chunk, boolean downlink) {
-        List<byte[]> frames = new ArrayList<>();
         int frame = frameBytes;
         if (frame <= 0 || chunk.length == 0) {
-            return frames;
+            return java.util.Collections.emptyList();
         }
         Object lockObj = downlink ? downlinkLock : uplinkLock;
         synchronized (lockObj) {
             byte[] tail = downlink ? downlinkTail : uplinkTail;
+            if (tail.length == 0 && chunk.length == frame) {
+                return java.util.Collections.singletonList(chunk);
+            }
             byte[] merged = new byte[tail.length + chunk.length];
             System.arraycopy(tail, 0, merged, 0, tail.length);
             System.arraycopy(chunk, 0, merged, tail.length, chunk.length);
 
+            List<byte[]> frames = new ArrayList<>((merged.length / frame) + 1);
             int offset = 0;
             while (offset + frame <= merged.length) {
                 frames.add(Arrays.copyOfRange(merged, offset, offset + frame));
@@ -502,8 +577,8 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
             } else {
                 uplinkTail = remain;
             }
+            return frames;
         }
-        return frames;
     }
 
     private void dispatchDownlinkFrame(byte[] frame) {
@@ -535,16 +610,18 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
         }
     }
 
-    private void dispatchUplinkFrame(byte[] frame, boolean fromMic) {
-        sendUplinkFrame(frame, fromMic, true);
+    private void dispatchUplinkFrame(byte[] frame, ChunkKind kind) {
+        sendUplinkFrame(frame, kind, kind == ChunkKind.AI_SPEECH || kind == ChunkKind.LISTENER_CLIP);
     }
 
-    private void sendUplinkFrame(byte[] frame, boolean fromMic, boolean mixAmbient) {
+    private void sendUplinkFrame(byte[] frame, ChunkKind kind, boolean mixAmbient) {
+        boolean fromMic = kind == ChunkKind.LOCAL_MIC;
+        boolean aiSpeech = kind == ChunkKind.AI_SPEECH;
         if (!fromMic && humanTakeover) {
             // 接管期间 AI 语音不再送 SCO，也不再占用右声道。
             return;
         }
-        if (mixAmbient && !fromMic && !muted && ambientMixer.isEnabled()) {
+        if (mixAmbient && !muted && ambientMixer.isEnabled()) {
             ambientMixer.mixIntoFrame(frame);
         }
         WavRecorder rec = recorder;
@@ -560,7 +637,8 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
         }
         try {
             writer.writeUplinkPcm(frame);
-            if (!fromMic) {
+            if (aiSpeech) {
+                lastAiSpeechAtMs = TurnMetrics.elapsedNowMs();
                 if (frame.length >= 2) {
                     lastUplinkSample = (short) ((frame[frame.length - 1] << 8)
                             | (frame[frame.length - 2] & 0xFF));
@@ -584,21 +662,21 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
                 uplinkQueue.pollFirst();
                 uplinkDropped += 1;
             }
-            uplinkQueue.addLast(new UplinkChunk(frame, sampleRate, true));
+            uplinkQueue.addLast(new UplinkChunk(frame, sampleRate, ChunkKind.LOCAL_MIC));
             uplinkLock.notifyAll();
         }
     }
 
-    /** 上行入队单元：AI 原始分块或本地麦克风帧。 */
+    /** 上行入队单元：AI 原始分块、本地麦克风帧、听众反馈音或淡出帧。 */
     private static final class UplinkChunk {
         final byte[] pcm;
         final int sampleRate;
-        final boolean fromMic;
+        final ChunkKind kind;
 
-        UplinkChunk(byte[] pcm, int sampleRate, boolean fromMic) {
+        UplinkChunk(byte[] pcm, int sampleRate, ChunkKind kind) {
             this.pcm = pcm;
             this.sampleRate = sampleRate;
-            this.fromMic = fromMic;
+            this.kind = kind;
         }
     }
 }

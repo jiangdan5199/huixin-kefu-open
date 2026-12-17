@@ -84,6 +84,8 @@ public class StageIntentOrchestrator {
     private volatile boolean prepared;
     private volatile boolean openingRequested;
     private volatile boolean stopped;
+    private volatile String previousCallMemory = "";
+    private volatile String activeTtsModel = "";
 
     public StageIntentOrchestrator(Context context, BailianDuplexVoiceEngine engine, long agentId,
                                    long customerId, String customerName, Callback callback) {
@@ -102,10 +104,12 @@ public class StageIntentOrchestrator {
         com.huixin.outbound.data.prefs.SecurePrefsManager prefs = com.huixin.outbound.data.prefs.SecurePrefsManager.get(appContext);
         this.maxHistoryMessages = Math.max(2, prefs.getDialogHistoryRounds() * 2);
         this.maxTurnsPerStage = Math.max(1, prefs.getMaxTurnsPerStage());
+        this.activeTtsModel = prefs.getTtsModel();
     }
 
-    /** 加载智能体、阶段与全局意图配置。 */
+    /** 加载智能体、阶段与全局意图配置，并异步预取客户过往通话记忆。 */
     public void prepare(Runnable onReady) {
+        CallMemoryLoader.loadAsync(appContext, customerId, phoneHolder, mem -> previousCallMemory = mem);
         AgentBundleLoader.load(appContext, agentId, new AgentBundleLoader.Callback() {
             @Override
             public void onLoaded(AgentEntity loadedAgent, List<Long> loadedKbIds,
@@ -119,19 +123,11 @@ public class StageIntentOrchestrator {
                 intents = loadedIntents;
                 prepared = true;
                 publishStage();
-                if (onReady != null) {
-                    onReady.run();
-                }
-                if (openingRequested && !stopped) {
-                    openingRequested = false;
-                    startWithOpening();
-                }
+                if (onReady != null) onReady.run();
+                if (openingRequested && !stopped) { openingRequested = false; startWithOpening(); }
             }
 
-            @Override
-            public void onError(String message) {
-                notifyError(message);
-            }
+            @Override public void onError(String message) { notifyError(message); }
         });
     }
 
@@ -242,6 +238,7 @@ public class StageIntentOrchestrator {
     }
 
     private void proactiveFollowUp(int silentSeconds, int probeIndex) {
+        TurnMetrics.disarm();
         String instruction = IntentRoutingHelper.silenceInstruction(aiConfig, probeIndex);
         List<BailianLlmClient.Message> messages = assembleMessages(
                 IntentRoutingHelper.silenceProbeText(silentSeconds, probeIndex),
@@ -279,6 +276,8 @@ public class StageIntentOrchestrator {
                 synchronized (turnLock) {
                     if (expectedTurnSeq == turnSeq) {
                         turnClassified = true;
+                        customerProfile.updateMoodSignal(
+                                classification == null ? null : classification.sentiment, userText);
                         if (!silenceProbe && !consumeStageTurn) {
                             turnsInStage = Math.max(0, turnsInStage - 1);
                             turnSuppressAdvance = true;
@@ -505,8 +504,11 @@ public class StageIntentOrchestrator {
     private void requestReply(List<BailianLlmClient.Message> messages, long turnId) {
         AgentStageEntity stg = currentStage();
         String stgName = stg == null ? "" : stg.stageName;
-        float[] prosody = TtsVoiceCatalog.prosodyFor(pendingHangupReason, stgName);
-        engine.setRoundProsody(prosody[0], prosody[1], TtsVoiceCatalog.sceneCueFor(pendingHangupReason, stgName));
+        String voiceId = agent == null ? "" : agent.voiceId;
+        int mood = customerProfile.getMoodLevel();
+        TtsVoiceCatalog.VoiceProfile vp = TtsVoiceCatalog.resolveVoiceProfile(voiceId, activeTtsModel);
+        float[] prosody = TtsVoiceCatalog.prosodyFor(pendingHangupReason, stgName, mood, vp.baseRate);
+        engine.setRoundProsody(prosody[0], prosody[1], TtsVoiceCatalog.sceneCueFor(pendingHangupReason, stgName, mood));
         engine.requestReply(messages, new BailianDuplexVoiceEngine.ReplyCallback() {
             @Override
             public void onComplete(String fullText) {
@@ -631,9 +633,10 @@ public class StageIntentOrchestrator {
         lastTurnInterrupted = interrupted;
     }
 
-    private void notifyBanner(String text) {
-        if (callback != null) callback.onIntentBanner(text);
-    }
+    private void notifyBanner(String text) { if (callback != null) callback.onIntentBanner(text); }
+    private void notifyError(String message) { if (callback != null) callback.onError(message); }
+    private static String messageOf(Throwable error) { return error == null || error.getMessage() == null ? "未知错误" : error.getMessage(); }
+    public void setCustomerPhone(String phone) { this.phoneHolder = phone == null ? "" : phone; }
 
     private void armAutoClosingHangup() {
         if (stopped || hangupCommitted || pendingHangupReason != null) return;
@@ -674,12 +677,8 @@ public class StageIntentOrchestrator {
         }
     }
 
-    private volatile String phoneHolder = "";
-
     /** 由会话层在发起通话时注入客户手机号（用于回拨提醒）。 */
-    public void setCustomerPhone(String phone) {
-        this.phoneHolder = phone == null ? "" : phone;
-    }
+    private volatile String phoneHolder = "";
 
     private void jumpToStage(long targetStageId) {
         if (stages.isEmpty()) return;
@@ -737,9 +736,7 @@ public class StageIntentOrchestrator {
     }
 
     private AgentStageEntity currentStage() { synchronized (turnLock) { return currentStageLocked(); } }
-    private AgentStageEntity currentStageLocked() {
-        return stages.isEmpty() || stageIndex < 0 || stageIndex >= stages.size() ? null : stages.get(stageIndex);
-    }
+    private AgentStageEntity currentStageLocked() { return stages.isEmpty() || stageIndex < 0 || stageIndex >= stages.size() ? null : stages.get(stageIndex); }
 
     private List<BailianLlmClient.Message> assembleMessages(String userText, String ragBlock,
                                                             String extraInstruction, boolean closing,
@@ -749,7 +746,7 @@ public class StageIntentOrchestrator {
                     new ArrayList<>(stages), currentStageLocked(), stageIndex, stages.size(),
                     SlotExtractor.format(collectedSlots), new ArrayList<>(history),
                     userText, ragBlock, extraInstruction, closing, appendUserMessage,
-                    lastTurnInterrupted, customerProfile);
+                    lastTurnInterrupted, customerProfile, previousCallMemory, activeTtsModel);
         }
     }
 
@@ -758,12 +755,6 @@ public class StageIntentOrchestrator {
             history.remove(0);
             if (activeRoundHistoryIdx >= 0) activeRoundHistoryIdx--;
         }
-    }
-
-    private void notifyError(String message) { if (callback != null) callback.onError(message); }
-
-    private static String messageOf(Throwable error) {
-        return error == null || error.getMessage() == null ? "未知错误" : error.getMessage();
     }
 
     public void stop() {

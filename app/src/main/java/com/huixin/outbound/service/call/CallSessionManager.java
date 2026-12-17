@@ -19,6 +19,7 @@ import com.huixin.outbound.service.ai.BailianDuplexVoiceEngine;
 import com.huixin.outbound.service.ai.BargeInSpeechTracker;
 import com.huixin.outbound.service.ai.CustomerCallProfile;
 import com.huixin.outbound.service.ai.StageIntentOrchestrator;
+import com.huixin.outbound.service.ai.TurnMetrics;
 import com.huixin.outbound.service.ai.WhisperQueue;
 import com.huixin.outbound.util.AppExecutors;
 import com.huixin.outbound.util.Logger;
@@ -91,12 +92,37 @@ public class CallSessionManager {
     private volatile String activeCustomerName = "";
     private volatile String activePhone = "";
     private volatile boolean callActive;
-    private volatile boolean openingPending;
-    private volatile long openingDeadlineAtMs;
     private volatile boolean tickRunning;
+    private volatile String deferredMidSpeechAnswer = "";
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final Runnable openingRunnable = () -> triggerOpeningIfPending("greet_window");
     private final CallMarkerDetector markerDetector = new CallMarkerDetector();
+    private final Runnable hangupRunnable = () -> {
+        if (callActive && appContext != null) {
+            CallController.get().hangup(appContext);
+        }
+    };
+    private final OpeningGreetCoordinator openingCoordinator = new OpeningGreetCoordinator(
+            new OpeningGreetCoordinator.Scheduler() {
+                @Override public void schedule(Runnable runnable, long delayMs) {
+                    mainHandler.postDelayed(runnable, delayMs);
+                }
+                @Override public void cancel(Runnable runnable) {
+                    mainHandler.removeCallbacks(runnable);
+                }
+                @Override public long nowMs() {
+                    return System.currentTimeMillis();
+                }
+            },
+            this::fireOpeningNow);
+
+    private void fireOpeningNow() {
+        if (!callActive) return;
+        StageIntentOrchestrator current = orchestrator;
+        if (current != null) {
+            Logger.i(TAG, "trigger opening");
+            current.startWithOpening();
+        }
+    }
 
     private final Runnable tickRunnable = new Runnable() {
         @Override
@@ -177,6 +203,14 @@ public class CallSessionManager {
         }
         lastCustomerSpeechAtMs = now;
         if (silenceProbeCount >= StageIntentOrchestrator.MAX_SILENCE_PROBES) {
+            return;
+        }
+        if (silenceProbeCount == 0 && !deferredMidSpeechAnswer.isEmpty()) {
+            String recovered = deferredMidSpeechAnswer;
+            deferredMidSpeechAnswer = "";
+            silenceProbeCount = 0;
+            Logger.i(TAG, "recover deferred mid-speech answer on silence: " + recovered);
+            orchestrator.onCustomerSentence(recovered);
             return;
         }
         int probeIndex = ++silenceProbeCount;
@@ -403,8 +437,7 @@ public class CallSessionManager {
                 return;
             }
             callActive = true;
-            openingPending = false;
-            openingDeadlineAtMs = 0L;
+            deferredMidSpeechAnswer = "";
             connectedAtMs = 0L;
             dialStartedAtMs = System.currentTimeMillis();
             lastCustomerSpeechAtMs = System.currentTimeMillis();
@@ -417,6 +450,7 @@ public class CallSessionManager {
             activeCustomerName = customerName == null ? "" : customerName;
             activePhone = phone == null ? "" : phone;
         }
+        openingCoordinator.reset();
         mainHandler.removeCallbacksAndMessages(null);
         BailianConfig config = BailianConfig.from(prefs);
         this.bailianConfig = config;
@@ -485,28 +519,7 @@ public class CallSessionManager {
         if (voiceEngine != null) {
             voiceEngine.start();
         }
-        int greetMs = prefs.getAnswerGreetWindowMs();
-        if (greetMs <= 0) {
-            openingPending = false;
-            StageIntentOrchestrator current = orchestrator;
-            if (current != null) current.startWithOpening();
-        } else {
-            long delay = Math.min(1500L, greetMs);
-            openingPending = true;
-            openingDeadlineAtMs = System.currentTimeMillis() + Math.max(delay + 600L, 1200L);
-            mainHandler.postDelayed(openingRunnable, delay);
-        }
-    }
-
-    private void triggerOpeningIfPending(String reason) {
-        if (!callActive || !openingPending) return;
-        openingPending = false;
-        mainHandler.removeCallbacks(openingRunnable);
-        StageIntentOrchestrator current = orchestrator;
-        if (current != null) {
-            Logger.i(TAG, "trigger opening reason=" + reason);
-            current.startWithOpening();
-        }
+        openingCoordinator.onConnected(prefs.getAnswerGreetWindowMs());
     }
 
     /** 结束通话：写回档案并触发挂断后分析。 */
@@ -550,8 +563,8 @@ public class CallSessionManager {
     }
 
     private void stopAudioAndEngine() {
-        openingPending = false;
-        openingDeadlineAtMs = 0L;
+        openingCoordinator.reset();
+        deferredMidSpeechAnswer = "";
         mainHandler.removeCallbacksAndMessages(null);
         BailianDuplexVoiceEngine engine = voiceEngine;
         voiceEngine = null;
@@ -588,21 +601,24 @@ public class CallSessionManager {
         @Override
         public void onAsrPartial(String text) {
             if (!callActive) return;
-            if (openingPending && System.currentTimeMillis() < openingDeadlineAtMs
-                    && CustomerCallProfile.isPickupGreeting(text)) {
-                mainHandler.removeCallbacks(openingRunnable);
-                mainHandler.postDelayed(openingRunnable, 280L);
+            if (openingCoordinator.onPartial(text)) {
+                Logger.i(TAG, "greet deadline reached while customer speaking, yield opening");
             }
             lastCustomerSpeechAtMs = System.currentTimeMillis();
             silenceProbeCount = 0;
             CallSession.get().updateSpeaking(false, true);
+            BailianDuplexVoiceEngine eng = voiceEngine;
+            if (eng != null) eng.maybePlayListenerBackchannel(text, openingCoordinator.isPending());
         }
 
         @Override
-        public void onAsrBackchannelWhileSpeaking(String text) {
+        public void onAsrBackchannelWhileSpeaking(String text, boolean answerable) {
             if (!callActive) return;
             lastCustomerSpeechAtMs = System.currentTimeMillis();
             silenceProbeCount = 0;
+            if (answerable && text != null && !text.trim().isEmpty()) {
+                deferredMidSpeechAnswer = text.trim();
+            }
             CallSession.get().updateSpeaking(voiceEngine != null && voiceEngine.isSpeaking(), false);
             CallSession.get().appendTranscript(new TranscriptLine(
                     TranscriptLine.ROLE_CUSTOMER, text, relativeMs(0L), TranscriptLine.MARKER_NONE));
@@ -611,18 +627,15 @@ public class CallSessionManager {
         @Override
         public void onAsrFinal(String text, long beginMs, long endMs) {
             if (!callActive) return;
+            deferredMidSpeechAnswer = "";
             lastCustomerSpeechAtMs = System.currentTimeMillis();
             silenceProbeCount = 0;
             CallSession.get().updateSpeaking(false, false);
             CallSession.get().appendTranscript(new TranscriptLine(
                     TranscriptLine.ROLE_CUSTOMER, text, relativeMs(beginMs), resolveMarker(text)));
-            if (openingPending) {
-                if (CustomerCallProfile.isPickupGreeting(text)) {
-                    triggerOpeningIfPending("customer_greet");
-                    return;
-                }
-                openingPending = false;
-                mainHandler.removeCallbacks(openingRunnable);
+            boolean speakingNow = voiceEngine != null && voiceEngine.isSpeaking();
+            if (openingCoordinator.consumeFinalIfHandled(text, speakingNow)) {
+                return;
             }
             StageIntentOrchestrator current = orchestrator;
             if (current != null) current.onCustomerSentence(text);
@@ -638,11 +651,19 @@ public class CallSessionManager {
         }
 
         @Override
-        public void onAiSentence(String sentence) {
+        public void onAiSentence(String sentence, String forcedMarker) {
             if (!callActive) return;
+            deferredMidSpeechAnswer = "";
             CallSession.get().updateSpeaking(true, false);
+            String marker = (forcedMarker != null && !forcedMarker.isEmpty())
+                    ? forcedMarker : resolveMarker(sentence);
             CallSession.get().appendTranscript(new TranscriptLine(
-                    TranscriptLine.ROLE_AI, sentence, relativeMs(0L), resolveMarker(sentence)));
+                    TranscriptLine.ROLE_AI, sentence, relativeMs(0L), marker));
+        }
+
+        @Override
+        public void onAiSentence(String sentence) {
+            onAiSentence(sentence, null);
         }
 
         @Override
@@ -655,6 +676,7 @@ public class CallSessionManager {
         @Override
         public void onAiRoundFinished() {
             if (!callActive) return;
+            openingCoordinator.onOpeningFinishedOrInterrupted();
             CallSession.get().updateSpeaking(false, false);
             StageIntentOrchestrator current = orchestrator;
             if (current != null) current.onAiRoundFinished();
@@ -663,9 +685,11 @@ public class CallSessionManager {
         @Override
         public void onBargeIn(BargeInSpeechTracker.InterruptedSpeech speech) {
             if (!callActive) return;
+            openingCoordinator.onOpeningFinishedOrInterrupted();
+            deferredMidSpeechAnswer = "";
             lastCustomerSpeechAtMs = System.currentTimeMillis();
             silenceProbeCount = 0;
-            mainHandler.removeCallbacksAndMessages(null);
+            mainHandler.removeCallbacks(hangupRunnable);
             StageIntentOrchestrator current = orchestrator;
             if (current != null) current.onBargeIn(speech);
             CallSession.get().updateSpeaking(false, true);
@@ -697,10 +721,8 @@ public class CallSessionManager {
             if (!callActive) return;
             long delayMs = Math.max(250L, Math.min(6000L, audioRouter.pendingUplinkMs() + 450L));
             Logger.i(TAG, "hangup after speech: " + reason + " delayMs=" + delayMs);
-            mainHandler.removeCallbacksAndMessages(null);
-            mainHandler.postDelayed(() -> {
-                if (callActive) CallController.get().hangup(appContext);
-            }, delayMs);
+            mainHandler.removeCallbacks(hangupRunnable);
+            mainHandler.postDelayed(hangupRunnable, delayMs);
         }
 
         @Override public void onMarkCustomerGrade(String grade) { Logger.i(TAG, "customer marked as " + grade); }

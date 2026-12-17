@@ -26,4 +26,11 @@ public class TtsTextSanitizerTest {
         Assert.assertEquals("您好！", chunks.get(0));
         Assert.assertEquals("请问最近在看哪类方案？", chunks.get(1));
     }
+
+    @Test
+    public void preservesPolicyQualifiersInParensWhileStrippingStageCues() {
+        String cleaned = TtsTextSanitizer.sanitize("老客续费享八折（不含耗材），今天即可办理（微笑）");
+        Assert.assertTrue(cleaned.contains("不含耗材"));
+        Assert.assertFalse(cleaned.contains("微笑"));
+    }
 }

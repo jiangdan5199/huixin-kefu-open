@@ -234,7 +234,7 @@ public class AgentFormFragment extends BaseFragment {
             com.huixin.outbound.ui.common.TtsVoicePicker.show(requireContext(), false,
                     draft.voiceId, value -> {
                         draft.voiceId = value;
-                        binding.tabVoice.agentVoiceValue.setText(value);
+                        updateVoiceBadge(value);
                     });
         });
         binding.tabVoice.agentDialectRow.setOnClickListener(v -> {
@@ -405,7 +405,7 @@ public class AgentFormFragment extends BaseFragment {
         binding.tabBasic.agentScenario.setText(draft.scenario);
         binding.tabBasic.agentRoleValue.setText(draft.customerRole);
         binding.tabBasic.agentEnabledSwitch.setChecked(draft.enabled);
-        binding.tabVoice.agentVoiceValue.setText(draft.voiceId);
+        updateVoiceBadge(draft.voiceId);
         binding.tabVoice.agentDialectValue.setText(draft.dialect);
         binding.tabVoice.agentBgAudioValue.setText(draft.bgAudio);
         binding.tabVoice.agentInterruptValue.setText(draft.interruptLevel);
@@ -420,6 +420,16 @@ public class AgentFormFragment extends BaseFragment {
             kbAdapter.notifyDataSetChanged();
         }
         refreshKbCount();
+    }
+
+    private void updateVoiceBadge(String voiceId) {
+        if (binding == null) {
+            return;
+        }
+        binding.tabVoice.agentVoiceValue.setText(voiceId);
+        String ttsModel = com.huixin.outbound.data.prefs.SecurePrefsManager.get(requireContext()).getTtsModel();
+        binding.tabVoice.agentVoiceMeta.setText(
+                com.huixin.outbound.service.ai.TtsVoiceCatalog.resolveVoiceProfile(voiceId, ttsModel).uiBadge());
     }
 
     private void refreshAvatar() {
