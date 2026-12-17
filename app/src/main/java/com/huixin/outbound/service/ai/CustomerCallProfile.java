@@ -20,7 +20,7 @@ import java.util.regex.Pattern;
  *   <li>为短句回复与挽留轮次补全本地 RAG 检索词，避免知识库因单句过短而漏召回。</li>
  * </ol>
  */
-final class CustomerCallProfile {
+public final class CustomerCallProfile {
 
     enum Gender {
         UNKNOWN,
@@ -208,17 +208,21 @@ final class CustomerCallProfile {
         }
     }
 
+    /** 是否仅为纯接通应声词（如“喂/你好/您好/请讲”），不含“哪位/什么事”等实质发问。 */
+    public static boolean isPickupGreeting(String text) {
+        if (text == null || WHO_ARE_YOU_PATTERN.matcher(text).find()) {
+            return false;
+        }
+        String compact = text.trim().replaceAll("[\\s，。！？、,.!?~～…]+", "");
+        return !compact.isEmpty() && POST_OPENING_GREETING_PATTERN.matcher(compact).matches();
+    }
+
     /** 刚播报过开场白且客户仅说“喂/你好/在听”等接通信号词，尚未进入正题问答。 */
     synchronized boolean isPostOpeningGreetingOnly(String userText) {
         if (!introSpoken || substantiveUserTurns > 0 || userText == null) {
             return false;
         }
-        String text = userText.trim();
-        if (WHO_ARE_YOU_PATTERN.matcher(text).find()) {
-            return false;
-        }
-        String compact = text.replaceAll("[\\s，。！？、,.!?~～…]+", "");
-        return !compact.isEmpty() && POST_OPENING_GREETING_PATTERN.matcher(compact).matches();
+        return isPickupGreeting(userText);
     }
 
     synchronized String buildPostOpeningInstruction() {

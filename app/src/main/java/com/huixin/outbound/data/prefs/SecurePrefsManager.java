@@ -76,6 +76,7 @@ public final class SecurePrefsManager {
     private static final String K_ASR_SILENCE_LOW_MS = "asr_silence_low_ms";
     private static final String K_MAX_CALL_DURATION_SEC = "max_call_duration_sec";
     private static final String K_SILENCE_CHECK_SEC = "silence_check_sec";
+    private static final String K_ANSWER_GREET_WINDOW_MS = "answer_greet_window_ms";
     private static final String K_FILLER_ENABLED = "filler_enabled";
     private static final String K_AUTO_SAVE_RECORDING = "auto_save_recording";
     private static final String K_AUTO_GENERATE_SUMMARY = "auto_generate_summary";
@@ -90,8 +91,8 @@ public final class SecurePrefsManager {
     private static final String DEFAULT_TTS_MODEL = "qwen-audio-3.1-tts-flash";
     private static final int DEFAULT_TTS_SAMPLE_RATE = 8000;
     private static final String DEFAULT_TTS_VOICE = "longanhuan_v3.1";
-    private static final float DEFAULT_LLM_TEMPERATURE = 0.65f;
-    private static final int DEFAULT_LLM_MAX_TOKENS = 120;
+    private static final float DEFAULT_LLM_TEMPERATURE = 0.72f;
+    private static final int DEFAULT_LLM_MAX_TOKENS = 180;
     private static final String DEFAULT_LOCAL_NAME = "HuixinKefu";
     private static final int DEFAULT_DAILY_CALL_LIMIT = 200;
     private static final int DEFAULT_COOLDOWN_MIN_SEC = 15;
@@ -100,12 +101,13 @@ public final class SecurePrefsManager {
     private static final int DEFAULT_MAX_RETRY = 1;
     private static final int DEFAULT_DIALOG_HISTORY_ROUNDS = 6;
     private static final int DEFAULT_MAX_TURNS_PER_STAGE = 5;
-    private static final int DEFAULT_ASR_SILENCE_HIGH_MS = 650;
-    private static final int DEFAULT_ASR_SILENCE_MID_MS = 950;
-    private static final int DEFAULT_ASR_SILENCE_LOW_MS = 1200;
+    private static final int DEFAULT_ASR_SILENCE_HIGH_MS = 600;
+    private static final int DEFAULT_ASR_SILENCE_MID_MS = 850;
+    private static final int DEFAULT_ASR_SILENCE_LOW_MS = 1100;
     /** 0 表示不限制，单通时长完全由模型决定何时结束。 */
     private static final int DEFAULT_MAX_CALL_DURATION_SEC = 0;
-    private static final int DEFAULT_SILENCE_CHECK_SEC = 8;
+    private static final int DEFAULT_SILENCE_CHECK_SEC = 7;
+    private static final int DEFAULT_ANSWER_GREET_WINDOW_MS = 500;
 
     private static final AtomicBoolean FALLBACK_LOGGED = new AtomicBoolean(false);
 
@@ -438,6 +440,15 @@ public final class SecurePrefsManager {
 
     public void setSilenceCheckSec(int value) {
         prefs.edit().putInt(K_SILENCE_CHECK_SEC, Math.max(0, value)).apply();
+    }
+
+    /** 接通后等待客户先“喂”声的延迟窗口（毫秒）；0 表示立即开播。 */
+    public int getAnswerGreetWindowMs() {
+        return Math.max(0, prefs.getInt(K_ANSWER_GREET_WINDOW_MS, DEFAULT_ANSWER_GREET_WINDOW_MS));
+    }
+
+    public void setAnswerGreetWindowMs(int ms) {
+        prefs.edit().putInt(K_ANSWER_GREET_WINDOW_MS, Math.max(0, Math.min(2000, ms))).apply();
     }
 
     /** 是否启用无首包垫场话术。 */

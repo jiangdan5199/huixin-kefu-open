@@ -146,6 +146,36 @@ public final class TtsVoiceCatalog {
         return builder.toString().trim();
     }
 
+    /** 按会话动作与阶段选定微调韵律：{rate, pitch}，避免所有轮次音调完全一致的机械朗读感。 */
+    static float[] prosodyFor(String hangupReason, String stageName) {
+        if ("CALLBACK".equals(hangupReason) || "REJECT".equals(hangupReason)) {
+            return new float[]{0.95f, 0.97f};
+        }
+        if ("MODEL_END".equals(hangupReason)) {
+            return new float[]{0.98f, 0.99f};
+        }
+        if (stageName != null && (stageName.contains("算账") || stageName.contains("权益") || stageName.contains("政策"))) {
+            return new float[]{1.00f, 1.01f};
+        }
+        if (stageName != null && stageName.contains("收口")) {
+            return new float[]{1.00f, 1.00f};
+        }
+        return new float[]{1.02f, 1.00f};
+    }
+
+    static String sceneCueFor(String hangupReason, String stageName) {
+        if ("CALLBACK".equals(hangupReason) || "REJECT".equals(hangupReason)) {
+            return "放轻放缓语速，温和致歉干脆结束。";
+        }
+        if ("MODEL_END".equals(hangupReason)) {
+            return "自然干脆地礼貌道别。";
+        }
+        if (stageName != null && (stageName.contains("算账") || stageName.contains("权益") || stageName.contains("政策"))) {
+            return "语气笃定实在，像熟人帮对方算清楚省钱账。";
+        }
+        return "";
+    }
+
     private static boolean containsNonAscii(String value) {
         for (int i = 0; i < value.length(); i++) {
             if (value.charAt(i) > 0x7F) {

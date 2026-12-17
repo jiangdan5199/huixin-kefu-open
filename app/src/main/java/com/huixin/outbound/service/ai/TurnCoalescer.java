@@ -11,11 +11,11 @@ import java.util.regex.Pattern;
  */
 final class TurnCoalescer {
 
-    static final long FAST_GOODBYE_DELAY_MS = 80L;
-    static final long HESITATION_DELAY_MS = 400L;
-    static final long SHORT_HOLD_DELAY_MS = 240L;
-    static final long COMPLETE_HOLD_DELAY_MS = 130L;
-    static final long PARTIAL_EXTEND_DELAY_MS = 520L;
+    static final long FAST_GOODBYE_DELAY_MS = 60L;
+    static final long HESITATION_DELAY_MS = 360L;
+    static final long SHORT_HOLD_DELAY_MS = 200L;
+    static final long COMPLETE_HOLD_DELAY_MS = 95L;
+    static final long PARTIAL_EXTEND_DELAY_MS = 460L;
 
     private static final Pattern TRAILING_HESITATION_PATTERN =
             Pattern.compile("(?:^|.*[，,、 ])(?:嗯|呃|额|那个|就是|其实|不过|但是|然后|对了|反正|哎|啊|唉)$");

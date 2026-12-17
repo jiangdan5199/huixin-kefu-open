@@ -503,6 +503,10 @@ public class StageIntentOrchestrator {
     }
 
     private void requestReply(List<BailianLlmClient.Message> messages, long turnId) {
+        AgentStageEntity stg = currentStage();
+        String stgName = stg == null ? "" : stg.stageName;
+        float[] prosody = TtsVoiceCatalog.prosodyFor(pendingHangupReason, stgName);
+        engine.setRoundProsody(prosody[0], prosody[1], TtsVoiceCatalog.sceneCueFor(pendingHangupReason, stgName));
         engine.requestReply(messages, new BailianDuplexVoiceEngine.ReplyCallback() {
             @Override
             public void onComplete(String fullText) {

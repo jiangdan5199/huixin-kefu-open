@@ -258,7 +258,12 @@ public class BailianLlmClient {
             root.put("stream", true);
             root.put("temperature", temperature);
             root.put("max_tokens", maxTokens);
-            root.put("presence_penalty", 0.3);
+            if (temperature > 0.0f) {
+                // 对话生成启用温和多样性采样并取消过强复读惩罚；JSON 分类与质检(temperature=0)保持确定性输出，也不加 \n\n 截断符。
+                root.put("top_p", 0.9);
+                root.put("frequency_penalty", 0.05);
+                root.put("stop", new JSONArray().put("\n\n"));
+            }
             // 关键：关闭推理（thinking）。实测 deepseek-v4.1-flash-1017 默认会把 max_tokens 全部消耗在
             // reasoning_content 上、content 为空，实时通话必须关闭推理才能拿到可播报文本。
             root.put("enable_thinking", false);

@@ -59,6 +59,10 @@ public class BailianTtsClient {
     private volatile String taskId;
     private volatile String voiceOverride;
     private volatile String instructionOverride;
+    private volatile float roundRate = 1.0f;
+    private volatile float roundPitch = 1.0f;
+    private volatile String roundInstruction = "";
+    private volatile int roundSeed = 0;
     private volatile List<String> pendingChunks = new ArrayList<>();
 
     public BailianTtsClient(BailianConfig config, OkHttpClient httpClient, Listener listener) {
@@ -71,6 +75,14 @@ public class BailianTtsClient {
     public void setVoiceProfile(String voiceId, String personaInstruction) {
         this.voiceOverride = voiceId == null ? "" : voiceId.trim();
         this.instructionOverride = personaInstruction == null ? "" : personaInstruction.trim();
+    }
+
+    /** 设置本轮韵律策略（rate / pitch / 语气附加提示），每轮合成自动带入随机 seed。 */
+    public void setRoundProsody(float rate, float pitch, String sceneInstruction) {
+        this.roundRate = Math.max(0.5f, Math.min(2.0f, rate));
+        this.roundPitch = Math.max(0.5f, Math.min(2.0f, pitch));
+        this.roundInstruction = sceneInstruction == null ? "" : sceneInstruction.trim();
+        this.roundSeed = java.util.concurrent.ThreadLocalRandom.current().nextInt(0, 65536);
     }
 
     /** 建立长连接（可多次调用，幂等）。 */
@@ -133,7 +145,15 @@ public class BailianTtsClient {
             connect();
             return;
         }
-        socketToSend.send(buildRunTask());
+        if (!socketToSend.send(buildRunTask())) {
+            synchronized (lock) {
+                if (webSocket == socketToSend) {
+                    webSocket = null;
+                    connected = false;
+                }
+            }
+            connect();
+        }
     }
 
     /** 向当前轮追加一个短句（支持 LLM 流式边出边播）。 */
@@ -168,26 +188,39 @@ public class BailianTtsClient {
         }
     }
 
-    /** 立即停止当前轮播报（打断）。 */
+    /**
+     * 停止当前轮播报。仅当确实存在在途任务（roundActive）时关闭连接；
+     * 空闲健康连接予以保留以便下一轮复用，免去重复 TCP/TLS/WS 握手。
+     */
     public void cancelRound() {
-        WebSocket socket;
-        WebSocket pending;
+        WebSocket socket = null;
+        WebSocket pending = null;
+        boolean hadActiveRound;
         synchronized (lock) {
+            hadActiveRound = roundActive;
             roundActive = false;
             taskStarted = false;
-            socket = webSocket;
-            webSocket = null;
-            pending = connectingSocket;
-            connectingSocket = null;
-            connected = false;
             pendingChunks = new ArrayList<>();
+            if (hadActiveRound) {
+                socket = webSocket;
+                webSocket = null;
+                pending = connectingSocket;
+                connectingSocket = null;
+                connected = false;
+                taskId = null;
+            }
+        }
+        if (!hadActiveRound) {
+            Logger.i(TAG, "tts round cleared, idle socket kept");
+            return;
         }
         if (socket != null) {
-            socket.close(1000, "barge-in");
+            socket.close(1000, "round cancelled");
         }
         if (pending != null && pending != socket) {
-            pending.close(1000, "barge-in");
+            pending.close(1000, "round cancelled");
         }
+        Logger.i(TAG, "tts round cancelled, socket closed");
     }
 
     public void close() {
@@ -231,12 +264,16 @@ public class BailianTtsClient {
             parameters.put("format", "pcm");
             parameters.put("sample_rate", config.getTtsSampleRate());
             parameters.put("volume", 55);
-            parameters.put("rate", 1.0);
+            parameters.put("rate", roundRate);
+            parameters.put("pitch", roundPitch);
+            parameters.put("seed", roundSeed);
+            parameters.put("language_hints", new org.json.JSONArray().put("zh"));
             parameters.put("enable_markdown_filter", true);
-            String instruction = instructionOverride != null && !instructionOverride.isEmpty()
+            String baseInstr = instructionOverride != null && !instructionOverride.isEmpty()
                     ? instructionOverride : config.getTtsInstruction();
-            if (instruction != null && !instruction.trim().isEmpty()) {
-                parameters.put("instruction", instruction.trim());
+            String combinedInstr = combineInstructions(baseInstr, roundInstruction);
+            if (!combinedInstr.isEmpty()) {
+                parameters.put("instruction", combinedInstr);
             }
 
             JSONObject payload = new JSONObject();
@@ -385,6 +422,7 @@ public class BailianTtsClient {
                     webSocket = null;
                     connected = false;
                 }
+                taskStarted = false;
                 if (roundActive) {
                     roundActive = false;
                     notifyFinished = true;
@@ -407,6 +445,9 @@ public class BailianTtsClient {
                 if (socket == webSocket) {
                     webSocket = null;
                     connected = false;
+                }
+                if (active) {
+                    taskStarted = false;
                 }
                 if (active && roundActive) {
                     roundActive = false;
@@ -434,6 +475,12 @@ public class BailianTtsClient {
                 return;
             }
             String event = header.optString("event");
+            String eventTaskId = header.optString("task_id", "");
+            String activeTaskId = taskId;
+            if (!eventTaskId.isEmpty() && activeTaskId != null && !eventTaskId.equals(activeTaskId)) {
+                Logger.i(TAG, "ignore stale tts event " + event + " task=" + eventTaskId);
+                return;
+            }
             switch (event) {
                 case "task-started":
                     Logger.i(TAG, "tts task-started");
@@ -454,6 +501,7 @@ public class BailianTtsClient {
                     break;
                 case "task-finished":
                     Logger.i(TAG, "tts task-finished");
+                    taskStarted = false;
                     if (roundActive) {
                         roundActive = false;
                         if (listener != null) {
@@ -464,6 +512,7 @@ public class BailianTtsClient {
                 case "task-failed":
                     String message = header.optString("error_message", "语音合成任务失败");
                     Logger.e(TAG, "tts task-failed: " + message);
+                    taskStarted = false;
                     roundActive = false;
                     if (listener != null) {
                         listener.onError(message);
@@ -476,6 +525,14 @@ public class BailianTtsClient {
         } catch (Exception error) {
             Logger.w(TAG, "parse tts event failed", error);
         }
+    }
+
+    static String combineInstructions(String baseInstr, String sceneInstr) {
+        String base = baseInstr == null ? "" : baseInstr.trim();
+        String scene = sceneInstr == null ? "" : sceneInstr.trim();
+        if (base.isEmpty()) return scene;
+        if (scene.isEmpty()) return base;
+        return base + " " + scene;
     }
 
     private void notifySentence(JSONObject root, boolean begin) {

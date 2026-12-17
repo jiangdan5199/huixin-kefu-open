@@ -32,4 +32,19 @@ public class TtsVoiceCatalogTest {
         Assert.assertTrue(instruction.contains("男声顾问"));
         Assert.assertEquals("", TtsVoiceCatalog.buildPersonaInstruction("longanhuan_v3.1", "普通话"));
     }
+
+    @Test
+    public void prosodyAndInstructionCombiningPreserveDialectAndTone() {
+        float[] reject = TtsVoiceCatalog.prosodyFor("REJECT", "权益促续费");
+        Assert.assertEquals(0.95f, reject[0], 0.001f);
+        Assert.assertEquals(0.97f, reject[1], 0.001f);
+
+        float[] billing = TtsVoiceCatalog.prosodyFor(null, "政策算账");
+        Assert.assertEquals(1.00f, billing[0], 0.001f);
+
+        String combined = BailianTtsClient.combineInstructions("请用自然亲切的东北话口吻沟通。", "放轻放缓语速。");
+        Assert.assertTrue(combined.contains("东北话"));
+        Assert.assertTrue(combined.contains("放轻放缓语速"));
+        Assert.assertEquals("仅场景提示", BailianTtsClient.combineInstructions("", "仅场景提示"));
+    }
 }

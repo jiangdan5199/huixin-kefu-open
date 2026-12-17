@@ -79,12 +79,14 @@ public final class DatabaseSeeder {
 
     private static final String LEGACY_LINYUE_OPENING =
             "您好，我是林悦，之前您在我们官网留过加盟咨询的信息。今天想用两分钟跟您确认几个开店的小问题，您现在方便接电话吗？";
-    private static final String NEW_LINYUE_OPENING =
+    private static final String LEGACY_LINYUE_OPENING_V2 =
             "您好，我是慧欣这边的林悦。前阵子您看过咱们的加盟项目，这周同城政策刚放了一批补贴出来，我想发份回本测算给您比对看看，您这会方便聊一分钟不？";
+    private static final String NEW_LINYUE_OPENING = "喂，您好，我这边是慧欣的林悦。";
     private static final String LEGACY_ZHOUQING_OPENING =
             "您好，我是周晴，这边是慧欣客服中心。看到您上个月在我们平台有一笔订单，今天想用一分钟回访一下使用体验，您现在方便吗？";
-    private static final String NEW_ZHOUQING_OPENING =
+    private static final String LEGACY_ZHOUQING_OPENING_V2 =
             "您好，我是慧欣这边的周晴。上个月您刚在咱们这下过单，正好这月老客续费有个专属福利怕您错过，想跟您顺便问两句用得顺不顺手，您这会方便接电话不？";
+    private static final String NEW_ZHOUQING_OPENING = "喂，您好，我这边是慧欣的周晴。";
 
     /** 仅当已存在智能体/阶段仍保留旧版内置文案时安全无损升级，绝不改动用户自定义修改过的内容。 */
     private static void upgradeLegacySeededAgentsIfUntouched(AppDatabase db, AgentDao agentDao) {
@@ -98,10 +100,12 @@ public final class DatabaseSeeder {
                     continue;
                 }
                 boolean agentChanged = false;
-                if (LEGACY_LINYUE_OPENING.equals(agent.openingText)) {
+                if (LEGACY_LINYUE_OPENING.equals(agent.openingText)
+                        || LEGACY_LINYUE_OPENING_V2.equals(agent.openingText)) {
                     agent.openingText = NEW_LINYUE_OPENING;
                     agentChanged = true;
-                } else if (LEGACY_ZHOUQING_OPENING.equals(agent.openingText)) {
+                } else if (LEGACY_ZHOUQING_OPENING.equals(agent.openingText)
+                        || LEGACY_ZHOUQING_OPENING_V2.equals(agent.openingText)) {
                     agent.openingText = NEW_ZHOUQING_OPENING;
                     agentChanged = true;
                 }

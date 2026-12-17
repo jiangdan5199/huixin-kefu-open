@@ -16,6 +16,7 @@ public class TranscriptLine {
     public static final String MARKER_KB_HIT = "kb_hit";
     public static final String MARKER_HIGH_INTENT = "high_intent";
     public static final String MARKER_SENSITIVE = "sensitive";
+    public static final String MARKER_FILLER = "filler";
 
     public final String role;
     public final String text;

@@ -19,7 +19,7 @@ import okhttp3.OkHttpClient;
 public class BailianDuplexVoiceEngine {
 
     private static final String TAG = "DuplexEngine";
-    private static final long FILLER_DELAY_MS = 2500L;
+    private static final long FILLER_DELAY_MS = 1650L;
     private static final int MAX_TAIL_CHARS = 55;
     private static final String FILLER_ASSET = "prompts/filler_lines.txt";
     private static final String BACKCHANNEL_ASSET = "prompts/backchannel_words.txt";
@@ -134,17 +134,23 @@ public class BailianDuplexVoiceEngine {
     private volatile long lastBackchannelExemptedAtMs;
     private volatile long lastTimeoutBargeInAtMs;
     private volatile boolean fillerEnabled = true;
+    private volatile boolean ipuActive;
     private int fillerIndex;
 
-    private final Runnable fillerRunnable = () -> {
+    private final Runnable fillerRunnable = this::playFiller;
+
+    private void playFiller() {
         if (!replyInFlight || audioReceived || fillerLines.isEmpty() || !fillerEnabled) {
             return;
         }
         String filler = fillerLines.get(fillerIndex % fillerLines.size());
         fillerIndex++;
-        Logger.i(TAG, "no first packet in 2500ms, play filler");
+        Logger.i(TAG, "no first packet in 1650ms, play filler");
+        if (speechGateOpen && listener != null) {
+            listener.onAiSentence(filler);
+        }
         appendToTts(filler);
-    };
+    }
 
     /** 决策窗口超时：仍无 ASR 文本时按档位决定是否打断。 */
     private final Runnable bargeInTimeoutRunnable = () -> {
@@ -212,6 +218,10 @@ public class BailianDuplexVoiceEngine {
                 + " resolved=" + resolvedVoice + " dialect=" + dialect);
     }
 
+    public void setRoundProsody(float rate, float pitch, String sceneInstruction) {
+        ttsClient.setRoundProsody(rate, pitch, sceneInstruction);
+    }
+
     /**
      * 打断灵敏度：高 200ms / 中 350ms / 低 500ms（低档位还需 ASR 文本确认是实质内容才打断）。
      */
@@ -242,6 +252,8 @@ public class BailianDuplexVoiceEngine {
 
     public void stop() {
         started = false;
+        ipuActive = false;
+        TurnMetrics.reset();
         mainHandler.removeCallbacks(dispatchTurnRunnable);
         turnCoalescer.reset();
         cancelReply();
@@ -655,15 +667,19 @@ public class BailianDuplexVoiceEngine {
         public void onStarted() {
             asrStartedAtMs = System.currentTimeMillis();
             asrFirstResultMs = 0L;
-            if (listener != null) {
-                listener.onAsrStarted();
-            }
+            ipuActive = false;
+            TurnMetrics.reset();
+            if (listener != null) listener.onAsrStarted();
         }
 
         @Override
         public void onPartial(String text) {
             markAsrFirstResult();
             String norm = BargeInSpeechTracker.normalizeForBargeIn(text);
+            if (!norm.isEmpty() && !ipuActive) {
+                ipuActive = true;
+                TurnMetrics.onCustomerIpuStart();
+            }
             boolean backchannelWord = BargeInSpeechTracker.isBackchannel(backchannels, norm);
             boolean aiAudible = hasAudibleAiPlayback();
             if (!norm.isEmpty() && (!backchannelWord || !aiAudible)) {
@@ -675,14 +691,14 @@ public class BailianDuplexVoiceEngine {
                 }
             }
             decideBargeIn(text, false);
-            if (listener != null) {
-                listener.onAsrPartial(text);
-            }
+            if (listener != null) listener.onAsrPartial(text);
         }
 
         @Override
         public void onFinal(String text, long beginMs, long endMs) {
             markAsrFirstResult();
+            ipuActive = false;
+            TurnMetrics.onCustomerIpuEnd();
             String normalized = BargeInSpeechTracker.normalizeForBargeIn(text);
             boolean pureBackchannel = BargeInSpeechTracker.isBackchannel(backchannels, normalized);
             long sinceExemptMs = System.currentTimeMillis() - lastBackchannelExemptedAtMs;
@@ -718,16 +734,10 @@ public class BailianDuplexVoiceEngine {
         }
 
         @Override
-        public void onError(String message) {
-            if (listener != null) {
-                listener.onError(message);
-            }
-        }
+        public void onError(String message) { if (listener != null) listener.onError(message); }
 
         @Override
-        public void onClosed() {
-            Logger.i(TAG, "asr closed");
-        }
+        public void onClosed() { Logger.i(TAG, "asr closed"); }
     }
 
     private final class TtsListener implements BailianTtsClient.Listener {

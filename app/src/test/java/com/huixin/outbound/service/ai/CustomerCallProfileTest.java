@@ -131,5 +131,7 @@ public class CustomerCallProfileTest {
         profile.restoreSnapshot(before);
         Assert.assertEquals(0, profile.getSoftRejectionCount());
         Assert.assertTrue(profile.isPostOpeningGreetingOnly("你好"));
+        Assert.assertTrue(CustomerCallProfile.isPickupGreeting("喂，你好"));
+        Assert.assertFalse(CustomerCallProfile.isPickupGreeting("请问哪位？"));
     }
 }

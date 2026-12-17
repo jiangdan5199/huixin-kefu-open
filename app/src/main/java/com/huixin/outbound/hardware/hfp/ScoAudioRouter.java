@@ -1,6 +1,7 @@
 package com.huixin.outbound.hardware.hfp;
 
 import com.huixin.outbound.service.ai.BailianDuplexVoiceEngine;
+import com.huixin.outbound.service.ai.TurnMetrics;
 import com.huixin.outbound.service.call.WavRecorder;
 import com.huixin.outbound.util.AppExecutors;
 import com.huixin.outbound.util.Logger;
@@ -69,6 +70,8 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
     private long uplinkDropped;
     private long pendingAiMs;
     private long roundPlayedAiMs;
+    private volatile short lastUplinkSample;
+    private volatile boolean roundAudible;
     private Thread downlinkThread;
     private Thread uplinkThread;
     private final ScoTakeoverAudio takeoverAudio = new ScoTakeoverAudio(this::onLocalMicFrame);
@@ -136,6 +139,8 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
                 nextUplinkDeadlineNs = 0L;
                 pendingAiMs = 0L;
                 roundPlayedAiMs = 0L;
+                lastUplinkSample = 0;
+                roundAudible = false;
                 uplinkFlushGeneration++;
             }
             ambientMixer.resetCursor();
@@ -252,19 +257,35 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
         AppExecutors.audio().execute(() -> takeoverAudio.applyTakeoverAudio(takeover));
     }
 
-    /** 打断：立即暂停并清空本地播放，同时丢弃所有排队中的上行帧。 */
+    /** 打断：立即暂停并清空本地播放，同时追加一帧 20ms 线性淡出避免非零点硬切爆音。 */
     @Override
     public void flushAiPlayback() {
+        short tail = lastUplinkSample;
         synchronized (uplinkLock) {
             uplinkQueue.clear();
             uplinkTail = new byte[0];
+            if (tail != 0 && frameBytes > 0) {
+                byte[] fade = new byte[frameBytes];
+                int samples = frameBytes / 2;
+                int denom = Math.max(1, samples - 1);
+                for (int i = 0; i < samples; i++) {
+                    double gain = 1.0d - (double) i / denom;
+                    short value = (short) Math.round(tail * gain);
+                    fade[i * 2] = (byte) (value & 0xFF);
+                    fade[i * 2 + 1] = (byte) ((value >> 8) & 0xFF);
+                }
+                uplinkQueue.addLast(new UplinkChunk(fade, scoSampleRate, false));
+                pendingAiMs = FRAME_MS;
+            } else {
+                pendingAiMs = 0L;
+            }
             nextUplinkDeadlineNs = 0L;
-            pendingAiMs = 0L;
             uplinkFlushGeneration++;
             uplinkLock.notifyAll();
         }
+        lastUplinkSample = 0;
         takeoverAudio.flushPlayback();
-        Logger.i(TAG, "flush ai playback");
+        Logger.i(TAG, "flush ai playback (with 20ms fade)");
     }
 
     @Override
@@ -281,6 +302,7 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
     @Override
     public void resetAiRoundPlayback() {
         synchronized (uplinkLock) {
+            roundAudible = false;
             roundPlayedAiMs = 0L;
         }
     }
@@ -538,6 +560,16 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
         }
         try {
             writer.writeUplinkPcm(frame);
+            if (!fromMic) {
+                if (frame.length >= 2) {
+                    lastUplinkSample = (short) ((frame[frame.length - 1] << 8)
+                            | (frame[frame.length - 2] & 0xFF));
+                }
+                if (!roundAudible) {
+                    roundAudible = true;
+                    TurnMetrics.onAiFirstAudible();
+                }
+            }
         } catch (Throwable error) {
             Logger.w(TAG, "uplink writer failed", error);
         }
