@@ -102,6 +102,8 @@ private:
     StatusCallback statusCallback_;
     int fd_ = -1;
     int lastSubmitErrno_ = 0;
+    int inboundEmptyUrbs_ = 0;
+    int inboundLastFrameErr_ = 0;
     bool running_ = false;
     std::thread worker_;
     mutable std::mutex queueMutex_;

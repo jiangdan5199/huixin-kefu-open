@@ -65,18 +65,48 @@ std::vector<NativeEvent> HfpStackEngine::queueL2capRfcommConnect() {
     slcPhase_ = 0;
     asciiControlBuffer_.clear();
     rfcommConnectPendingAfterAuth_ = false;
+    rfcommDeferredReopenPending_ = false;
 
+    // 每次发起新的 RFCOMM L2CAP 连接都轮换本地 CID（0x0041~0x004E），防止旧通道断连回包误伤新通道
+    rfcommLocalCid_ = (rfcommLocalCid_ < 0x0041 || rfcommLocalCid_ >= 0x004E)
+        ? 0x0041
+        : static_cast<uint16_t>(rfcommLocalCid_ + 1);
+    rfcommRemoteCid_ = 0;
+    lastRfcommConnectAttemptMs_ = lastTickNowMs_;
+
+    const int emitStage = (scoActive_ && scoHandle_ != 0) ? STAGE_SCO_ACTIVE : STAGE_SDP_DONE;
     const std::vector<uint8_t> req = l2capConnReqPayload(PSM_RFCOMM, rfcommLocalCid_);
     {
         std::ostringstream oss;
         oss << "RFCOMM L2CAP connect request psm=0x" << std::hex << std::uppercase
             << std::setw(4) << std::setfill('0') << PSM_RFCOMM
             << " localCid=0x" << std::setw(4) << rfcommLocalCid_;
-        emitStatus(out, STAGE_SDP_DONE, oss.str());
+        emitStatus(out, emitStage, oss.str());
     }
-    emitOutbound(out, EVENT_OUTBOUND_HCI, STAGE_SDP_DONE, 0x1002,
+    emitOutbound(out, EVENT_OUTBOUND_HCI, emitStage, 0x1002,
                  aclL2capPacket(aclHandle_, 0x0001, req), "L2CAP connection request for RFCOMM");
     return out;
+}
+
+void HfpStackEngine::resetRfcommChannelState(bool resetRecoveryCounters) {
+    rfcommRemoteCid_ = 0;
+    rfcommConfigReqHandled_ = false;
+    rfcommConfigRspOk_ = false;
+    rfcommSabmSent_ = false;
+    rfcommSabmRetryCount_ = 0;
+    rfcommMuxEstablished_ = false;
+    rfcommDlciEstablished_ = false;
+    slcPhase_ = 0;
+    rfcommPnNegotiated_ = false;
+    rfcommMscSent_ = false;
+    rfcommMscExchanged_ = false;
+    rfcommReconnectPending_ = false;
+    rfcommAclRefreshPending_ = false;
+    asciiControlBuffer_.clear();
+    if (resetRecoveryCounters) {
+        rfcommDisconnReopenCount_ = 0;
+        rfcommDeferredReopenPending_ = false;
+    }
 }
 
 }  // namespace hfp

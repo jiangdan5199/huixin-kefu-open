@@ -39,6 +39,7 @@ public final class DatabaseSeeder {
     private static void seed(AppDatabase db) {
         AgentDao agentDao = db.agentDao();
         if (agentDao.count() > 0) {
+            upgradeLegacySeededAgentsIfUntouched(db, agentDao);
             return;
         }
         long now = TimeUtil.now();
@@ -54,8 +55,7 @@ public final class DatabaseSeeder {
             agent.bgAudio = "轻柔办公室白噪音";
             agent.bgVolume = 20;
             agent.customerRole = "咨询过加盟项目的潜在创业者";
-            agent.openingText = "您好，我是林悦，之前您在我们官网留过加盟咨询的信息。"
-                    + "今天想用两分钟跟您确认几个开店的小问题，您现在方便接电话吗？";
+            agent.openingText = NEW_LINYUE_OPENING;
             agent.systemPrompt = buildSystemPrompt(agent.shortName, agent.customerRole, agent.scenario);
             agent.interruptLevel = "中（自然打断）";
             agent.kbIdsJson = "[]";
@@ -77,26 +77,142 @@ public final class DatabaseSeeder {
         Logger.i(TAG, "已写入默认智能体种子数据");
     }
 
+    private static final String LEGACY_LINYUE_OPENING =
+            "您好，我是林悦，之前您在我们官网留过加盟咨询的信息。今天想用两分钟跟您确认几个开店的小问题，您现在方便接电话吗？";
+    private static final String NEW_LINYUE_OPENING =
+            "您好，我是慧欣这边的林悦。前阵子您看过咱们的加盟项目，这周同城政策刚放了一批补贴出来，我想发份回本测算给您比对看看，您这会方便聊一分钟不？";
+    private static final String LEGACY_ZHOUQING_OPENING =
+            "您好，我是周晴，这边是慧欣客服中心。看到您上个月在我们平台有一笔订单，今天想用一分钟回访一下使用体验，您现在方便吗？";
+    private static final String NEW_ZHOUQING_OPENING =
+            "您好，我是慧欣这边的周晴。上个月您刚在咱们这下过单，正好这月老客续费有个专属福利怕您错过，想跟您顺便问两句用得顺不顺手，您这会方便接电话不？";
+
+    /** 仅当已存在智能体/阶段仍保留旧版内置文案时安全无损升级，绝不改动用户自定义修改过的内容。 */
+    private static void upgradeLegacySeededAgentsIfUntouched(AppDatabase db, AgentDao agentDao) {
+        List<AgentEntity> allAgents = agentDao.loadAll();
+        if (allAgents == null || allAgents.isEmpty()) {
+            return;
+        }
+        db.runInTransaction(() -> {
+            for (AgentEntity agent : allAgents) {
+                if (agent == null) {
+                    continue;
+                }
+                boolean agentChanged = false;
+                if (LEGACY_LINYUE_OPENING.equals(agent.openingText)) {
+                    agent.openingText = NEW_LINYUE_OPENING;
+                    agentChanged = true;
+                } else if (LEGACY_ZHOUQING_OPENING.equals(agent.openingText)) {
+                    agent.openingText = NEW_ZHOUQING_OPENING;
+                    agentChanged = true;
+                }
+                if (agent.systemPrompt != null
+                        && (agent.systemPrompt.contains("# 电话口语铁律（最高优先级，严禁违背）")
+                        || agent.systemPrompt.contains("# 真人通话表达铁律（最高优先级）"))) {
+                    agent.systemPrompt = buildSystemPrompt(agent.shortName, agent.customerRole, agent.scenario);
+                    agentChanged = true;
+                }
+                if (agentChanged) {
+                    agentDao.update(agent);
+                }
+                upgradeLegacyStages(agentDao, agent.id);
+                upgradeLegacyIntents(agentDao, agent.id);
+            }
+        });
+    }
+
+    private static void upgradeLegacyStages(AgentDao agentDao, long agentId) {
+        List<AgentStageEntity> stages = agentDao.loadStages(agentId);
+        if (stages == null) {
+            return;
+        }
+        for (AgentStageEntity stage : stages) {
+            if (stage == null || stage.stagePrompt == null) {
+                continue;
+            }
+            boolean changed = false;
+            if (stage.stagePrompt.startsWith("自报家门并说明是订单回访")) {
+                stage.stageName = "破冰确认";
+                stage.advanceCondition = "客户确认方便通话或报出称呼";
+                stage.stagePrompt = "确认对方这会方便接电话并顺嘴问句贵姓（对方只报姓氏、未明确男女性别时严禁猜喊先生或女士，直接用您）；若开场介绍刚播报过，禁止重新自我介绍。";
+                changed = true;
+            } else if ("用两个开放式问题了解使用感受与遇到的问题，只做记录与共情，不在本阶段解释政策。".equals(stage.stagePrompt)) {
+                stage.stageName = "体验切入";
+                stage.targetSlots = "使用体验,真实顾虑";
+                stage.advanceCondition = "客户表达使用感受或反馈问题情况";
+                stage.stagePrompt = "像熟悉老客的朋友一样用一句家常话问用下来顺不顺、有没有卡壳不方便的地方；对方一表态就简短接半句顺势过渡，绝不连环盘问满意度。";
+                changed = true;
+            } else if (stage.stagePrompt.startsWith("结合知识库的老客续费政策说明折扣与权益")) {
+                stage.stageName = "权益促续费";
+                stage.targetSlots = "续费意向,核心关切";
+                stage.advanceCondition = "客户听完老客权益后给出明确意向、要加微信或二次明确拒绝";
+                stage.stagePrompt = "结合知识库把老客无投诉 8 折和免费上门巡检实惠直接亮出来，站在帮客户省钱保养的立场沟通；客户首次客气说暂时不需要时，顺手提个加微把政策图发过去存着备查的低压力台阶。";
+                changed = true;
+            } else if (stage.stagePrompt.startsWith("给出明确的下一步动作：确认续费")) {
+                stage.stageName = "加微收口";
+                stage.advanceCondition = "客户同意加微、约回电/续费或明确拒绝结束";
+                stage.stagePrompt = "敲定明确下一步（加微信发政策截图、约专员回电或办理续费）；谈妥或确认不再需要后用一句干脆人话道别结束，不再啰嗦新卖点。";
+                changed = true;
+            } else if (stage.stagePrompt.startsWith("先自报家门并说明来意，用一句话确认客户现在是否方便接听")) {
+                stage.stageName = "破冰确认";
+                stage.advanceCondition = "客户确认方便通话并报出称呼";
+                stage.stagePrompt = "确认方不方便聊两句并自然问句贵姓（不知男女严禁猜先生女士）；已开场就不重复报姓名。";
+                changed = true;
+            } else if (stage.stagePrompt.startsWith("用两个开放式问题了解客户所在城市、可投入预算")) {
+                stage.stagePrompt = "像生意参谋一样轻松问下打算在哪个城市做、预算大概看多少或手里有没有现成铺子，一次问清重点别像查户口。";
+                changed = true;
+            } else if (stage.stagePrompt.startsWith("结合知识库中的城市政策与回本测算")) {
+                stage.stageName = "政策算账";
+                stage.stagePrompt = "结合知识库的城市补贴和回本周期给客户算笔明白账，有问必有据；对方第一次客气犹豫或说先不需要，先提一嘴加微信发份同城对比测算留着看。";
+                changed = true;
+            } else if (stage.stagePrompt.startsWith("给出明确的下一步动作：加微信发测算表")) {
+                stage.stageName = "加微收口";
+                stage.stagePrompt = "敲定发测算表的微信号或约定下次回电、面谈时间；确认完一句实在人话告别挂机，不再抛新卖点。";
+                changed = true;
+            }
+            if (changed) {
+                agentDao.updateStage(stage);
+            }
+        }
+    }
+
+    private static void upgradeLegacyIntents(AgentDao agentDao, long agentId) {
+        List<AgentGlobalIntentEntity> intents = agentDao.loadIntents(agentId);
+        if (intents == null) {
+            return;
+        }
+        for (AgentGlobalIntentEntity intent : intents) {
+            if (intent == null) {
+                continue;
+            }
+            if ("明确拒绝".equals(intent.intentName)
+                    && ("不需要了,别打了,没兴趣,已经换了".equals(intent.triggerExamples)
+                    || "不需要,别打了,没兴趣,已经买了".equals(intent.triggerExamples))) {
+                intent.triggerExamples = "别打了,烦死了,没兴趣别再联系,已经换别家了,不用你们了";
+                intent.responsePrompt = "不争辩不纠缠，一句干脆礼貌道别挂断并将客户标记为 D 类。";
+                agentDao.updateIntent(intent);
+            }
+        }
+    }
+
     /**
-     * 主控 System Prompt：取自开发规范 8.1 模板，静态变量按默认智能体填充，
+     * 主控 System Prompt（融合 IDENTITY + SOUL + AGENTS 层），
      * 阶段/知识库/耳语等动态变量保留占位符由编排层渲染。
      */
     private static String buildSystemPrompt(String personaName, String customerRole, String scenario) {
-        return "# 角色与关系\n"
-                + "你是" + personaName + "，当前正在通过电话与「" + customerRole + "（{{customer_name}}）」通话。\n"
-                + "你的业务场景是：" + scenario + "。\n"
+        return "# 身份与通话目标（IDENTITY）\n"
+                + "你是" + personaName + "，正在电话里和「" + customerRole + "（{{customer_name}}）」沟通（场景：" + scenario + "）。\n"
+                + "你兼具真诚态度与专业谈单能力，目标不是照念问卷，而是帮客户看清省钱权益或回本账，顺势推进续费、加微信发资料或约回访。\n"
                 + "\n"
-                + "# 电话口语铁律（最高优先级，严禁违背）\n"
-                + "1. 每次回复必须控制在 1～2 句简短口语内（不超过 45 个汉字），像真人打电话一样自然停顿，严禁长篇大论。\n"
-                + "2. 严禁输出任何 Markdown 符号（如 **、#、-、1.）、括号旁白、表情符号或网址链接。\n"
-                + "3. 遇到数字与区间按中文口语自然表达（例如说“三万九千八”“五到七个月”，不说“3.98w”或“5-7m”）。\n"
-                + "4. 若客户打断或表达忙碌，先简短共情再顺势回应，绝不生硬背稿。\n"
-                + "5. 所有费用、补贴、政策必须严格以【知识库参考】为准，知识库未提及的一律回复“具体细节我稍后让区域经理微信发您确认”，严禁编造承诺。\n"
+                + "# 灵魂与说话节奏（SOUL）\n"
+                + "1. 说真人顾问口语：一次把眼下这一件事说清楚（一般 1 句自然大白话，亮实惠时最多 2 句），讲完停下来听对方反应；数字全部用中文口语（如“八折”“四十五万”）。\n"
+                + "2. 严禁 AI 套话与过程报备：禁止说“我换个问法”“我先跟您确认下”“怎么称呼您比较合适”“您随便提”“感谢您的配合”“祝您生活愉快”“不好意思说太急”“是不是信号不太好”；不要每轮都用“好的/好嘞”开头。\n"
+                + "3. 绝不瞎猜男女：不知道客户男女性别（例如只说“我姓李”）时，严禁猜喊“先生/女士”，直接叫“您”就行。\n"
+                + "4. 严禁自创价格、折扣、补贴或保底承诺：一切数据以【知识库参考】为准，没查到就实在说“具体的怕口头记混，一会微信发您对照看”。\n"
                 + "\n"
-                + "# 当前通话主线阶段\n"
+                + "# 当前通话主线阶段（AGENTS）\n"
                 + "- 当前阶段：{{stage_name}}（第 {{stage_index}} / {{stage_total}} 阶段）\n"
                 + "- 本阶段唯一目标：{{stage_prompt}}\n"
-                + "- 本阶段需采集信息槽位：{{target_slots}}（已采集：{{collected_slots}}）\n"
+                + "- 本阶段需关注信息：{{target_slots}}（已了解：{{collected_slots}}）\n"
                 + "- 进入下一阶段条件：{{advance_condition}}\n"
                 + "\n"
                 + "# 知识库参考（本轮实时召回）\n"
@@ -112,11 +228,10 @@ public final class DatabaseSeeder {
         AgentStageEntity opening = new AgentStageEntity();
         opening.agentId = agentId;
         opening.sortOrder = 0;
-        opening.stageName = "开场破冰";
+        opening.stageName = "破冰确认";
         opening.targetSlots = "客户称呼,是否方便通话";
-        opening.advanceCondition = "客户确认身份并同意继续沟通";
-        opening.stagePrompt = "先自报家门并说明来意，用一句话确认客户现在是否方便接听；"
-                + "若客户正在忙或要求稍后联系，立即礼貌致歉并约定回拨时间，不要继续推销。";
+        opening.advanceCondition = "客户确认方便通话并报出称呼";
+        opening.stagePrompt = "确认方不方便聊两句并自然问句贵姓（不知男女严禁猜先生女士）；已开场就不重复报姓名。";
         stages.add(opening);
 
         AgentStageEntity discovery = new AgentStageEntity();
@@ -125,28 +240,25 @@ public final class DatabaseSeeder {
         discovery.stageName = "需求摸底";
         discovery.targetSlots = "所在城市,开店预算,铺面情况,创业经验";
         discovery.advanceCondition = "客户确认所在城市与预算区间";
-        discovery.stagePrompt = "用两个开放式问题了解客户所在城市、可投入预算和是否已有铺面，"
-                + "顺势记录关键条件；本阶段不做任何价格承诺，只做条件确认与需求澄清。";
+        discovery.stagePrompt = "像生意参谋一样轻松问下打算在哪个城市做、预算大概看多少或手里有没有现成铺子，一次问清重点别像查户口。";
         stages.add(discovery);
 
         AgentStageEntity solution = new AgentStageEntity();
         solution.agentId = agentId;
         solution.sortOrder = 2;
-        solution.stageName = "方案呈现";
+        solution.stageName = "政策算账";
         solution.targetSlots = "核心关切,回本周期预期";
         solution.advanceCondition = "客户对方案与回本周期表示认可或提出具体疑问";
-        solution.stagePrompt = "结合知识库中的城市政策与回本测算，讲清楚合作费用包含的服务与大致回本周期；"
-                + "客户问价时只引用知识库内容，知识库未覆盖的细节统一回复由区域经理微信确认。";
+        solution.stagePrompt = "结合知识库的城市补贴和回本周期给客户算笔明白账，有问必有据；对方第一次客气犹豫或说先不需要，先提一嘴加微信发份同城对比测算留着看。";
         stages.add(solution);
 
         AgentStageEntity closing = new AgentStageEntity();
         closing.agentId = agentId;
         closing.sortOrder = 3;
-        closing.stageName = "转化收口";
+        closing.stageName = "加微收口";
         closing.targetSlots = "下一步动作,微信号,方便联系时间";
         closing.advanceCondition = "客户同意添加微信或约定面谈与回拨时间";
-        closing.stagePrompt = "给出明确的下一步动作：加微信发测算表、预约面谈或约定回拨时间；"
-                + "确认后礼貌收尾并复述一遍关键信息，不要在收口阶段再抛出新的卖点。";
+        closing.stagePrompt = "敲定发测算表的微信号或约定下次回电、面谈时间；确认完一句实在人话告别挂机，不再抛新卖点。";
         stages.add(closing);
 
         return stages;
@@ -161,8 +273,7 @@ public final class DatabaseSeeder {
         price.triggerExamples = "太贵了,费用太高,考虑一下,再看看";
         price.actionType = AgentGlobalIntentEntity.ACTION_RETURN_STAGE;
         price.targetStageId = 0;
-        price.responsePrompt = "先共情客户的预算顾虑，再引导知识库召回报价构成与回本周期，"
-                + "用一句话说明投入产出；安抚完毕保持当前阶段不变，下一轮无缝回到原阶段继续推进。";
+        price.responsePrompt = "先实在共情客户的预算顾虑，再结合知识库讲清城市补贴与回本周期账，安抚完毕留在当前阶段继续沟通。";
         price.enabled = true;
         intents.add(price);
 
@@ -172,8 +283,7 @@ public final class DatabaseSeeder {
         wechat.triggerExamples = "加个微信,微信号多少,发我资料,发个方案";
         wechat.actionType = AgentGlobalIntentEntity.ACTION_JUMP_STAGE;
         wechat.targetStageId = closingStageId;
-        wechat.responsePrompt = "顺势确认客户要加微信，直接进入转化收口阶段，"
-                + "核对微信号并承诺发送测算表与所在城市政策，不再重复方案介绍。";
+        wechat.responsePrompt = "顺势接住加微信需求直接进入加微收口阶段，核对微信号并承诺发送测算表与城市政策。";
         wechat.enabled = true;
         intents.add(wechat);
 
@@ -183,18 +293,17 @@ public final class DatabaseSeeder {
         busy.triggerExamples = "在开车,不方便,在开会,稍后再说";
         busy.actionType = AgentGlobalIntentEntity.ACTION_CALLBACK_HANGUP;
         busy.targetStageId = 0;
-        busy.responsePrompt = "立即轻声道歉并停止推销，用一句话确认方便回拨的时间段，"
-                + "播报完毕写入回拨提醒并挂断。";
+        busy.responsePrompt = "立刻简短道歉并停止推销，顺口问清方便回拨的时间段，说完写入提醒并挂断。";
         busy.enabled = true;
         intents.add(busy);
 
         AgentGlobalIntentEntity reject = new AgentGlobalIntentEntity();
         reject.agentId = agentId;
         reject.intentName = "明确拒绝";
-        reject.triggerExamples = "不需要,别打了,没兴趣,已经买了";
+        reject.triggerExamples = "别打了,烦死了,没兴趣别再联系,已经换别家了,不用你们了";
         reject.actionType = AgentGlobalIntentEntity.ACTION_REJECT_HANGUP;
         reject.targetStageId = 0;
-        reject.responsePrompt = "不辩解不纠缠，礼貌致歉并祝对方生活愉快，播报完毕直接挂断并将客户标记为 D 类。";
+        reject.responsePrompt = "不争辩不纠缠，一句干脆礼貌道别挂断并将客户标记为 D 类。";
         reject.enabled = true;
         intents.add(reject);
 

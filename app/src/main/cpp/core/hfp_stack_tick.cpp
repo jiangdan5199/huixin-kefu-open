@@ -16,6 +16,7 @@ namespace hfp {
 
 std::vector<NativeEvent> HfpStackEngine::tick(int64_t nowMs) {
     std::vector<NativeEvent> out;
+    lastTickNowMs_ = nowMs;
 
     auto nativeScoEvents = drainNativeScoTransportEvents(nowMs);
     out.insert(out.end(), nativeScoEvents.begin(), nativeScoEvents.end());
@@ -53,7 +54,23 @@ std::vector<NativeEvent> HfpStackEngine::tick(int64_t nowMs) {
         }
     }
 
-    if (stage_ == STAGE_L2CAP_CONNECTED && aclHandle_ != 0) {
+    if (
+        rfcommDeferredReopenPending_ &&
+        aclHandle_ != 0 &&
+        rfcommRemoteCid_ == 0 &&
+        rfcommDisconnReopenCount_ < 4 &&
+        (callActive_ || callSetupActive_ || localAnswerPending_ || rfcommReconnectPending_) &&
+        (lastRfcommConnectAttemptMs_ == 0 || nowMs - lastRfcommConnectAttemptMs_ >= 1200)
+    ) {
+        rfcommDeferredReopenPending_ = false;
+        rfcommDisconnReopenCount_++;
+        auto reopen = queueL2capRfcommConnect();
+        out.insert(out.end(), reopen.begin(), reopen.end());
+        lastProgressMs_ = nowMs;
+    }
+
+    if ((stage_ == STAGE_L2CAP_CONNECTED || (stage_ == STAGE_SCO_ACTIVE && !rfcommDlciEstablished_))
+            && aclHandle_ != 0) {
         // Progress immediately when config handshake is complete. Waiting for a quiet idle window
         // can stall RFCOMM/SLC if peer traffic keeps refreshing progress timestamps.
         if (sdpRemoteCid_ != 0 && !sdpSearchSent_ && sdpConfigReqHandled_ && sdpConfigRspOk_) {
@@ -66,12 +83,13 @@ std::vector<NativeEvent> HfpStackEngine::tick(int64_t nowMs) {
 
         if (rfcommRemoteCid_ != 0 && !rfcommDlciEstablished_ && rfcommConfigReqHandled_ &&
             rfcommConfigRspOk_ && !rfcommSabmSent_) {
+            const int emitStage = (stage_ == STAGE_SCO_ACTIVE) ? STAGE_SCO_ACTIVE : STAGE_L2CAP_CONNECTED;
             {
                 std::ostringstream oss;
                 oss << "RFCOMM ready to send SABM rfcommChannel=" << std::dec << static_cast<int>(rfcommChannel_)
                     << " remoteCid=0x" << std::hex << std::uppercase << std::setw(4) << std::setfill('0')
                     << rfcommRemoteCid_;
-                emitStatus(out, STAGE_L2CAP_CONNECTED, oss.str());
+                emitStatus(out, emitStage, oss.str());
             }
             auto sabm = queueRfcommSabm();
             out.insert(out.end(), sabm.begin(), sabm.end());
@@ -83,8 +101,9 @@ std::vector<NativeEvent> HfpStackEngine::tick(int64_t nowMs) {
         }
     }
 
-    if (stage_ == STAGE_L2CAP_CONNECTED && aclHandle_ != 0 && lastProgressMs_ > 0 &&
-        nowMs - lastProgressMs_ > 1200) {
+    if ((stage_ == STAGE_L2CAP_CONNECTED || (stage_ == STAGE_SCO_ACTIVE && !rfcommDlciEstablished_))
+            && aclHandle_ != 0 && lastProgressMs_ > 0 && nowMs - lastProgressMs_ > 1200) {
+        const int diagStage = stage_;
         if (sdpRemoteCid_ != 0 && !sdpSearchSent_ && sdpConfigReqHandled_ && sdpConfigRspOk_) {
             auto sdp = queueSdpServiceSearch();
             out.insert(out.end(), sdp.begin(), sdp.end());
@@ -109,11 +128,7 @@ std::vector<NativeEvent> HfpStackEngine::tick(int64_t nowMs) {
             std::ostringstream oss;
             oss << "SDP search pending, retry " << (static_cast<int>(sdpSearchRetryCount_) + 1)
                 << "/3 cid=0x" << std::hex << std::uppercase << std::setw(4) << std::setfill('0') << retryCid;
-            emitStatus(
-                out,
-                STAGE_L2CAP_CONNECTED,
-                oss.str()
-            );
+            emitStatus(out, diagStage, oss.str());
             auto sdpRetry = queueSdpServiceSearch(retryCid);
             out.insert(out.end(), sdpRetry.begin(), sdpRetry.end());
             sdpSearchRetryCount_++;
@@ -126,11 +141,7 @@ std::vector<NativeEvent> HfpStackEngine::tick(int64_t nowMs) {
                 << "/3 channel=" << std::dec << static_cast<int>(rfcommChannel_)
                 << " remoteCid=0x" << std::hex << std::uppercase << std::setw(4) << std::setfill('0')
                 << rfcommRemoteCid_;
-            emitStatus(
-                out,
-                STAGE_L2CAP_CONNECTED,
-                oss.str()
-            );
+            emitStatus(out, diagStage, oss.str());
             rfcommSabmRetryCount_++;
             auto sabmRetry = queueRfcommSabm();
             out.insert(out.end(), sabmRetry.begin(), sabmRetry.end());
@@ -142,10 +153,10 @@ std::vector<NativeEvent> HfpStackEngine::tick(int64_t nowMs) {
 
         if (rfcommRemoteCid_ != 0 && rfcommSabmSent_ && !rfcommMuxEstablished_ &&
             rfcommSabmRetryCount_ >= 3 && !rfcommReconnectPending_) {
-            if (rfcommTimeoutRecoveryCount_ >= 2 && aclHandle_ != 0 && !rfcommAclRefreshPending_) {
+            if (rfcommTimeoutRecoveryCount_ >= 2 && aclHandle_ != 0 && !rfcommAclRefreshPending_ && !scoActive_) {
                 emitStatus(
                     out,
-                    STAGE_L2CAP_CONNECTED,
+                    diagStage,
                     "RFCOMM repeated timeout, escalate to ACL refresh channel=" +
                         std::to_string(static_cast<int>(rfcommChannel_))
                 );
@@ -153,7 +164,7 @@ std::vector<NativeEvent> HfpStackEngine::tick(int64_t nowMs) {
                 emitOutbound(
                     out,
                     EVENT_OUTBOUND_HCI,
-                    STAGE_L2CAP_CONNECTED,
+                    diagStage,
                     OPCODE_DISCONNECT,
                     hciCommand(OPCODE_DISCONNECT, hciDisconnectPayload(aclHandle_)),
                     "Disconnect old ACL after repeated RFCOMM timeout"
@@ -166,63 +177,58 @@ std::vector<NativeEvent> HfpStackEngine::tick(int64_t nowMs) {
                 return out;
             }
 
-            {
-                std::ostringstream oss;
-                oss << "RFCOMM SABM timeout, request RFCOMM L2CAP reconnect channel="
-                    << std::dec << static_cast<int>(rfcommChannel_) << " remoteCid=0x"
-                    << std::hex << std::uppercase << std::setw(4) << std::setfill('0') << rfcommRemoteCid_;
-                emitStatus(out, STAGE_L2CAP_CONNECTED, oss.str());
+            if (rfcommDisconnReopenCount_ < 4) {
+                {
+                    std::ostringstream oss;
+                    oss << "RFCOMM SABM timeout, request RFCOMM L2CAP reconnect channel="
+                        << std::dec << static_cast<int>(rfcommChannel_) << " remoteCid=0x"
+                        << std::hex << std::uppercase << std::setw(4) << std::setfill('0') << rfcommRemoteCid_;
+                    emitStatus(out, diagStage, oss.str());
+                }
+
+                std::vector<uint8_t> discReq = {
+                    0x06,
+                    l2capIdentifier_++,
+                    0x04,
+                    0x00,
+                    static_cast<uint8_t>(rfcommRemoteCid_ & 0xFF),
+                    static_cast<uint8_t>((rfcommRemoteCid_ >> 8) & 0xFF),
+                    static_cast<uint8_t>(rfcommLocalCid_ & 0xFF),
+                    static_cast<uint8_t>((rfcommLocalCid_ >> 8) & 0xFF),
+                };
+
+                emitOutbound(
+                    out,
+                    EVENT_OUTBOUND_HCI,
+                    diagStage,
+                    0x101D,
+                    aclL2capPacket(aclHandle_, 0x0001, discReq),
+                    "L2CAP disconn req for RFCOMM timeout recovery"
+                );
+
+                rfcommReconnectPending_ = true;
+                rfcommTimeoutRecoveryCount_++;
+                lastProgressMs_ = nowMs;
             }
-
-            std::vector<uint8_t> discReq = {
-                0x06,
-                l2capIdentifier_++,
-                0x04,
-                0x00,
-                static_cast<uint8_t>(rfcommRemoteCid_ & 0xFF),
-                static_cast<uint8_t>((rfcommRemoteCid_ >> 8) & 0xFF),
-                static_cast<uint8_t>(rfcommLocalCid_ & 0xFF),
-                static_cast<uint8_t>((rfcommLocalCid_ >> 8) & 0xFF),
-            };
-
-            emitOutbound(
-                out,
-                EVENT_OUTBOUND_HCI,
-                STAGE_L2CAP_CONNECTED,
-                0x101D,
-                aclL2capPacket(aclHandle_, 0x0001, discReq),
-                "L2CAP disconn req for RFCOMM timeout recovery"
-            );
-
-            rfcommReconnectPending_ = true;
-            rfcommTimeoutRecoveryCount_++;
-            lastProgressMs_ = nowMs;
         }
 
         if (rfcommReconnectPending_ && lastProgressMs_ > 0 && nowMs - lastProgressMs_ > 1500) {
             emitStatus(
                 out,
-                STAGE_L2CAP_CONNECTED,
+                diagStage,
                 "RFCOMM reconnect wait timeout, force reopen channel=" +
                     std::to_string(static_cast<int>(rfcommChannel_))
             );
-            rfcommReconnectPending_ = false;
-            rfcommRemoteCid_ = 0;
-            rfcommConfigReqHandled_ = false;
-            rfcommConfigRspOk_ = false;
-            rfcommSabmSent_ = false;
-            rfcommSabmRetryCount_ = 0;
-            rfcommMuxEstablished_ = false;
-            rfcommDlciEstablished_ = false;
-            rfcommPnNegotiated_ = false;
-            rfcommMscSent_ = false;
-            rfcommMscExchanged_ = false;
-            auto rfcommReconnect = queueL2capRfcommConnect();
-            out.insert(out.end(), rfcommReconnect.begin(), rfcommReconnect.end());
+            resetRfcommChannelState(false);
+            if (rfcommDisconnReopenCount_ < 4) {
+                rfcommDisconnReopenCount_++;
+                auto rfcommReconnect = queueL2capRfcommConnect();
+                out.insert(out.end(), rfcommReconnect.begin(), rfcommReconnect.end());
+            }
             lastProgressMs_ = nowMs;
         }
 
-        if (sdpSearchSent_ && sdpSearchRetryCount_ >= 3 && rfcommRemoteCid_ == 0) {
+        if (sdpSearchSent_ && sdpSearchRetryCount_ >= 3 && rfcommRemoteCid_ == 0 && !scoActive_) {
             stage_ = STAGE_SDP_DONE;
             std::ostringstream oss;
             oss << "SDP response timeout, fallback to default RFCOMM channel="

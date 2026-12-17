@@ -47,9 +47,11 @@ void HfpStackEngine::handleL2capDisconnectRequest(
         const bool sdpMatch =
             dstCid == sdpLocalCid_ || dstCid == sdpRemoteCid_ ||
             srcCid == sdpLocalCid_ || srcCid == sdpRemoteCid_;
-        const bool rfcommMatch =
-            dstCid == rfcommLocalCid_ || dstCid == rfcommRemoteCid_ ||
-            srcCid == rfcommLocalCid_ || srcCid == rfcommRemoteCid_;
+        const bool rfcommMatch = (rfcommRemoteCid_ != 0)
+            ? ((dstCid == rfcommLocalCid_ && srcCid == rfcommRemoteCid_) ||
+               (dstCid == rfcommRemoteCid_ && srcCid == rfcommLocalCid_))
+            : (dstCid == rfcommLocalCid_ || srcCid == rfcommLocalCid_);
+        const int postStage = (scoActive_ && scoHandle_ != 0) ? STAGE_SCO_ACTIVE : STAGE_L2CAP_CONNECTED;
 
         if (sdpMatch) {
             sdpRemoteCid_ = 0;
@@ -65,31 +67,19 @@ void HfpStackEngine::handleL2capDisconnectRequest(
                 aclHandle_ != 0 &&
                 hasTargetAddress_ &&
                 (callActive_ || callSetupActive_ || localAnswerPending_);
-            rfcommRemoteCid_ = 0;
-            rfcommConfigReqHandled_ = false;
-            rfcommConfigRspOk_ = false;
-            rfcommSabmSent_ = false;
-            rfcommSabmRetryCount_ = 0;
-            rfcommMuxEstablished_ = false;
-            rfcommDlciEstablished_ = false;
-            slcPhase_ = 0;
-            rfcommPnNegotiated_ = false;
-            rfcommMscSent_ = false;
-            rfcommMscExchanged_ = false;
-            rfcommReconnectPending_ = false;
-            rfcommAclRefreshPending_ = false;
-            stage_ = STAGE_L2CAP_CONNECTED;
+            resetRfcommChannelState(false);
+            stage_ = postStage;
 
             if ((reconnectAfterDisconn || recoverDuringCall) && aclHandle_ != 0) {
-                emitStatus(
-                    out,
-                    STAGE_L2CAP_CONNECTED,
-                    reconnectAfterDisconn
-                        ? "RFCOMM timeout recovery: reopen RFCOMM channel"
-                        : "RFCOMM control channel dropped during call: reopen RFCOMM channel"
-                );
-                auto reopen = queueL2capRfcommConnect();
-                out.insert(out.end(), reopen.begin(), reopen.end());
+                if (reconnectAfterDisconn) {
+                    emitStatus(out, postStage, "RFCOMM timeout recovery: schedule reopen");
+                    rfcommDeferredReopenPending_ = true;
+                } else if (rfcommDisconnReopenCount_ >= 4) {
+                    emitStatus(out, postStage, "RFCOMM control channel dropped during call: suppress reopen after max retries");
+                } else {
+                    emitStatus(out, postStage, "RFCOMM control channel dropped during call: schedule reopen");
+                    rfcommDeferredReopenPending_ = true;
+                }
             }
         }
 
@@ -98,7 +88,7 @@ void HfpStackEngine::handleL2capDisconnectRequest(
             << std::setw(4) << std::setfill('0') << dstCid
             << " src=0x" << std::setw(4) << srcCid
             << " handled";
-        emitStatus(out, STAGE_L2CAP_CONNECTED, oss.str());
+        emitStatus(out, postStage, oss.str());
     }
 }
 
@@ -112,9 +102,11 @@ void HfpStackEngine::handleL2capDisconnectResponse(
     if (sigLen >= 4) {
         const uint16_t dstCid = static_cast<uint16_t>(payload[sigOffset + 4] | (payload[sigOffset + 5] << 8));
         const uint16_t srcCid = static_cast<uint16_t>(payload[sigOffset + 6] | (payload[sigOffset + 7] << 8));
-        const bool rfcommMatch =
-            dstCid == rfcommLocalCid_ || dstCid == rfcommRemoteCid_ ||
-            srcCid == rfcommLocalCid_ || srcCid == rfcommRemoteCid_;
+        const bool rfcommMatch = (rfcommRemoteCid_ != 0)
+            ? ((dstCid == rfcommLocalCid_ && srcCid == rfcommRemoteCid_) ||
+               (dstCid == rfcommRemoteCid_ && srcCid == rfcommLocalCid_))
+            : (dstCid == rfcommLocalCid_ || srcCid == rfcommLocalCid_);
+        const int postStage = (scoActive_ && scoHandle_ != 0) ? STAGE_SCO_ACTIVE : STAGE_L2CAP_CONNECTED;
 
         if (rfcommMatch) {
             const bool reconnectAfterDisconn = rfcommReconnectPending_;
@@ -122,30 +114,19 @@ void HfpStackEngine::handleL2capDisconnectResponse(
                 aclHandle_ != 0 &&
                 hasTargetAddress_ &&
                 (callActive_ || callSetupActive_ || localAnswerPending_);
-            rfcommRemoteCid_ = 0;
-            rfcommConfigReqHandled_ = false;
-            rfcommConfigRspOk_ = false;
-            rfcommSabmSent_ = false;
-            rfcommSabmRetryCount_ = 0;
-            rfcommMuxEstablished_ = false;
-            rfcommDlciEstablished_ = false;
-            rfcommPnNegotiated_ = false;
-            rfcommMscSent_ = false;
-            rfcommMscExchanged_ = false;
-            rfcommReconnectPending_ = false;
-            stage_ = STAGE_L2CAP_CONNECTED;
-            asciiControlBuffer_.clear();
+            resetRfcommChannelState(false);
+            stage_ = postStage;
 
             if ((reconnectAfterDisconn || recoverDuringCall) && aclHandle_ != 0) {
-                emitStatus(
-                    out,
-                    STAGE_L2CAP_CONNECTED,
-                    reconnectAfterDisconn
-                        ? "RFCOMM timeout recovery: reopen RFCOMM channel"
-                        : "RFCOMM control channel dropped during call: reopen RFCOMM channel"
-                );
-                auto reopen = queueL2capRfcommConnect();
-                out.insert(out.end(), reopen.begin(), reopen.end());
+                if (reconnectAfterDisconn) {
+                    emitStatus(out, postStage, "RFCOMM timeout recovery: schedule reopen");
+                    rfcommDeferredReopenPending_ = true;
+                } else if (rfcommDisconnReopenCount_ >= 4) {
+                    emitStatus(out, postStage, "RFCOMM control channel dropped during call: suppress reopen after max retries");
+                } else {
+                    emitStatus(out, postStage, "RFCOMM control channel dropped during call: schedule reopen");
+                    rfcommDeferredReopenPending_ = true;
+                }
             }
         }
 
@@ -153,7 +134,7 @@ void HfpStackEngine::handleL2capDisconnectResponse(
         oss << "L2CAP disconn rsp dst=0x" << std::hex << std::uppercase
             << std::setw(4) << std::setfill('0') << dstCid
             << " src=0x" << std::setw(4) << srcCid;
-        emitStatus(out, STAGE_L2CAP_CONNECTED, oss.str());
+        emitStatus(out, postStage, oss.str());
     }
 }
 

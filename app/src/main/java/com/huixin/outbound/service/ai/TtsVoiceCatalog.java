@@ -45,37 +45,37 @@ public final class TtsVoiceCatalog {
                     "温柔女声·林悦",
                     DEFAULT_QWEN_VOICE,
                     "longwan",
-                    "温柔亲切的电话女声顾问，语气温和自然、略带微笑感，像真人对话一样轻松。",
+                    "像熟人打电话一样随和自然的真人女声，语速平稳带呼吸停顿，完全不要播音腔或机械客服味。",
                     true),
             new Entry(
                     "沉稳男声·陈安",
                     DEFAULT_QWEN_VOICE,
                     "longanyang",
-                    "沉稳专业的男声顾问，语速稳健真诚、条理清晰。",
+                    "自然平和的真人男声顾问，语气真诚接地气、像朋友聊天一样实在，不端着不背稿。",
                     false),
             new Entry(
                     "亲切客服·周晴",
                     DEFAULT_QWEN_VOICE,
                     "longxiaochun",
-                    "亲切耐心的客服专员语气，柔和礼貌、共情力强。",
+                    "自然邻家感的真人聊天口吻，语气放松亲切、带真实生活呼吸感，绝不拿腔拿调像客服机器人。",
                     false),
             new Entry(
                     "活力女声·小欣",
                     DEFAULT_QWEN_VOICE,
                     "longwan",
-                    "轻快有活力的电话沟通语气，简洁明快不生硬。",
+                    "轻快接地气的真人聊天语气，口语停顿自然，像朋友在电话里聊日常。",
                     false),
             new Entry(
                     "播音女声·标准",
                     DEFAULT_QWEN_VOICE,
                     "longxiaochun",
-                    "吐字清晰标准的电话客服女声，语气平和大方。",
+                    "咬字清楚但语气松弛自然的电话沟通口吻，像真人日常交流一样平稳真实。",
                     false),
             new Entry(
                     "磁性男声·商务",
                     DEFAULT_QWEN_VOICE,
                     "longcheng",
-                    "成熟稳重的商务男声顾问，简明干练、分寸得体。",
+                    "稳重接地气的商务熟人通话口吻，干脆实在、不念书面套话。",
                     false)
     ));
 
@@ -137,7 +137,7 @@ public final class TtsVoiceCatalog {
         StringBuilder builder = new StringBuilder();
         String trimmedDialect = dialect == null ? "" : dialect.trim();
         if (!trimmedDialect.isEmpty() && !"普通话".equals(trimmedDialect)) {
-            builder.append("请用自然亲切的").append(trimmedDialect).append("口吻与对方电话沟通。");
+            builder.append("请用自然亲切的").append(trimmedDialect).append("口吻像真人聊天一样沟通。");
         }
         Entry preset = findPreset(voiceId);
         if (preset != null) {

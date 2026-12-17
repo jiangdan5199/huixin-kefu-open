@@ -69,19 +69,26 @@ public final class Logger {
             return;
         }
         String fullTag = PREFIX + tag;
-        switch (level) {
-            case Log.DEBUG:
-                Log.d(fullTag, message, error);
-                break;
-            case Log.WARN:
-                Log.w(fullTag, message, error);
-                break;
-            case Log.ERROR:
-                Log.e(fullTag, message, error);
-                break;
-            default:
-                Log.i(fullTag, message, error);
-                break;
+        try {
+            switch (level) {
+                case Log.DEBUG:
+                    Log.d(fullTag, message, error);
+                    break;
+                case Log.WARN:
+                    Log.w(fullTag, message, error);
+                    break;
+                case Log.ERROR:
+                    Log.e(fullTag, message, error);
+                    break;
+                default:
+                    Log.i(fullTag, message, error);
+                    break;
+            }
+        } catch (RuntimeException e) {
+            String msg = e.getMessage();
+            if (msg == null || !msg.contains("not mocked")) {
+                throw e;
+            }
         }
         if (writeToFile) {
             appendToFile(level, fullTag, message, error);

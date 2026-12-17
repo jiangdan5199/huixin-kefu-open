@@ -42,6 +42,12 @@ final class HfpLinkStateTracker {
         String lower = message.toLowerCase(Locale.US);
 
         if (isExplicitDisconnectOrReset(rawStage, lower)) {
+            if (hfpConnected && (rawStage == HfpNativeEvent.Stage.SCO_ACTIVE
+                    || rawStage == HfpNativeEvent.Stage.AUDIO_STREAMING)
+                    && isRfcommControlTransient(lower)) {
+                effectiveStage = Math.max(effectiveStage, HfpNativeEvent.Stage.SCO_ACTIVE);
+                return current();
+            }
             hfpConnected = false;
             effectiveStage = rawStage;
             return current();
@@ -126,6 +132,32 @@ final class HfpLinkStateTracker {
                     && !lower.contains("蓝牙名称已更新");
         }
         return false;
+    }
+
+    /** 根据原生状态与消息严谨追踪 SCO 真实开启态；严禁以 Stage.READY(12) 误判为 SCO 开启。 */
+    static boolean nextScoLinkOpen(boolean currentlyOpen, int effectiveStage, String rawMessage) {
+        String lower = rawMessage == null ? "" : rawMessage.toLowerCase(Locale.US);
+        if (lower.contains("sco audio link active")) {
+            return true;
+        }
+        if (lower.contains("sco disconnected")
+                || lower.contains("acl disconnected")
+                || lower.contains("usb 适配器已断开")
+                || lower.contains("usb transport ready")
+                || effectiveStage < HfpNativeEvent.Stage.HFP_SLC
+                || effectiveStage == HfpNativeEvent.Stage.ERROR) {
+            return false;
+        }
+        return currentlyOpen;
+    }
+
+    private static boolean isRfcommControlTransient(String lower) {
+        return lower.contains("rfcomm channel disconnected")
+                || lower.contains("rfcomm multiplexer disconnected")
+                || lower.contains("rfcomm targeted recovery")
+                || lower.contains("rfcomm control channel dropped")
+                || lower.contains("rfcomm timeout recovery")
+                || lower.contains("l2cap rfcomm channel connected");
     }
 
     private static boolean isNonFatalErrorWhileConnected(String lower) {

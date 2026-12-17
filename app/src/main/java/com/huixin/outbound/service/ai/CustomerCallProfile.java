@@ -1,0 +1,406 @@
+package com.huixin.outbound.service.ai;
+
+import com.huixin.outbound.data.db.entity.AgentEntity;
+import com.huixin.outbound.data.db.entity.AgentStageEntity;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * 动态客户档案与谈单状态跟踪器（对应 Accio 架构中的 USER 动态记忆层）。
+ *
+ * <p>核心职责：
+ * <ol>
+ *   <li>严禁根据单姓（如“我姓李”）猜测性别或乱喊“先生/女士”，未确认性别时强制提示模型用“您”或核实称呼；</li>
+ *   <li>跟踪开场白是否已播报，防止接通后客户说“喂，你好”导致 AI 重复自我介绍；</li>
+ *   <li>跟踪是否已亮出核心优惠/权益，并在客户首次温和婉拒（如“暂时不需要”）时保留一次顾问式价值挽留；</li>
+ *   <li>为短句回复与挽留轮次补全本地 RAG 检索词，避免知识库因单句过短而漏召回。</li>
+ * </ol>
+ */
+final class CustomerCallProfile {
+
+    enum Gender {
+        UNKNOWN,
+        MALE,
+        FEMALE
+    }
+
+    private static final Pattern SURNAME_PATTERN =
+            Pattern.compile("(?:免贵|本人|我)?姓([\\u4e00-\\u9fa5])");
+    private static final String SURNAME_STOPWORDS = "什啥哪怎谁贵您你我他她";
+
+    private static final Pattern EXPLICIT_MALE_PATTERN =
+            Pattern.compile("(?:(?:^|[，,。、\\s]|叫我|我是|我叫|本人|这边是|喊我)[\\u4e00-\\u9fa5]{0,2}(?:先生|男士|老哥|哥|大哥|小伙)|我男的|男生)");
+    private static final Pattern EXPLICIT_FEMALE_PATTERN =
+            Pattern.compile("(?:(?:^|[，,。、\\s]|叫我|我是|我叫|本人|这边是|喊我)[\\u4e00-\\u9fa5]{0,2}(?:女士|小姐|太太|女生|大姐)|我女的|叫我[\\u4e00-\\u9fa5]?姐)");
+    private static final Pattern NAMED_MALE_PATTERN =
+            Pattern.compile("(?:先生|男士|哥|大哥)$");
+    private static final Pattern NAMED_FEMALE_PATTERN =
+            Pattern.compile("(?:女士|小姐|姐|大姐|太太)$");
+    private static final Pattern NEUTRAL_TITLE_PATTERN =
+            Pattern.compile("(?:叫我|我是|我叫|喊我|称呼我?)([\\u4e00-\\u9fa5]{1,2}(?:总|老板|老师))");
+
+    private static final Pattern POST_OPENING_GREETING_PATTERN =
+            Pattern.compile("^(?:喂+|你好+|您好+|嗨|哈喽|请讲|请说|你说|在听|听着呢|听得见|喂你好|喂您好|好嘞)+$");
+    private static final Pattern WHO_ARE_YOU_PATTERN =
+            Pattern.compile("(?:哪位|找谁|谁呀|谁啊|干嘛的|干啥的|什么事|啥事)");
+
+    private static final Pattern BENEFIT_PITCH_PATTERN =
+            Pattern.compile("(?:八折|8折|打折|折扣|优惠|赠送|免费|巡检|上门|补贴|返利|测算|回本|质保|扶持|福利)");
+    private static final Pattern HARD_REFUSAL_PATTERN =
+            Pattern.compile("(?:别打|不要再打|别再打|不再打|不要打|拉黑|举报|投诉|骚扰|挂了|挂掉|先挂|挂了吧|拜拜|再见|滚|烦死|有病|别推销|不要推|别再联系|已经买|已经续|换别家|用别家|不用你们|打错了|不是本人)");
+    private static final Pattern MILD_DECLINE_PATTERN =
+            Pattern.compile("(?:暂时不用|暂时不需|暂时不考虑|先不用|先不需|先不续|先不考虑|最近没打算|目前不用|目前不需|不用了谢谢|不需要谢谢|不用了|不需要)");
+
+    private static final Pattern CONVENIENT_PATTERN =
+            Pattern.compile("(?<![不没别])(?:方便|可以|你说|请讲|行|没事)");
+    private static final Pattern NEGATIVE_TONE_PATTERN =
+            Pattern.compile("(?:不方便|不太|不顺|不行|不好|太贵|麻烦|有问题|卡壳|报错)");
+    private static final Pattern SATISFACTION_OK_PATTERN =
+            Pattern.compile("(?:还好|还行|挺好|不错|满意|顺手|正常|没问题|没有问题|挺顺)");
+    private static final Pattern NO_ISSUE_PATTERN =
+            Pattern.compile("(?:没有|没啥|暂无|暂时没有|没什么问题)");
+
+    private String initialCustomerName = "";
+    private String surname = "";
+    private String confirmedTitle = "";
+    private Gender gender = Gender.UNKNOWN;
+    private boolean introSpoken;
+    private int substantiveUserTurns;
+    private boolean benefitPitched;
+    private int softRejectionCount;
+    private final List<String> notedFacts = new ArrayList<>();
+
+    CustomerCallProfile() {
+        reset("");
+    }
+
+    synchronized void reset(String customerName) {
+        this.initialCustomerName = customerName == null ? "" : customerName.trim();
+        this.surname = "";
+        this.confirmedTitle = "";
+        this.gender = Gender.UNKNOWN;
+        this.introSpoken = false;
+        this.substantiveUserTurns = 0;
+        this.benefitPitched = false;
+        this.softRejectionCount = 0;
+        this.notedFacts.clear();
+        seedInitialName(this.initialCustomerName);
+    }
+
+    private void seedInitialName(String name) {
+        if (name.isEmpty()) {
+            return;
+        }
+        if (NAMED_MALE_PATTERN.matcher(name).find()) {
+            this.gender = Gender.MALE;
+            this.confirmedTitle = name;
+        } else if (NAMED_FEMALE_PATTERN.matcher(name).find()) {
+            this.gender = Gender.FEMALE;
+            this.confirmedTitle = name;
+        }
+    }
+
+    synchronized void onOpeningSpoken() {
+        this.introSpoken = true;
+    }
+
+    synchronized void onAiSentenceCompleted(String aiText) {
+        if (aiText == null || aiText.trim().isEmpty()) {
+            return;
+        }
+        String text = aiText.trim();
+        if (text.contains("我是")) {
+            this.introSpoken = true;
+        }
+        if (BENEFIT_PITCH_PATTERN.matcher(text).find()) {
+            this.benefitPitched = true;
+        }
+    }
+
+    synchronized void onCustomerSentence(String userText, String targetSlots, Map<String, String> collectedSlots) {
+        if (userText == null || userText.trim().isEmpty()) {
+            return;
+        }
+        String text = userText.trim();
+        boolean postOpeningGreeting = isPostOpeningGreetingOnly(text);
+
+        extractIdentitySignals(text);
+        syncIdentityToSlots(targetSlots, collectedSlots);
+        recordFactNotes(text);
+
+        if (!postOpeningGreeting) {
+            substantiveUserTurns++;
+        }
+    }
+
+    private void extractIdentitySignals(String text) {
+        Matcher surnameMatcher = SURNAME_PATTERN.matcher(text);
+        if (surnameMatcher.find()) {
+            String candidate = surnameMatcher.group(1);
+            if (candidate != null && !SURNAME_STOPWORDS.contains(candidate)) {
+                this.surname = candidate;
+            }
+        }
+        boolean matchedMale = EXPLICIT_MALE_PATTERN.matcher(text).find();
+        boolean matchedFemale = EXPLICIT_FEMALE_PATTERN.matcher(text).find();
+        if (matchedMale && !matchedFemale) {
+            this.gender = Gender.MALE;
+        } else if (matchedFemale && !matchedMale) {
+            this.gender = Gender.FEMALE;
+        }
+        if (!surname.isEmpty()) {
+            if (gender == Gender.MALE) {
+                confirmedTitle = surname + "先生";
+            } else if (gender == Gender.FEMALE) {
+                confirmedTitle = surname + "女士";
+            } else {
+                confirmedTitle = "";
+            }
+        }
+        if (confirmedTitle.isEmpty()) {
+            Matcher neutralMatcher = NEUTRAL_TITLE_PATTERN.matcher(text);
+            if (neutralMatcher.find()) {
+                confirmedTitle = neutralMatcher.group(1);
+            }
+        }
+    }
+
+    private void syncIdentityToSlots(String targetSlots, Map<String, String> collectedSlots) {
+        if (collectedSlots == null || targetSlots == null || targetSlots.trim().isEmpty()) {
+            return;
+        }
+        String bestCallName = !confirmedTitle.isEmpty()
+                ? confirmedTitle
+                : (!surname.isEmpty() ? ("姓" + surname) : "");
+        if (bestCallName.isEmpty()) {
+            return;
+        }
+        for (String raw : targetSlots.split("[,，、;；\\s]+")) {
+            String slot = raw.trim();
+            if (slot.contains("称呼") || slot.contains("姓名") || slot.contains("贵姓")) {
+                collectedSlots.put(slot, bestCallName);
+            }
+        }
+    }
+
+    private void recordFactNotes(String text) {
+        if (NEGATIVE_TONE_PATTERN.matcher(text).find()) {
+            return;
+        }
+        if (substantiveUserTurns == 0 && CONVENIENT_PATTERN.matcher(text).find()) {
+            addFact("已同意目前方便接听");
+        }
+        if (SATISFACTION_OK_PATTERN.matcher(text).find()) {
+            addFact("反馈目前用下来还行/顺手");
+        }
+        if (NO_ISSUE_PATTERN.matcher(text).find()) {
+            addFact("暂无发现明显卡壳或不适问题");
+        }
+    }
+
+    private void addFact(String note) {
+        if (note != null && !note.isEmpty() && !notedFacts.contains(note) && notedFacts.size() < 6) {
+            notedFacts.add(note);
+        }
+    }
+
+    /** 刚播报过开场白且客户仅说“喂/你好/在听”等接通信号词，尚未进入正题问答。 */
+    synchronized boolean isPostOpeningGreetingOnly(String userText) {
+        if (!introSpoken || substantiveUserTurns > 0 || userText == null) {
+            return false;
+        }
+        String text = userText.trim();
+        if (WHO_ARE_YOU_PATTERN.matcher(text).find()) {
+            return false;
+        }
+        String compact = text.replaceAll("[\\s，。！？、,.!?~～…]+", "");
+        return !compact.isEmpty() && POST_OPENING_GREETING_PATTERN.matcher(compact).matches();
+    }
+
+    synchronized String buildPostOpeningInstruction() {
+        return "开场白与姓名公司刚刚已经播报过了！对方这句只是接通信号或应声，绝对禁止再重念一遍“您好我是……”长开场白；"
+                + "请直接用一句自然大白话切入当下重点或确认方不方便听两句，不要自我重复。";
+    }
+
+    /** 判断客户发言是否具有礼貌婉拒意图（可在首轮先做一次权益挽留）。 */
+    static boolean looksLikeMildDecline(String userText) {
+        if (userText == null || userText.trim().isEmpty()) {
+            return false;
+        }
+        String text = userText.trim();
+        return !isHardRefusalOrGoodbye(text) && MILD_DECLINE_PATTERN.matcher(text).find();
+    }
+
+    static boolean isHardRefusalOrGoodbye(String userText) {
+        if (userText == null || userText.trim().isEmpty()) {
+            return false;
+        }
+        return HARD_REFUSAL_PATTERN.matcher(userText.trim()).find();
+    }
+
+    synchronized boolean shouldRetainSoftDecline(String userText, boolean isLastStage, boolean alreadyClosing) {
+        if (softRejectionCount >= 1 || alreadyClosing) {
+            return false;
+        }
+        if (isHardRefusalOrGoodbye(userText)) {
+            return false;
+        }
+        return !isLastStage || !benefitPitched;
+    }
+
+    synchronized boolean tryConsumeSoftDeclineRetention(String userText, boolean isLastStage, boolean alreadyClosing) {
+        if (!shouldRetainSoftDecline(userText, isLastStage, alreadyClosing)) {
+            return false;
+        }
+        softRejectionCount++;
+        addFact("第一次礼貌说过暂不需要（已准备亮出权益留资）");
+        return true;
+    }
+
+    synchronized String buildSoftDeclineRetentionInstruction(AgentEntity agent) {
+        String scenario = agent == null || agent.scenario == null ? "" : agent.scenario;
+        boolean renewal = scenario.contains("续费") || scenario.contains("回访");
+        if (renewal) {
+            return "对方刚才第一次客气说暂时不需要，其实还没了解到核心老客优惠。切忌直接道别挂机！"
+                    + "请像真人老顾问一样：先大度顺半句理解（比如“没事，今天也不是催着定”），"
+                    + "立刻把【知识库参考】里老客八折优惠和免费上门巡检实惠直接亮出来，"
+                    + "顺手给个零压力台阶（加个微信把政策截图发对方备着，以后用得上直接省一笔）。若对方下一轮仍拒绝再干脆放行。";
+        }
+        return "对方刚才第一次客气说暂时不需要，还没看到实际对比资料。切忌直接道歉挂机！"
+                + "先大度接半句理解（不纠缠不硬推），结合【知识库参考】点出一个最实在的政策/回本对比价值，"
+                + "给个零压力台阶（加微信把同城测算/政策明细发一份留着参考，不用现在决定）。";
+    }
+
+    /** 构造动态 USER 档案，明确性别禁忌与已沟通实情，防止错喊女士/先生及重复盘问。 */
+    synchronized String formatUserProfileBlock() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("# 客户实时档案（USER）\n");
+        if (!confirmedTitle.isEmpty()) {
+            sb.append("- 已确认称呼：").append(confirmedTitle).append("（性别已确认，无需再问贵姓或怎么称呼）\n");
+        } else if (!surname.isEmpty()) {
+            sb.append("- 已知姓氏：姓").append(surname)
+                    .append("（⚠️ 性别尚未确认！绝对禁止猜喊“").append(surname).append("先生”或“").append(surname).append("女士”，")
+                    .append("也严禁生硬只喊单字“").append(surname).append("，您好”！请直接用“您”自然说话；若确需核实，最多顺口问一句“请问方便问下是")
+                    .append(surname).append("先生还是").append(surname).append("女士？”）\n");
+        } else if (!initialCustomerName.isEmpty()) {
+            sb.append("- 系统留资姓名：").append(initialCustomerName)
+                    .append("（未语音确认性别前严禁擅自加“先生/女士”，可用“您”或核实是不是本人；若对方主动自报姓氏，以对方口述为准）\n");
+        } else {
+            sb.append("- 客户称呼：未知（⚠️ 性别未知，绝对禁止猜叫先生或女士！平时直接用“您”沟通；若需知道姓氏直接问“您贵姓呀？”，禁止问“怎么称呼您比较合适呀”）\n");
+        }
+        sb.append("- 开场状态：").append(introSpoken
+                ? "已播报过姓名和来意，禁止再次从头自我介绍"
+                : "尚未完成开场介绍").append('\n');
+        sb.append("- 价值与权益状态：").append(benefitPitched
+                ? "已向客户亮明具体优惠/政策/方案利益点"
+                : "尚未向客户亮出核心优惠/权益或测算价值，有机会应先亮出再试探转化").append('\n');
+        if (!notedFacts.isEmpty()) {
+            sb.append("- 前面已聊实情（不要重复再问）：").append(String.join("；", notedFacts)).append('\n');
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 为本地知识库补充当前阶段及后续推介主题词，解决客户只回“没有/还行/暂时不需要”时召回为空的问题。
+     */
+    static String buildRagQuery(String userText, AgentStageEntity currentStage,
+                                AgentStageEntity nextStage, boolean retentionPitch) {
+        StringBuilder q = new StringBuilder();
+        if (userText != null && !userText.trim().isEmpty()) {
+            q.append(userText.trim());
+        }
+        appendStageTopic(q, currentStage);
+        appendStageTopic(q, nextStage);
+        if (retentionPitch || stageNeedsPolicyKeywords(currentStage) || stageNeedsPolicyKeywords(nextStage)) {
+            q.append(" 政策 优惠 折扣 权益 巡检 补贴 测算 方案");
+        }
+        return q.toString().trim();
+    }
+
+    private static void appendStageTopic(StringBuilder sb, AgentStageEntity stage) {
+        if (stage == null) {
+            return;
+        }
+        if (stage.stageName != null && !stage.stageName.trim().isEmpty()) {
+            sb.append(' ').append(stage.stageName.trim());
+        }
+        if (stage.targetSlots != null && !stage.targetSlots.trim().isEmpty()) {
+            sb.append(' ').append(stage.targetSlots.trim().replace(',', ' '));
+        }
+    }
+
+    private static boolean stageNeedsPolicyKeywords(AgentStageEntity stage) {
+        if (stage == null || stage.stageName == null) {
+            return false;
+        }
+        String name = stage.stageName;
+        return name.contains("续费") || name.contains("方案") || name.contains("政策")
+                || name.contains("权益") || name.contains("收口") || name.contains("优惠");
+    }
+
+    static final class ProfileSnapshot {
+        final String surname;
+        final String confirmedTitle;
+        final Gender gender;
+        final boolean introSpoken;
+        final int substantiveUserTurns;
+        final boolean benefitPitched;
+        final int softRejectionCount;
+        final List<String> notedFacts;
+
+        ProfileSnapshot(String surname, String confirmedTitle, Gender gender, boolean introSpoken,
+                        int substantiveUserTurns, boolean benefitPitched, int softRejectionCount,
+                        List<String> notedFacts) {
+            this.surname = surname;
+            this.confirmedTitle = confirmedTitle;
+            this.gender = gender;
+            this.introSpoken = introSpoken;
+            this.substantiveUserTurns = substantiveUserTurns;
+            this.benefitPitched = benefitPitched;
+            this.softRejectionCount = softRejectionCount;
+            this.notedFacts = new ArrayList<>(notedFacts);
+        }
+    }
+
+    synchronized ProfileSnapshot captureSnapshot() {
+        return new ProfileSnapshot(surname, confirmedTitle, gender, introSpoken,
+                substantiveUserTurns, benefitPitched, softRejectionCount, notedFacts);
+    }
+
+    synchronized void restoreSnapshot(ProfileSnapshot snapshot) {
+        if (snapshot == null) return;
+        this.surname = snapshot.surname;
+        this.confirmedTitle = snapshot.confirmedTitle;
+        this.gender = snapshot.gender;
+        this.introSpoken = snapshot.introSpoken;
+        this.substantiveUserTurns = snapshot.substantiveUserTurns;
+        this.benefitPitched = snapshot.benefitPitched;
+        this.softRejectionCount = snapshot.softRejectionCount;
+        this.notedFacts.clear();
+        this.notedFacts.addAll(snapshot.notedFacts);
+    }
+
+    synchronized Gender getGender() {
+        return gender;
+    }
+
+    synchronized String getSurname() {
+        return surname;
+    }
+
+    synchronized String getConfirmedTitle() {
+        return confirmedTitle;
+    }
+
+    synchronized boolean isBenefitPitched() {
+        return benefitPitched;
+    }
+
+    synchronized int getSoftRejectionCount() {
+        return softRejectionCount;
+    }
+}

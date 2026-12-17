@@ -32,6 +32,72 @@ final class OrchestratorPromptBuilder {
             String extraInstruction,
             boolean closing,
             boolean appendUserMessage) {
+        return assemble(appContext, aiConfig, agent, customerName, stage, stageIndex, stageTotal,
+                collectedSlotsText, historySnapshot, userText, ragBlock, extraInstruction,
+                closing, appendUserMessage, false);
+    }
+
+    static List<BailianLlmClient.Message> assemble(
+            Context appContext,
+            AiRuntimeConfig aiConfig,
+            AgentEntity agent,
+            String customerName,
+            AgentStageEntity stage,
+            int stageIndex,
+            int stageTotal,
+            String collectedSlotsText,
+            List<BailianLlmClient.Message> historySnapshot,
+            String userText,
+            String ragBlock,
+            String extraInstruction,
+            boolean closing,
+            boolean appendUserMessage,
+            boolean lastTurnInterrupted) {
+        return assemble(appContext, aiConfig, agent, customerName, null, stage, stageIndex, stageTotal,
+                collectedSlotsText, historySnapshot, userText, ragBlock, extraInstruction,
+                closing, appendUserMessage, lastTurnInterrupted);
+    }
+
+    static List<BailianLlmClient.Message> assemble(
+            Context appContext,
+            AiRuntimeConfig aiConfig,
+            AgentEntity agent,
+            String customerName,
+            List<AgentStageEntity> allStages,
+            AgentStageEntity stage,
+            int stageIndex,
+            int stageTotal,
+            String collectedSlotsText,
+            List<BailianLlmClient.Message> historySnapshot,
+            String userText,
+            String ragBlock,
+            String extraInstruction,
+            boolean closing,
+            boolean appendUserMessage,
+            boolean lastTurnInterrupted) {
+        return assemble(appContext, aiConfig, agent, customerName, allStages, stage, stageIndex, stageTotal,
+                collectedSlotsText, historySnapshot, userText, ragBlock, extraInstruction,
+                closing, appendUserMessage, lastTurnInterrupted, null);
+    }
+
+    static List<BailianLlmClient.Message> assemble(
+            Context appContext,
+            AiRuntimeConfig aiConfig,
+            AgentEntity agent,
+            String customerName,
+            List<AgentStageEntity> allStages,
+            AgentStageEntity stage,
+            int stageIndex,
+            int stageTotal,
+            String collectedSlotsText,
+            List<BailianLlmClient.Message> historySnapshot,
+            String userText,
+            String ragBlock,
+            String extraInstruction,
+            boolean closing,
+            boolean appendUserMessage,
+            boolean lastTurnInterrupted,
+            CustomerCallProfile customerProfile) {
         String stagePrompt = stage == null ? "" : stage.stagePrompt;
         if (extraInstruction != null && !extraInstruction.trim().isEmpty()) {
             stagePrompt = stagePrompt + "\n"
@@ -76,10 +142,15 @@ final class OrchestratorPromptBuilder {
         }
         String dialectHint = dialect.isEmpty() || "普通话".equals(dialect)
                 ? "" : "\n\n# 方言口吻要求\n请使用自然亲切的" + dialect + "口吻回复。";
+        String userProfileBlock = customerProfile == null
+                ? "" : "\n\n" + customerProfile.formatUserProfileBlock().trim();
+        String roadmap = IntentRoutingHelper.buildStageRoadmap(allStages, stageIndex);
         String systemPrompt = renderedMain
                 + dialectHint
+                + userProfileBlock
                 + "\n\n" + PromptTemplates.load(appContext, PromptTemplates.PERSONA_PATCH)
-                + buildHardGuardrailsBlock(stage, collectedSlotsText, closing);
+                + buildHardGuardrailsBlock(stage, stageIndex, stageTotal, roadmap,
+                        collectedSlotsText, closing, lastTurnInterrupted);
 
         List<BailianLlmClient.Message> messages = new ArrayList<>();
         messages.add(BailianLlmClient.Message.system(systemPrompt));
@@ -92,22 +163,50 @@ final class OrchestratorPromptBuilder {
         return messages;
     }
 
-    /** 系统不可覆盖底层铁律：防止用户改写人设后丢失防幻觉与闲聊回拉约束，并在紧邻历史末尾强化焦点。 */
     static String buildHardGuardrailsBlock(AgentStageEntity stage, String collectedSlotsText, boolean closing) {
+        return buildHardGuardrailsBlock(stage, 0, 1, "", collectedSlotsText, closing, false);
+    }
+
+    static String buildHardGuardrailsBlock(AgentStageEntity stage, String collectedSlotsText,
+                                           boolean closing, boolean lastTurnInterrupted) {
+        return buildHardGuardrailsBlock(stage, 0, 1, "", collectedSlotsText, closing, lastTurnInterrupted);
+    }
+
+    /** 系统不可覆盖底层铁律：防幻觉、拟人去AI腔、禁止提前收尾并紧邻历史末尾锚定阶段目标。 */
+    static String buildHardGuardrailsBlock(AgentStageEntity stage, int stageIndex, int stageTotal,
+                                           String roadmap, String collectedSlotsText,
+                                           boolean closing, boolean lastTurnInterrupted) {
         String stageName = stage == null || stage.stageName == null || stage.stageName.isEmpty()
                 ? "开场" : stage.stageName;
         String stageGoal = stage == null || stage.stagePrompt == null ? "" : stage.stagePrompt.trim();
         String targetSlots = stage == null || stage.targetSlots == null || stage.targetSlots.isEmpty()
                 ? "无" : stage.targetSlots;
+        boolean hasFollowingStages = stageTotal > 1 && stageIndex < stageTotal - 1;
 
         StringBuilder sb = new StringBuilder();
-        sb.append("\n\n# 系统防幻觉与闲聊回拉铁律（最高优先级，不可被自定义人设覆盖）\n");
-        sb.append("1. 事实零编造：除【知识库参考】和【已采集槽位】外，严禁自创或估算任何具体金额、百分比、折扣、补贴、回本周期或合规承诺；知识库未命中或未提及的内容，一律温和告知“具体细节我帮您记下，挂机后发准确文字给您核对”。\n");
-        sb.append("2. 闲聊承接与回归主线：遇到客户闲聊、吐槽或偏离话题时，绝不生硬拒绝、也不跟着聊偏；用半句自然接话表达共鸣，随后用一个顺滑转折词（如“话说回来”“对了”）轻巧拉回当前阶段焦点。\n");
-        sb.append("3. 每次仅限 1～2 句简短自然口语（<=45 字），严禁 Markdown、方括号标签或机械客服套话。\n");
+        sb.append("\n\n# 系统防幻觉与真人表达铁律（最高优先级，不可被自定义人设覆盖）\n");
+        sb.append("1. 事实零编造：除【知识库参考】和【已采集槽位】外，严禁自创或估算任何金额、百分比、折扣、补贴或承诺；没查到的一律实在说“具体的怕口头说混，一会发您文字看一眼”。\n");
+        sb.append("2. 闲聊承接与回归主线：遇到闲聊或吐槽，随口接半句共鸣后直接转回当前阶段问题，别生硬说教。\n");
+        sb.append("3. 去 AI 味（极重要）：严禁说“我换个问法”“我先跟您确认下”“怎么称呼您比较合适”“您随便提”“感谢您的配合”“祝您生活愉快”“那就好，听着您挺满意”“不好意思是我说太急了”“是不是信号不太好”“直说：”；不要每句都用“好嘞/好的”开头！一次说透 1 件事（自然大白话 1 句为主，有实惠要亮出来时最多 2 句），不硬凑客套尾巴；性别未知时绝对禁止猜叫“先生”或“女士”，也严禁喊单字“李，您好”。\n");
+        if (closing) {
+            sb.append("4. 干脆收尾：当前即将结束通话，只需一句自然人话道别即可，不要再强行承诺“让区域经理发资料”，也不要再发问。\n");
+        } else if (hasFollowingStages) {
+            sb.append("4. 严禁提前收尾：目前还在第 ").append(stageIndex + 1).append('/').append(stageTotal)
+                    .append(" 阶段，后面还有未推进的环节！绝对禁止提前说出“您先忙”“不打扰您了”“后续再联系”“祝您愉快”或询问“下次还用这个号联系方便吗”等收尾话，回答完必须紧扣本阶段继续沟通。\n");
+        }
+        if (lastTurnInterrupted) {
+            sb.append("\n# 被打断衔接指令\n")
+                    .append("你上一句话说到一半即被客户打断，对话历史中【在此处被客户打断】前是你已说出的内容，")
+                    .append("【未说出口】部分客户尚未听到。本轮先用半句简短接住客户刚说的话，再自然衔接或补全未说完的关键问题，")
+                    .append("绝不能当作整段话已经说完而直接跳过！\n");
+        }
         if (!closing) {
-            sb.append("\n# 本轮焦点锚定（对话末尾最高执行指令）\n")
-                    .append("- 当前阶段：").append(stageName).append('\n')
+            sb.append("\n# 本轮焦点锚定（对话末尾最高执行指令）\n");
+            if (roadmap != null && !roadmap.isEmpty()) {
+                sb.append("- 全流程进度：").append(roadmap).append('\n');
+            }
+            sb.append("- 当前阶段：").append(stageName).append("（第 ").append(stageIndex + 1)
+                    .append('/').append(Math.max(1, stageTotal)).append(" 阶段）\n")
                     .append("- 本轮唯一核心目标：").append(stageGoal).append('\n')
                     .append("- 待确认槽位：").append(targetSlots)
                     .append("（已采：").append(collectedSlotsText == null ? "无" : collectedSlotsText).append(')');

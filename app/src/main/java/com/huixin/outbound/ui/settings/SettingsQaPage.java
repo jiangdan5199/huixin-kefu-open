@@ -17,7 +17,7 @@ import com.huixin.outbound.util.PhoneUtil;
  */
 final class SettingsQaPage implements SettingsSubPageFragment.Page {
 
-    private static final int DEFAULT_SILENCE_SEC = 20;
+    private static final int DEFAULT_SILENCE_SEC = 8;
 
     private final SettingsSubPageFragment host;
 

@@ -139,18 +139,36 @@ void UsbScoIsoTransport::Impl::handleInboundCompletion(OwnedUrb& owned) {
     }
 
     int offset = 0;
+    int frameBytesSum = 0;
     for (int index = 0; index < owned.packetCount; index++) {
         const auto& desc = owned.urb->iso_frame_desc[index];
         const int programmedLength = static_cast<int>(desc.length);
         const int actualLength = std::min(programmedLength, static_cast<int>(desc.actual_length));
+        if (desc.status != 0 && inboundLastFrameErr_ == 0) {
+            inboundLastFrameErr_ = desc.status;
+        }
         if (desc.status == 0 && actualLength > 0 && offset + actualLength <= static_cast<int>(owned.buffer.size())) {
             rxReassembly_.insert(
                 rxReassembly_.end(),
                 owned.buffer.begin() + offset,
                 owned.buffer.begin() + offset + actualLength
             );
+            frameBytesSum += actualLength;
         }
         offset += programmedLength;
+    }
+
+    if (frameBytesSum > 0) {
+        inboundEmptyUrbs_ = 0;
+        inboundLastFrameErr_ = 0;
+    } else {
+        inboundEmptyUrbs_++;
+        if (inboundEmptyUrbs_ == 400) {
+            emitStatus(
+                "native SCO inbound empty streak=400 lastFrameErr=" +
+                    std::to_string(inboundLastFrameErr_)
+            );
+        }
     }
 
     emitCompletedScoPackets();

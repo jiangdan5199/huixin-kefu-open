@@ -313,6 +313,9 @@ std::vector<NativeEvent> HfpStackEngine::handleHciConnectionComplete(const std::
     rfcommAclRefreshPending_ = false;
     rfcommTimeoutRecoveryCount_ = 0;
     rfcommConnectPendingAfterAuth_ = false;
+    rfcommDisconnReopenCount_ = 0;
+    rfcommDeferredReopenPending_ = false;
+    lastRfcommConnectAttemptMs_ = 0;
     scoRequested_ = false;
     scoActive_ = false;
     scoHandle_ = 0;

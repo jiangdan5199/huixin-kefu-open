@@ -89,6 +89,71 @@ public class IntentRoutingHelperTest {
     }
 
     @Test
+    public void closingFarewellDetectsExplicitGoodbyesAndRespectsQuestions() {
+        assertTrue(IntentRoutingHelper.isClosingFarewell(
+                "好的王先生，挂机后我加您微信把资料发您，祝您工作顺利，再见！", false));
+        assertTrue(IntentRoutingHelper.isClosingFarewell("好的，先挂了，拜拜！", false));
+        assertTrue(IntentRoutingHelper.isClosingFarewell("好的，祝您生活愉快，不打扰您了！", false));
+        assertTrue(IntentRoutingHelper.isClosingFarewell(
+                "挂机后我加您微信把试用链接发过去，有问题随时联系。", true));
+
+        assertTrue(IntentRoutingHelper.isClosingFarewell(
+                "好嘞，那就不打扰您了，感谢您的配合，祝您生活愉快！", false));
+        assertTrue(IntentRoutingHelper.isClosingFarewell(
+                "好嘞，那我记下了。您先忙，后续有需要我再跟您联系。", false));
+        assertTrue(IntentRoutingHelper.isClosingFarewell("好，那微信上见，您先忙。", true));
+        assertTrue(IntentRoutingHelper.isClosingFarewell("先这样，微信上见！", false));
+        assertFalse(IntentRoutingHelper.isClosingFarewell("您先忙，晚点联系方便吗？", true));
+        assertFalse(IntentRoutingHelper.isClosingFarewell(
+                "您微信号就是您这个手机号吧？我这就加您，备注写周晴，您通过一下就行。", true));
+
+        assertFalse(IntentRoutingHelper.isClosingFarewell(
+                "挂机后我加您微信把试用链接发过去，您看方便吗？", true));
+        assertFalse(IntentRoutingHelper.isClosingFarewell("您看这个方案怎么样。", true));
+        assertFalse(IntentRoutingHelper.isClosingFarewell("理解。", true));
+        assertFalse(IntentRoutingHelper.isClosingFarewell("好的。", true));
+        assertFalse(IntentRoutingHelper.isClosingFarewell("理解您的意思，我记下了。", true));
+        assertFalse(IntentRoutingHelper.isClosingFarewell("没问题，我们支持7天试用。", false));
+        assertFalse(IntentRoutingHelper.isClosingFarewell("", true));
+        assertFalse(IntentRoutingHelper.isClosingFarewell(null, true));
+    }
+
+    @Test
+    public void evaluateStageTransitionClosesLastStageWithoutCuttingOffQuestions() {
+        assertEquals(IntentRoutingHelper.StageTransitionAction.CLOSE_CALL,
+                IntentRoutingHelper.evaluateStageTransition(
+                        true, "", true, true, 1, 3, "好的，挂机后我把资料发您微信，再见！"));
+        assertEquals(IntentRoutingHelper.StageTransitionAction.STAY,
+                IntentRoutingHelper.evaluateStageTransition(
+                        true, "", true, true, 1, 3, "理解。"));
+        assertEquals(IntentRoutingHelper.StageTransitionAction.STAY,
+                IntentRoutingHelper.evaluateStageTransition(
+                        true, "预约时间", true, true, 1, 3, "理解您的顾虑。"));
+        assertEquals(IntentRoutingHelper.StageTransitionAction.STAY,
+                IntentRoutingHelper.evaluateStageTransition(
+                        true, "", true, true, 1, 3, "请问您现在方便加微信吗？"));
+        assertEquals(IntentRoutingHelper.StageTransitionAction.STAY,
+                IntentRoutingHelper.evaluateStageTransition(
+                        true, "", true, false, 1, 3, "好的，我先为您介绍一下。"));
+        assertEquals(IntentRoutingHelper.StageTransitionAction.CLOSE_CALL,
+                IntentRoutingHelper.evaluateStageTransition(
+                        true, "预约时间", true, false, 1, 3, "收到，周三下午三点按时联系您，祝您工作顺利！"));
+        assertEquals(IntentRoutingHelper.StageTransitionAction.STAY,
+                IntentRoutingHelper.evaluateStageTransition(
+                        true, "预约时间", true, true, 0, 3, "接下来和您确认回访时间，再见。"));
+
+        assertEquals(IntentRoutingHelper.StageTransitionAction.ADVANCE_NEXT,
+                IntentRoutingHelper.evaluateStageTransition(
+                        false, "城市", false, true, 1, 3, "明白。"));
+        assertEquals(IntentRoutingHelper.StageTransitionAction.ADVANCE_NEXT,
+                IntentRoutingHelper.evaluateStageTransition(
+                        false, "城市", false, false, 3, 3, "明白。"));
+        assertEquals(IntentRoutingHelper.StageTransitionAction.STAY,
+                IntentRoutingHelper.evaluateStageTransition(
+                        false, "城市", false, false, 1, 3, "明白。"));
+    }
+
+    @Test
     public void malformedJsonReturnsNullSafely() {
         assertNull(IntentRoutingHelper.parseClassification("{bad json"));
         assertNull(IntentRoutingHelper.parseClassification("no braces here"));

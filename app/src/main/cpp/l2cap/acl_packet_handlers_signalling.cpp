@@ -88,6 +88,7 @@ void HfpStackEngine::handleL2capConnectionResponse(
         }
 
         if (result == 0x0000 && srcCid == rfcommLocalCid_) {
+            const int postStage = (scoActive_ && scoHandle_ != 0) ? STAGE_SCO_ACTIVE : STAGE_L2CAP_CONNECTED;
             rfcommRemoteCid_ = dstCid;
             rfcommConfigReqHandled_ = false;
             rfcommConfigRspOk_ = false;
@@ -101,18 +102,29 @@ void HfpStackEngine::handleL2capConnectionResponse(
             rfcommMscExchanged_ = false;
             rfcommReconnectPending_ = false;
             rfcommAclRefreshPending_ = false;
-            stage_ = STAGE_L2CAP_CONNECTED;
+            rfcommDeferredReopenPending_ = false;
+            stage_ = postStage;
             {
                 std::ostringstream oss;
                 oss << "L2CAP RFCOMM channel connected localCid=0x" << std::hex << std::uppercase
                     << std::setw(4) << std::setfill('0') << srcCid
                     << " remoteCid=0x" << std::setw(4) << dstCid
                     << " rfcommChannel=" << std::dec << static_cast<int>(rfcommChannel_);
-                emitStatus(out, STAGE_L2CAP_CONNECTED, oss.str());
+                emitStatus(out, postStage, oss.str());
             }
-            emitOutbound(out, EVENT_OUTBOUND_HCI, STAGE_L2CAP_CONNECTED, 0x1006,
+            emitOutbound(out, EVENT_OUTBOUND_HCI, postStage, 0x1006,
                          aclL2capPacket(aclHandle_, 0x0001, l2capConfigReqPayload(rfcommRemoteCid_)),
                          "L2CAP config req for RFCOMM");
+        } else if (result > 0x0001 && srcCid == rfcommLocalCid_) {
+            const int postStage = (scoActive_ && scoHandle_ != 0) ? STAGE_SCO_ACTIVE : STAGE_L2CAP_CONNECTED;
+            rfcommRemoteCid_ = 0;
+            if ((callActive_ || callSetupActive_ || localAnswerPending_) && rfcommDisconnReopenCount_ < 4) {
+                rfcommDeferredReopenPending_ = true;
+            }
+            std::ostringstream oss;
+            oss << "L2CAP RFCOMM conn refused result=0x" << std::hex << std::uppercase
+                << std::setw(4) << std::setfill('0') << result;
+            emitStatus(out, postStage, oss.str());
         }
     }
 }
@@ -157,7 +169,8 @@ void HfpStackEngine::handleL2capConfigRequest(
 
         if (dstCid == rfcommLocalCid_) {
             rfcommConfigReqHandled_ = true;
-            emitStatus(out, STAGE_L2CAP_CONNECTED, "L2CAP RFCOMM config req handled");
+            emitStatus(out, (scoActive_ && scoHandle_ != 0) ? STAGE_SCO_ACTIVE : STAGE_L2CAP_CONNECTED,
+                       "L2CAP RFCOMM config req handled");
         }
     }
 }
@@ -194,7 +207,8 @@ void HfpStackEngine::handleL2capConfigResponse(
                 (rfcommRemoteCid_ != 0 && srcCid == rfcommRemoteCid_);
             if (rfcommCfgMatch) {
                 rfcommConfigRspOk_ = true;
-                emitStatus(out, STAGE_L2CAP_CONNECTED, "L2CAP RFCOMM config rsp ok");
+                emitStatus(out, (scoActive_ && scoHandle_ != 0) ? STAGE_SCO_ACTIVE : STAGE_L2CAP_CONNECTED,
+                           "L2CAP RFCOMM config rsp ok");
             }
         }
     }

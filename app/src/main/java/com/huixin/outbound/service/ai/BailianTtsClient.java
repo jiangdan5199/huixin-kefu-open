@@ -231,7 +231,7 @@ public class BailianTtsClient {
             parameters.put("format", "pcm");
             parameters.put("sample_rate", config.getTtsSampleRate());
             parameters.put("volume", 55);
-            parameters.put("rate", 1.05);
+            parameters.put("rate", 1.0);
             parameters.put("enable_markdown_filter", true);
             String instruction = instructionOverride != null && !instructionOverride.isEmpty()
                     ? instructionOverride : config.getTtsInstruction();

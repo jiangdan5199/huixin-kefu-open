@@ -152,7 +152,7 @@ public class BailianAsrClient {
             parameters.put("language_hints", new org.json.JSONArray().put("zh"));
             parameters.put("max_sentence_silence", maxSentenceSilenceMs);
             parameters.put("multi_threshold_mode_enabled", true);
-            parameters.put("speech_noise_threshold", 0.2);
+            parameters.put("speech_noise_threshold", 0.35);
             parameters.put("heartbeat", true);
             parameters.put("punctuation_prediction_enabled", true);
 

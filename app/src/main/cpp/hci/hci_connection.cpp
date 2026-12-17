@@ -53,6 +53,9 @@ std::vector<NativeEvent> HfpStackEngine::queueCreateAclConnection() {
     rfcommAclRefreshPending_ = false;
     rfcommTimeoutRecoveryCount_ = 0;
     rfcommConnectPendingAfterAuth_ = false;
+    rfcommDisconnReopenCount_ = 0;
+    rfcommDeferredReopenPending_ = false;
+    lastRfcommConnectAttemptMs_ = 0;
     scoRequested_ = false;
     scoActive_ = false;
     scoHandle_ = 0;
@@ -132,6 +135,9 @@ std::vector<NativeEvent> HfpStackEngine::forceControlLinkReconnect(const std::st
     rfcommAclRefreshPending_ = false;
     rfcommTimeoutRecoveryCount_ = 0;
     rfcommConnectPendingAfterAuth_ = false;
+    rfcommDisconnReopenCount_ = 0;
+    rfcommDeferredReopenPending_ = false;
+    lastRfcommConnectAttemptMs_ = 0;
     slcPhase_ = 0;
     slcCmdSentMs_ = 0;
     slcCmdRetryCount_ = 0;

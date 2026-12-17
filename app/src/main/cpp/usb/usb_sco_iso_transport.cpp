@@ -34,6 +34,8 @@ bool UsbScoIsoTransport::Impl::start() {
     }
 
     lastSubmitErrno_ = 0;
+    inboundEmptyUrbs_ = 0;
+    inboundLastFrameErr_ = 0;
     // Alt setting 由 Java RawUsbTransport 在打开设备时已通过 Android USB API 配置完成；
     // 若在已有 ACL/RFCOMM 会话时重复同步 ioctl(USBDEVFS_SETINTERFACE)，部分芯片会 EP0 5 秒超时并卡死总线。
     // 因此此处直接进入 ISO URB 提交，仅在内核因接口未设 alt 返回 EINVAL/ENOENT 时再兜底补设一次。

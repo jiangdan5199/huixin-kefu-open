@@ -12,9 +12,9 @@ public final class AudioEnergyVad {
 
     /** 打断灵敏度对应连续有效语音时长（毫秒）。 */
     public static final int HIGH_SENSITIVITY_MS = 200;
-    public static final int MEDIUM_SENSITIVITY_MS = 350;
+    public static final int MEDIUM_SENSITIVITY_MS = 450;
     /** 低灵敏度：要求更长的连续语音，且必须由 ASR 文本确认后才打断。 */
-    public static final int LOW_SENSITIVITY_MS = 500;
+    public static final int LOW_SENSITIVITY_MS = 600;
 
     /** 固定门槛下限（16-bit PCM RMS）。 */
     private static final double DEFAULT_THRESHOLD = 480.0d;

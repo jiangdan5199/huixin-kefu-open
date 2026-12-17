@@ -108,6 +108,10 @@
     bool rfcommAclRefreshPending_;
     uint8_t rfcommTimeoutRecoveryCount_;
     bool rfcommConnectPendingAfterAuth_;
+    int64_t lastTickNowMs_;
+    int64_t lastRfcommConnectAttemptMs_;
+    uint8_t rfcommDisconnReopenCount_;
+    bool rfcommDeferredReopenPending_;
 
     int64_t lastProgressMs_;
     int64_t stageEnterMs_;
@@ -136,6 +140,7 @@
     std::vector<NativeEvent> queueCreateAclConnection();
     std::vector<NativeEvent> queueL2capSdpConnect();
     std::vector<NativeEvent> queueL2capRfcommConnect();
+    void resetRfcommChannelState(bool resetRecoveryCounters);
     std::vector<NativeEvent> queueSdpServiceSearch(uint16_t cidOverride = 0);
     std::vector<NativeEvent> queueRfcommPnCommand();
     std::vector<NativeEvent> queueRfcommSabm();

@@ -399,18 +399,52 @@ public class RawUsbTransport implements HfpBridgeController.HciPacketSink {
 
     // ---------------- SCO 传输配置发布 ----------------
 
+    /**
+     * 按当前 SCO OUT 端点 maxPacketSize 推算单包 PCM 载荷上限（字节）。
+     * 对 alt2 (mps=17)，3 个 1ms 等时微帧恰好承载 3+48=51 字节（48 字节 CVSD PCM），
+     * 避免在首个 RX 到达前以默认 60 字节（需 4 帧非对称拆分）冲击只支持 48 字节帧的适配器。
+     */
+    static int computeScoPayloadHint(int outMaxPacketSize) {
+        if (outMaxPacketSize <= 0) {
+            return 0;
+        }
+        int rawPayloadBytes;
+        if (outMaxPacketSize >= SCO_DEFAULT_HCI_PACKET_BYTES) {
+            rawPayloadBytes = outMaxPacketSize - SCO_HCI_HEADER_BYTES;
+        } else if (outMaxPacketSize == 17) {
+            return 48;
+        } else if (outMaxPacketSize >= 9) {
+            int targetHciBytes = 48 + SCO_HCI_HEADER_BYTES;
+            int frames = (targetHciBytes + outMaxPacketSize - 1) / outMaxPacketSize;
+            frames = Math.max(2, Math.min(frames, 6));
+            rawPayloadBytes = Math.min(60, frames * outMaxPacketSize - SCO_HCI_HEADER_BYTES);
+        } else {
+            return 0;
+        }
+        int evenPayloadBytes = rawPayloadBytes % 2 == 0 ? rawPayloadBytes : rawPayloadBytes - 1;
+        return (evenPayloadBytes >= 30 && evenPayloadBytes <= 180) ? evenPayloadBytes : 0;
+    }
+
     void publishScoPayloadCapacityHint() {
         UsbEndpoint endpoint = rawScoOutEndpoint;
         int payloadBytes = 0;
-        if (transportMode == TransportMode.RAW_USB && rawProtocol == RawUsbProtocol.USB_HCI
-                && endpoint != null && endpoint.getMaxPacketSize() >= SCO_DEFAULT_HCI_PACKET_BYTES) {
-            int rawPayloadBytes = Math.max(0, endpoint.getMaxPacketSize() - SCO_HCI_HEADER_BYTES);
-            int evenPayloadBytes = rawPayloadBytes % 2 == 0 ? rawPayloadBytes : rawPayloadBytes - 1;
-            if (evenPayloadBytes >= 30 && evenPayloadBytes <= 180) {
-                payloadBytes = evenPayloadBytes;
-            }
+        if (transportMode == TransportMode.RAW_USB && rawProtocol == RawUsbProtocol.USB_HCI && endpoint != null) {
+            payloadBytes = computeScoPayloadHint(endpoint.getMaxPacketSize());
         }
-        currentScoPayloadBytes = payloadBytes >= 1 && payloadBytes <= 0xFF ? payloadBytes : 0;
+        currentScoPayloadBytes = payloadBytes;
+    }
+
+    /** 检测到 SCO 建链但长期无任何下行 RX 帧时异步刷新或轮换 SCO alt 接口。 */
+    public void recoverScoAltOnZeroRxAsync(int attemptIndex) {
+        errorNotifyExecutor.execute(() -> {
+            synchronized (stateLock) {
+                if (attemptIndex <= 0) {
+                    prober.reapplyCurrentScoAltLocked("zero_sco_rx_reapply");
+                } else {
+                    prober.probeNextScoAltLocked("zero_sco_rx_switch_alt");
+                }
+            }
+        });
     }
 
     /**

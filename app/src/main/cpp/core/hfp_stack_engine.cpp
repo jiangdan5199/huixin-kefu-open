@@ -93,6 +93,10 @@ HfpStackEngine::HfpStackEngine()
             rfcommAclRefreshPending_(false),
             rfcommTimeoutRecoveryCount_(0),
             rfcommConnectPendingAfterAuth_(false),
+            lastTickNowMs_(0),
+            lastRfcommConnectAttemptMs_(0),
+            rfcommDisconnReopenCount_(0),
+            rfcommDeferredReopenPending_(false),
       lastProgressMs_(0),
       stageEnterMs_(0),
       hasTargetAddress_(false),
@@ -211,6 +215,10 @@ std::vector<NativeEvent> HfpStackEngine::onUsbTransportReady(int fileDescriptor,
     rfcommAclRefreshPending_ = false;
     rfcommTimeoutRecoveryCount_ = 0;
     rfcommConnectPendingAfterAuth_ = false;
+    lastTickNowMs_ = 0;
+    lastRfcommConnectAttemptMs_ = 0;
+    rfcommDisconnReopenCount_ = 0;
+    rfcommDeferredReopenPending_ = false;
     isRealtekAdapter_ = vendorId_ == REALTEK_VENDOR_ID;
     realtekPatchInProgress_ = false;
     realtekPatchComplete_ = false;

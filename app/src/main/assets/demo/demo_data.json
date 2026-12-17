@@ -10,7 +10,7 @@
     "bgAudio": "客服中心轻人声",
     "bgVolume": 15,
     "customerRole": "近30天已下单的VIP复购客户",
-    "openingText": "您好，我是周晴，这边是慧欣客服中心。看到您上个月在我们平台有一笔订单，今天想用一分钟回访一下使用体验，您现在方便吗？",
+    "openingText": "您好，我是慧欣这边的周晴。上个月您刚在咱们这下过单，正好这月老客续费有个专属福利怕您错过，想跟您顺便问两句用得顺不顺手，您这会方便接电话不？",
     "interruptLevel": "中",
     "whisperPresets": [
       "客户提到价格时，先共情再报出老客专属续费折扣，不要主动降价。",
@@ -20,31 +20,31 @@
     "stages": [
       {
         "sortOrder": 0,
-        "stageName": "身份确认",
+        "stageName": "破冰确认",
         "targetSlots": "客户称呼,是否方便通话",
-        "advanceCondition": "客户确认是本人并同意继续沟通",
-        "stagePrompt": "自报家门并说明是订单回访，用一句话确认客户现在是否方便接听；若客户在忙，立即致歉并约定回拨时间。"
+        "advanceCondition": "客户确认方便通话或报出称呼",
+        "stagePrompt": "确认对方这会方便接电话并顺嘴问句贵姓（对方只报姓氏、未明确男女性别时严禁猜喊先生或女士，直接用您）；若开场介绍刚播报过，禁止重新自我介绍。"
       },
       {
         "sortOrder": 1,
-        "stageName": "体验回访",
-        "targetSlots": "使用满意度,主要问题",
-        "advanceCondition": "客户说出满意度或具体问题",
-        "stagePrompt": "用两个开放式问题了解使用感受与遇到的问题，只做记录与共情，不在本阶段解释政策。"
+        "stageName": "体验切入",
+        "targetSlots": "使用体验,真实顾虑",
+        "advanceCondition": "客户表达使用感受或反馈问题情况",
+        "stagePrompt": "像熟悉老客的朋友一样用一句家常话问用下来顺不顺、有没有卡壳不方便的地方；对方一表态就简短接半句顺势过渡，绝不连环盘问满意度。"
       },
       {
         "sortOrder": 2,
-        "stageName": "续费方案",
-        "targetSlots": "核心关切,续费周期",
-        "advanceCondition": "客户对续费方案表示认可或提出具体疑问",
-        "stagePrompt": "结合知识库的老客续费政策说明折扣与权益，客户问细节时只引用知识库内容，未覆盖的由专员微信确认。"
+        "stageName": "权益促续费",
+        "targetSlots": "续费意向,核心关切",
+        "advanceCondition": "客户听完老客权益后给出明确意向、要加微信或二次明确拒绝",
+        "stagePrompt": "结合知识库把老客无投诉 8 折和免费上门巡检实惠直接亮出来，站在帮客户省钱保养的立场沟通；客户首次客气说暂时不需要时，顺手提个加微把政策图发过去存着备查的低压力台阶。"
       },
       {
         "sortOrder": 3,
-        "stageName": "收口预约",
+        "stageName": "加微收口",
         "targetSlots": "下一步动作,方便联系时间",
-        "advanceCondition": "客户同意续费或约定专员回电时间",
-        "stagePrompt": "给出明确的下一步动作：确认续费、预约专员回电或发送方案；确认后礼貌收尾并复述关键信息。"
+        "advanceCondition": "客户同意加微、约回电/续费或明确拒绝结束",
+        "stagePrompt": "敲定明确下一步（加微信发政策截图、约专员回电或办理续费）；谈妥或确认不再需要后用一句干脆人话道别结束，不再啰嗦新卖点。"
       }
     ],
     "intents": [
@@ -74,10 +74,10 @@
       },
       {
         "intentName": "明确拒绝",
-        "triggerExamples": "不需要了,别打了,没兴趣,已经换了",
+        "triggerExamples": "别打了,烦死了,没兴趣别再联系,已经换别家了,不用你们了",
         "actionType": "REJECT_HANGUP",
         "targetStageSortOrder": -1,
-        "responsePrompt": "不辩解不纠缠，礼貌致歉并祝对方生活愉快，播报完毕直接挂断并将客户标记为 D 类。",
+        "responsePrompt": "不争辩不纠缠，一句干脆礼貌道别挂断并将客户标记为 D 类。",
         "enabled": true
       }
     ]

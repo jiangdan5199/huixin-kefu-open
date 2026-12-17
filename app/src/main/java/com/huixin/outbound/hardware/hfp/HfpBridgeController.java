@@ -74,6 +74,9 @@ public class HfpBridgeController {
     private volatile boolean firmwareLoaded;
     private volatile int lastStage = HfpNativeEvent.Stage.IDLE;
     private volatile long lastStageChangeAtMs;
+    private volatile long scoActiveSinceMs;
+    private volatile long scoRxAudioFrames;
+    private volatile boolean scoLinkOpen;
     private volatile boolean callLinkRegistered;
     /** USB 传输（原始端点 + 读循环）是否就绪；未就绪时不允许触发原生搜索。 */
     private volatile boolean usbTransportReady;
@@ -251,6 +254,9 @@ public class HfpBridgeController {
             discoveryDesired = prefs.getBoundMac().isEmpty();
             pairingRetryHelper.reset();
             linkStateTracker.reset();
+            scoActiveSinceMs = 0L;
+            scoRxAudioFrames = 0L;
+            scoLinkOpen = false;
             cancelDiscoveryRetry("usb_ready");
         }
         // 先落「设置里的广播名」再初始化：原生的初始化序列用缓存的 localName_ 下发
@@ -271,6 +277,9 @@ public class HfpBridgeController {
             pendingDiscoveryCallback = null;
             pairingRetryHelper.reset();
             linkStateTracker.reset();
+            scoActiveSinceMs = 0L;
+            scoRxAudioFrames = 0L;
+            scoLinkOpen = false;
             cancelDiscoveryRetry("transport_closed:" + reason);
         }
         clearDiscovered();
@@ -622,50 +631,27 @@ public class HfpBridgeController {
 
     /** 注册到通话控制门面，供拨号/挂断/耳语使用。 */
     public void registerCallLink() {
-        if (callLinkRegistered) {
-            return;
-        }
+        if (callLinkRegistered) return;
         callLinkRegistered = true;
         CallController.get().attachHfpLink(new HfpCallLinkImpl(this));
     }
 
-    // ---------------- 原生事件分发 ----------------
-
-    /** SCO 音频桥接接口：由音频层实现并注入。 */
     public interface ScoAudioBridge {
-        /** 下行：客户声音（8kHz PCM 帧）。 */
         void onScoPacket(byte[] payload);
-
         void setMuted(boolean muted);
-
         void setHumanTakeover(boolean takeover);
     }
 
-    /** 人工耳语注入接口：由 AI 编排层实现并注入。 */
-    public interface WhisperSink {
-        void offer(String text);
-    }
-
-    /** HCI 出站报文写入接口：由 USB 传输层实现并注入。 */
-    public interface HciPacketSink {
-        void writeHciPacket(byte[] hciPacket);
-    }
+    public interface WhisperSink { void offer(String text); }
+    public interface HciPacketSink { void writeHciPacket(byte[] hciPacket); }
 
     volatile ScoAudioBridge scoAudioBridge;
     volatile WhisperSink whisperSink;
     private volatile HciPacketSink hciPacketSink;
 
-    public void setScoAudioBridge(ScoAudioBridge bridge) {
-        this.scoAudioBridge = bridge;
-    }
-
-    public void setWhisperSink(WhisperSink sink) {
-        this.whisperSink = sink;
-    }
-
-    public void setHciPacketSink(HciPacketSink sink) {
-        this.hciPacketSink = sink;
-    }
+    public void setScoAudioBridge(ScoAudioBridge bridge) { this.scoAudioBridge = bridge; }
+    public void setWhisperSink(WhisperSink sink) { this.whisperSink = sink; }
+    public void setHciPacketSink(HciPacketSink sink) { this.hciPacketSink = sink; }
 
     private void dispatch(List<HfpNativeEvent> events) {
         if (events == null || events.isEmpty()) {
@@ -682,6 +668,7 @@ public class HfpBridgeController {
                     sink.writeHciPacket(event.payload);
                 }
             } else if (event.isScoAudio()) {
+                scoRxAudioFrames++;
                 ScoAudioBridge bridge = scoAudioBridge;
                 if (bridge != null) {
                     bridge.onScoPacket(event.payload);
@@ -714,6 +701,13 @@ public class HfpBridgeController {
                 lastStageChangeAtMs = System.currentTimeMillis();
             }
             lastStage = effectiveStage;
+            scoLinkOpen = HfpLinkStateTracker.nextScoLinkOpen(scoLinkOpen, effectiveStage, safeMessage);
+            if (scoLinkOpen) {
+                if (scoActiveSinceMs <= 0L) scoActiveSinceMs = System.currentTimeMillis();
+            } else {
+                scoActiveSinceMs = 0L;
+                scoRxAudioFrames = 0L;
+            }
             if (safeMessage.contains("start HCI inquiry")) {
                 discoveryRunning = true;
             } else if (safeMessage.contains("inquiry complete")
@@ -745,9 +739,11 @@ public class HfpBridgeController {
         pairingRetryHelper.handleStatusSideEffects(effectiveStage, safeMessage, connected);
     }
 
-    public int getLastStage() {
-        return lastStage;
-    }
+    public int getLastStage() { return lastStage; }
+    public boolean isScoLinkOpen() { return scoLinkOpen; }
+    public long getScoActiveSinceMs() { return scoActiveSinceMs; }
+    public long getScoRxAudioFrames() { return scoRxAudioFrames; }
+    public void resetScoRxProbeWindow() { scoActiveSinceMs = System.currentTimeMillis(); scoRxAudioFrames = 0L; }
 
     /** 最近一次链路阶段变化的时间（用于恢复决策的「链路仍在推进」判断）。 */
     public long getLastStageChangeAtMs() {

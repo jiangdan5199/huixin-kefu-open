@@ -121,18 +121,22 @@ bool HfpStackEngine::handleHciCommandCompleteInit(
         opcode == OPCODE_WRITE_EXTENDED_INQUIRY_RESPONSE ||
         opcode == OPCODE_WRITE_SYNCHRONOUS_FLOW_CONTROL_ENABLE ||
         opcode == OPCODE_WRITE_DEFAULT_ERRONEOUS_DATA_REPORTING;
+    if (isInitOpcode(opcode) && (!initCommandPending_ || opcode != initWaitingOpcode_)) {
+        emitStatus(
+            out,
+            STAGE_STACK_INIT,
+            "ignore stale HCI init response opcode=" + std::to_string(opcode) +
+                " status=" + std::to_string(status)
+        );
+        return true;
+    }
     if (status != 0x00) {
-        if (optionalInitCmd) {
-            emitStatus(
-                out,
-                STAGE_STACK_INIT,
-                "optional HCI init cmd failed opcode=" + std::to_string(opcode) +
-                    " status=" + std::to_string(status) + ", continue"
-            );
-        } else {
-            emitStatus(out, STAGE_ERROR, "HCI init cmd failed opcode=" + std::to_string(opcode));
-            return true;
-        }
+        emitStatus(
+            out,
+            STAGE_STACK_INIT,
+            std::string(optionalInitCmd ? "optional " : "") + "HCI init cmd failed opcode=" +
+                std::to_string(opcode) + " status=" + std::to_string(status) + ", continue"
+        );
     }
 
     switch (opcode) {

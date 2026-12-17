@@ -25,6 +25,8 @@ final class CallLinkSupervisor {
 
     private static final String TAG = "CallLinkSupervisor";
     private static final long CHECK_INTERVAL_MS = 4000L;
+    private static final long ACTIVE_SCO_CHECK_INTERVAL_MS = 1500L;
+    private static final long SCO_ZERO_RX_GRACE_MS = 2500L;
     private static final long USB_BOOTSTRAP_INTERVAL_MS = 8000L;
     private static final long HFP_INIT_TIMEOUT_MS = 18_000L;
     private static final long STACK_INIT_GRACE_MS = 25_000L;
@@ -65,6 +67,7 @@ final class CallLinkSupervisor {
     private long lastCheckAtMs;
     private long lastRecoveryAtMs;
     private long lastScoRecoveryAtMs;
+    private int zeroRxRecoveryAttempts;
     private long lastUsbBootstrapAtMs;
     private long usbConnectedAtMs;
     private int recoveryAttempts;
@@ -127,6 +130,9 @@ final class CallLinkSupervisor {
             return;
         }
         String message = state.message == null ? "" : state.message;
+        if (message.contains("SCO disconnected") && message.contains("reason=19")) {
+            lastScoReason19AtMs = System.currentTimeMillis();
+        }
         if (state.hfpConnected) {
             recoveryAttempts = 0;
             boolean shouldFlush = false;
@@ -174,9 +180,6 @@ final class CallLinkSupervisor {
                 hfpController.stopScoTransport("acl_lost");
             }
         }
-        if (message.contains("SCO disconnected") && message.contains("reason=19")) {
-            lastScoReason19AtMs = System.currentTimeMillis();
-        }
     }
 
     private void flushPendingScoTransport() {
@@ -202,7 +205,10 @@ final class CallLinkSupervisor {
      */
     void supervise(boolean callActive, long connectedAtMs) {
         long now = System.currentTimeMillis();
-        if (now - lastCheckAtMs < CHECK_INTERVAL_MS) {
+        boolean scoLinkOpen = hfpController.isScoLinkOpen();
+        long intervalMs = (callActive && scoLinkOpen)
+                ? ACTIVE_SCO_CHECK_INTERVAL_MS : CHECK_INTERVAL_MS;
+        if (now - lastCheckAtMs < intervalMs) {
             return;
         }
         lastCheckAtMs = now;
@@ -261,12 +267,38 @@ final class CallLinkSupervisor {
         recoveryAttempts = 0;
 
         if (callActive && connectedAtMs > 0L
-                && state.stage < HfpNativeEvent.Stage.SCO_ACTIVE
+                && !scoLinkOpen
+                && now - connectedAtMs > 1500L
                 && now - lastScoReason19AtMs > SCO_REASON19_SUPPRESS_MS
                 && now - lastScoRecoveryAtMs > SCO_RECOVERY_MIN_INTERVAL_MS) {
             lastScoRecoveryAtMs = now;
+            zeroRxRecoveryAttempts = 0;
             Logger.w(TAG, "sco dropped during call, force sco reconnect");
             hfpController.forceScoReconnect("sco_dropped");
+            return;
+        }
+        if (callActive && scoLinkOpen && state.stage != HfpNativeEvent.Stage.ERROR) {
+            long rxFrames = hfpController.getScoRxAudioFrames();
+            long scoSince = hfpController.getScoActiveSinceMs();
+            if (rxFrames > 0L || scoSince <= 0L) {
+                zeroRxRecoveryAttempts = 0;
+                return;
+            }
+            long silentScoMs = now - scoSince;
+            if (silentScoMs >= SCO_ZERO_RX_GRACE_MS && now - lastScoRecoveryAtMs >= SCO_RECOVERY_MIN_INTERVAL_MS) {
+                lastScoRecoveryAtMs = now;
+                int attempt = zeroRxRecoveryAttempts++;
+                hfpController.resetScoRxProbeWindow();
+                if (attempt <= 1) {
+                    Logger.w(TAG, "SCO active " + silentScoMs + "ms with 0 RX frames, recover USB SCO alt attempt=" + attempt);
+                    usbTransport.recoverScoAltOnZeroRxAsync(attempt);
+                } else if (attempt == 2) {
+                    Logger.w(TAG, "SCO still 0 RX after USB alt recovery, forceScoReconnect");
+                    hfpController.forceScoReconnect("zero_sco_rx");
+                }
+            }
+        } else {
+            zeroRxRecoveryAttempts = 0;
         }
     }
 }

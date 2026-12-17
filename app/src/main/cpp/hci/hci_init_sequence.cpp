@@ -75,6 +75,9 @@ std::vector<NativeEvent> HfpStackEngine::queueStackInit() {
     rfcommReconnectPending_ = false;
     rfcommAclRefreshPending_ = false;
     rfcommTimeoutRecoveryCount_ = 0;
+    rfcommDisconnReopenCount_ = 0;
+    rfcommDeferredReopenPending_ = false;
+    lastRfcommConnectAttemptMs_ = 0;
     stageEnterMs_ = 0;
 
     emitStatus(out, STAGE_STACK_INIT, "init btstack/hci/l2cap/rfcomm/hfp context");

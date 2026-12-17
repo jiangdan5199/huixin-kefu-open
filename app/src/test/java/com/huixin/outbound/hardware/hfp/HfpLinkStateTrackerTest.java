@@ -85,4 +85,32 @@ public class HfpLinkStateTrackerTest {
                 "runtime HFP AT sent: ATD10086;");
         Assert.assertNull(HfpLinkStateTracker.checkAtDispatchError(Arrays.asList(outbound, sentStatus)));
     }
+
+    @Test
+    public void stageReadyDoesNotOpenScoAndActiveScoSurvivesRfcommTransient() {
+        // Stage.READY(12) 空闲态绝不能触发 scoLinkOpen=true
+        Assert.assertFalse(HfpLinkStateTracker.nextScoLinkOpen(
+                false, HfpNativeEvent.Stage.READY, "HFP call state idle"));
+
+        boolean scoOpen = HfpLinkStateTracker.nextScoLinkOpen(
+                false, HfpNativeEvent.Stage.SCO_ACTIVE, "SCO audio link active handle=385");
+        Assert.assertTrue(scoOpen);
+
+        // 通话期间出现 call indicator stream active (STAGE_READY=12) 应继续保持 SCO 开启
+        Assert.assertTrue(HfpLinkStateTracker.nextScoLinkOpen(
+                scoOpen, HfpNativeEvent.Stage.READY, "call indicator stream active"));
+
+        // SCO 断开后立即关闭 scoLinkOpen
+        Assert.assertFalse(HfpLinkStateTracker.nextScoLinkOpen(
+                scoOpen, HfpNativeEvent.Stage.HFP_SLC, "SCO disconnected handle=385 reason=19"));
+
+        // SCO 活跃期间的 RFCOMM 瞬态波动不能把 hfpConnected 拉成 false
+        HfpLinkStateTracker tracker = new HfpLinkStateTracker();
+        tracker.onNativeStatus(HfpNativeEvent.Stage.HFP_SLC, "HFP service level connection established");
+        HfpLinkStateTracker.Snapshot duringScoDrop = tracker.onNativeStatus(
+                HfpNativeEvent.Stage.SCO_ACTIVE,
+                "RFCOMM control channel dropped during call: schedule reopen");
+        Assert.assertTrue(duringScoDrop.hfpConnected);
+        Assert.assertEquals(HfpNativeEvent.Stage.SCO_ACTIVE, duringScoDrop.stage);
+    }
 }

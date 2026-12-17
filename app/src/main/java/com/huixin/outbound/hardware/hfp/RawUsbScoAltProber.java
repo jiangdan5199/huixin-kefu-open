@@ -165,6 +165,28 @@ final class RawUsbScoAltProber {
         return true;
     }
 
+    /** 重新下发 alt0 → currentAlt 并重启原生 SCO 传输，恢复挂死在空帧上的等时通道。 */
+    boolean reapplyCurrentScoAltLocked(String reason) {
+        if (transport.transportMode != TransportMode.RAW_USB || transport.rawProtocol != RawUsbProtocol.USB_HCI) {
+            return false;
+        }
+        UsbDevice device = transport.currentDevice;
+        UsbDeviceConnection connection = transport.currentConnection;
+        UsbInterface currentScoInterface = transport.rawScoInterface;
+        if (device == null || connection == null || currentScoInterface == null) {
+            return false;
+        }
+        int scoInterfaceId = currentScoInterface.getId();
+        int currentAlt = currentScoInterface.getAlternateSetting();
+        if (applyScoAltSetting(connection, device, scoInterfaceId, currentAlt)) {
+            transport.writer.clearScoIsoFailureState();
+            transport.reader.clearScoPending();
+            Logger.w(TAG, "SCO alt reapplied iface=" + scoInterfaceId + " alt=" + currentAlt + " reason=" + reason);
+            return true;
+        }
+        return false;
+    }
+
     /** 写失败时轮换到探测顺序里的下一个 alt；成功返回新 alt，无候选返回 null。 */
     @Nullable
     Integer probeNextScoAltLocked(String reason) {

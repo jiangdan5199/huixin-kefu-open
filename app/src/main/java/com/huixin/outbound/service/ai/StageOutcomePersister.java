@@ -19,6 +19,19 @@ final class StageOutcomePersister {
     private StageOutcomePersister() {
     }
 
+    static void dispatchHangupOutcome(Context appContext, AiRuntimeConfig aiConfig, String reason,
+                                      long customerId, String customerName, String phone,
+                                      String callbackTimeText, StageIntentOrchestrator.Callback callback) {
+        if ("CALLBACK".equals(reason)) {
+            recordCallbackReminder(appContext, aiConfig, customerId, customerName, phone, callbackTimeText, callback);
+        } else if ("REJECT".equals(reason)) {
+            markCustomerGrade(appContext, aiConfig, customerId, "D", callback);
+        }
+        if (callback != null) {
+            callback.onHangupAfterSpeech(reason);
+        }
+    }
+
     static void recordCallbackReminder(Context appContext, AiRuntimeConfig aiConfig,
                                        long customerId, String customerName, String phone,
                                        String callbackTimeText, StageIntentOrchestrator.Callback callback) {

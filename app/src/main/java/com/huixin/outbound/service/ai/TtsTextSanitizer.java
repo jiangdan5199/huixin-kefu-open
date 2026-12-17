@@ -57,6 +57,27 @@ public final class TtsTextSanitizer {
     private TtsTextSanitizer() {
     }
 
+    static int indexOfSentenceEnd(CharSequence text) {
+        for (int i = 0; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (ch == '。' || ch == '！' || ch == '？' || ch == '!' || ch == '?' || ch == '；' || ch == ';') {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    static int lastCommaBefore(CharSequence text, int limit) {
+        int end = Math.min(limit, text.length() - 1);
+        for (int i = end; i >= 8; i--) {
+            char ch = text.charAt(i);
+            if (ch == '，' || ch == ',' || ch == '、') {
+                return i;
+            }
+        }
+        return -1;
+    }
+
     /** 清洗整段文本。 */
     public static String sanitize(String raw) {
         if (raw == null || raw.isEmpty()) {

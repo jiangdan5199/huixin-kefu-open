@@ -90,7 +90,7 @@ public final class SecurePrefsManager {
     private static final String DEFAULT_TTS_MODEL = "qwen-audio-3.1-tts-flash";
     private static final int DEFAULT_TTS_SAMPLE_RATE = 8000;
     private static final String DEFAULT_TTS_VOICE = "longanhuan_v3.1";
-    private static final float DEFAULT_LLM_TEMPERATURE = 0.40f;
+    private static final float DEFAULT_LLM_TEMPERATURE = 0.65f;
     private static final int DEFAULT_LLM_MAX_TOKENS = 120;
     private static final String DEFAULT_LOCAL_NAME = "HuixinKefu";
     private static final int DEFAULT_DAILY_CALL_LIMIT = 200;
@@ -100,12 +100,12 @@ public final class SecurePrefsManager {
     private static final int DEFAULT_MAX_RETRY = 1;
     private static final int DEFAULT_DIALOG_HISTORY_ROUNDS = 6;
     private static final int DEFAULT_MAX_TURNS_PER_STAGE = 5;
-    private static final int DEFAULT_ASR_SILENCE_HIGH_MS = 500;
-    private static final int DEFAULT_ASR_SILENCE_MID_MS = 700;
-    private static final int DEFAULT_ASR_SILENCE_LOW_MS = 900;
+    private static final int DEFAULT_ASR_SILENCE_HIGH_MS = 650;
+    private static final int DEFAULT_ASR_SILENCE_MID_MS = 950;
+    private static final int DEFAULT_ASR_SILENCE_LOW_MS = 1200;
     /** 0 表示不限制，单通时长完全由模型决定何时结束。 */
     private static final int DEFAULT_MAX_CALL_DURATION_SEC = 0;
-    private static final int DEFAULT_SILENCE_CHECK_SEC = 20;
+    private static final int DEFAULT_SILENCE_CHECK_SEC = 8;
 
     private static final AtomicBoolean FALLBACK_LOGGED = new AtomicBoolean(false);
 

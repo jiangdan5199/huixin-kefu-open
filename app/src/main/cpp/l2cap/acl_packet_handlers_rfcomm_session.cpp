@@ -103,6 +103,7 @@ void HfpStackEngine::handleRfcommDiscFrame(
         "RFCOMM DISC -> UA"
     );
 
+    const int postStage = (scoActive_ && scoHandle_ != 0) ? STAGE_SCO_ACTIVE : STAGE_L2CAP_CONNECTED;
     if (dlci == targetDlci) {
         rfcommDlciEstablished_ = false;
         slcPhase_ = 0;
@@ -112,12 +113,15 @@ void HfpStackEngine::handleRfcommDiscFrame(
         rfcommMscSent_ = false;
         rfcommMscExchanged_ = false;
         rfcommReconnectPending_ = false;
-        stage_ = STAGE_L2CAP_CONNECTED;
+        stage_ = postStage;
         asciiControlBuffer_.clear();
-        emitStatus(out, STAGE_L2CAP_CONNECTED, "RFCOMM channel disconnected");
+        emitStatus(out, postStage, "RFCOMM channel disconnected");
 
-        if (aclHandle_ != 0 && hasTargetAddress_ && (callActive_ || callSetupActive_ || localAnswerPending_)) {
-            emitStatus(out, STAGE_L2CAP_CONNECTED, "RFCOMM DLCI dropped during call: reopen RFCOMM session");
+        if (aclHandle_ != 0 && hasTargetAddress_
+                && (callActive_ || callSetupActive_ || localAnswerPending_)
+                && rfcommDisconnReopenCount_ < 4) {
+            rfcommDisconnReopenCount_++;
+            emitStatus(out, postStage, "RFCOMM DLCI dropped during call: reopen RFCOMM session");
             auto reopen = queueRfcommSabm();
             out.insert(out.end(), reopen.begin(), reopen.end());
             if (!reopen.empty()) {
@@ -134,12 +138,15 @@ void HfpStackEngine::handleRfcommDiscFrame(
         rfcommDlciEstablished_ = false;
         slcPhase_ = 0;
         rfcommReconnectPending_ = false;
-        stage_ = STAGE_L2CAP_CONNECTED;
+        stage_ = postStage;
         asciiControlBuffer_.clear();
-        emitStatus(out, STAGE_L2CAP_CONNECTED, "RFCOMM multiplexer disconnected");
+        emitStatus(out, postStage, "RFCOMM multiplexer disconnected");
 
-        if (aclHandle_ != 0 && hasTargetAddress_ && (callActive_ || callSetupActive_ || localAnswerPending_)) {
-            emitStatus(out, STAGE_L2CAP_CONNECTED, "RFCOMM mux dropped during call: reopen RFCOMM session");
+        if (aclHandle_ != 0 && hasTargetAddress_
+                && (callActive_ || callSetupActive_ || localAnswerPending_)
+                && rfcommDisconnReopenCount_ < 4) {
+            rfcommDisconnReopenCount_++;
+            emitStatus(out, postStage, "RFCOMM mux dropped during call: reopen RFCOMM session");
             auto reopen = queueRfcommSabm();
             out.insert(out.end(), reopen.begin(), reopen.end());
             if (!reopen.empty()) {

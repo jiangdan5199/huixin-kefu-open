@@ -95,13 +95,15 @@ public final class CallController {
                         AgentRepository.get(appContext).loadById(agentId, new RepositoryCallback<com.huixin.outbound.data.db.entity.AgentEntity>() {
                             @Override
                             public void onSuccess(com.huixin.outbound.data.db.entity.AgentEntity agent) {
+                                // 先让 CallSessionManager 进入 callActive 态再发布 CallSession，避免后台 20ms HFP tick 误清理刚发起的拨号快照
+                                CallSessionManager.get().prepareCall(
+                                        agent, agentId, customerId, customerName, phone);
+                                CallSessionManager.get().setActiveCallIds(
+                                        handle.recordId, handle.attemptId, customerId, customerName, phone);
                                 CallSession.get().begin(handle.recordId, handle.attemptId, agentId,
                                         agent == null ? "" : agent.shortName,
                                         agent == null ? "" : agent.avatarUri,
                                         customerId, customerName, phone, stageTotal);
-                                // 无论手动拨号还是批量任务，都必须初始化 AI 引擎、编排器与录音
-                                CallSessionManager.get().prepareCall(
-                                        agent, agentId, customerId, customerName, phone);
                                 OutboundCallService.start(appContext);
                                 startHardwareDial(phone, callback);
                             }
@@ -109,9 +111,11 @@ public final class CallController {
                             @Override
                             public void onError(Throwable error) {
                                 Logger.e(TAG, "load agent failed", error);
+                                CallSessionManager.get().prepareCall(agentId, customerId, customerName, phone);
+                                CallSessionManager.get().setActiveCallIds(
+                                        handle.recordId, handle.attemptId, customerId, customerName, phone);
                                 CallSession.get().begin(handle.recordId, handle.attemptId, agentId, "", "",
                                         customerId, customerName, phone, stageTotal);
-                                CallSessionManager.get().prepareCall(agentId, customerId, customerName, phone);
                                 OutboundCallService.start(appContext);
                                 startHardwareDial(phone, callback);
                             }

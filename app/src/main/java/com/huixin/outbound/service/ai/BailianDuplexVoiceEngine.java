@@ -24,11 +24,11 @@ public class BailianDuplexVoiceEngine {
     private static final String FILLER_ASSET = "prompts/filler_lines.txt";
     private static final String BACKCHANNEL_ASSET = "prompts/backchannel_words.txt";
     /** 软打断决策窗口（毫秒）：VAD 触发后等 ASR 文本再决定是否真打断。 */
-    private static final long WINDOW_HIGH_MS = 250L;
-    private static final long WINDOW_MID_MS = 450L;
-    private static final long WINDOW_LOW_MS = 800L;
+    private static final long WINDOW_HIGH_MS = 350L;
+    private static final long WINDOW_MID_MS = 1000L;
+    private static final long WINDOW_LOW_MS = 1200L;
     /** 判定为实质内容的最小字数（不含标点）。 */
-    private static final int SUBSTANTIVE_MIN_CHARS = 4;
+    private static final int SUBSTANTIVE_MIN_CHARS = 3;
     /** 附和词豁免后的冷却时间：连续附和不再反复开窗。 */
     private static final long BACKCHANNEL_COOLDOWN_MS = 1200L;
 
@@ -38,9 +38,14 @@ public class BailianDuplexVoiceEngine {
 
         void onAsrPartial(String text);
 
+        /** AI 播报期间收到客户纯附和词：仅记入转写而不打断或新开回复。 */
+        default void onAsrBackchannelWhileSpeaking(String text) {
+        }
+
         /** 客户完整语句。 */
         void onAsrFinal(String text, long beginMs, long endMs);
-
+        /** 思考未出声期间客户继续说话，静默收回上一条未播草稿以便合并续说。 */
+        default void onThinkingYieldRequested() {}
         /** AI 一句完整回复（用于转写与字幕）。 */
         void onAiSentence(String sentence);
 
@@ -49,7 +54,7 @@ public class BailianDuplexVoiceEngine {
 
         void onAiRoundFinished();
 
-        void onBargeIn();
+        void onBargeIn(BargeInSpeechTracker.InterruptedSpeech speech);
 
         void onError(String message);
 
@@ -70,9 +75,13 @@ public class BailianDuplexVoiceEngine {
         }
     }
 
-    /** 音频层提供的打断清理能力（AudioTrack.pause + flush）。 */
+    /** 音频层提供的打断清理与实时播报/环境音能力。 */
     public interface AudioFlushControl {
         void flushAiPlayback();
+        default void resetAiRoundPlayback() {}
+        default boolean isAiPlaybackActive() { return false; }
+        default long getPlayedAiMs() { return 0L; }
+        default void configureAmbientAudio(String bgAudio, int bgVolume) {}
     }
 
     /** 一轮回复回调。 */
@@ -108,6 +117,9 @@ public class BailianDuplexVoiceEngine {
     private volatile boolean ungroundedTripped;
     private volatile String guardedFallbackReply = "";
     private final List<String> gatedSentences = new ArrayList<>();
+    private final BargeInSpeechTracker speechTracker = new BargeInSpeechTracker();
+    private final TurnCoalescer turnCoalescer = new TurnCoalescer();
+    private volatile String currentRoundFullReply = "";
     private volatile long asrStartedAtMs;
     private volatile long requestStartedAtMs;
     private volatile long asrFirstResultMs;
@@ -119,6 +131,8 @@ public class BailianDuplexVoiceEngine {
     private volatile boolean requireTextConfirm;
     private volatile boolean bargeInPending;
     private volatile long bargeInCooldownUntilMs;
+    private volatile long lastBackchannelExemptedAtMs;
+    private volatile long lastTimeoutBargeInAtMs;
     private volatile boolean fillerEnabled = true;
     private int fillerIndex;
 
@@ -143,8 +157,10 @@ public class BailianDuplexVoiceEngine {
             return;
         }
         Logger.i(TAG, "barge-in window timeout, no asr text -> barge in");
+        lastTimeoutBargeInAtMs = System.currentTimeMillis();
         bargeIn();
     };
+    private final Runnable dispatchTurnRunnable = this::dispatchPendingTurn;
 
     public BailianDuplexVoiceEngine(android.content.Context context, BailianConfig config, Listener listener) {
         this.config = config;
@@ -155,45 +171,12 @@ public class BailianDuplexVoiceEngine {
         this.llmClient = new BailianLlmClient(config, httpClient);
         this.ttsClient = new BailianTtsClient(config, httpClient, new TtsListener());
         this.fillerEnabled = com.huixin.outbound.data.prefs.SecurePrefsManager.get(context).isFillerEnabled();
-        loadFillerLines(context);
-        loadBackchannels(context);
-    }
-
-    /** 从 assets/prompts/filler_lines.txt 读取垫场话术，避免在代码中硬编码话术。 */
-    private void loadFillerLines(android.content.Context context) {
-        try (java.io.InputStream in = context.getApplicationContext().getAssets().open(FILLER_ASSET);
-             java.io.BufferedReader reader = new java.io.BufferedReader(
-                     new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                String text = line.trim();
-                if (!text.isEmpty() && !text.startsWith("#")) {
-                    fillerLines.add(text);
-                }
-            }
-            Logger.i(TAG, "filler lines loaded: " + fillerLines.size());
-        } catch (Exception error) {
-            Logger.w(TAG, "load filler lines failed, filler disabled", error);
-        }
-    }
-
-    /** 从 assets/prompts/backchannel_words.txt 读取附和词表，用于软打断豁免。 */
-    private void loadBackchannels(android.content.Context context) {
-        try (java.io.InputStream in = context.getApplicationContext().getAssets().open(BACKCHANNEL_ASSET);
-             java.io.BufferedReader reader = new java.io.BufferedReader(
-                     new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                String text = line.trim();
-                if (!text.isEmpty() && !text.startsWith("#")) {
-                    backchannels.add(text);
-                }
-            }
-            backchannels.sort((left, right) -> right.length() - left.length());
-            Logger.i(TAG, "backchannel words loaded: " + backchannels.size());
-        } catch (Exception error) {
-            Logger.w(TAG, "load backchannel words failed, soft barge-in falls back to hard barge-in", error);
-        }
+        fillerLines.addAll(BargeInSpeechTracker.loadPromptLines(
+                context, FILLER_ASSET, TAG, "load filler lines failed, filler disabled"));
+        backchannels.addAll(BargeInSpeechTracker.loadPromptLines(
+                context, BACKCHANNEL_ASSET, TAG, "load backchannel words failed"));
+        backchannels.sort((left, right) -> right.length() - left.length());
+        Logger.i(TAG, "loaded filler=" + fillerLines.size() + " backchannels=" + backchannels.size());
     }
 
     public void setAudioFlushControl(AudioFlushControl control) {
@@ -211,6 +194,10 @@ public class BailianDuplexVoiceEngine {
         setAsrSentenceSilenceMs(
                 com.huixin.outbound.data.prefs.SecurePrefsManager.get(context)
                         .getAsrSentenceSilenceMs(agent.interruptLevel));
+        AudioFlushControl control = audioFlushControl;
+        if (control != null) {
+            control.configureAmbientAudio(agent.bgAudio, agent.bgVolume);
+        }
     }
 
     /** 绑定智能体人设音色与方言韵律指令，避免 TTS 使用僵硬静态全局参数。 */
@@ -255,17 +242,34 @@ public class BailianDuplexVoiceEngine {
 
     public void stop() {
         started = false;
+        mainHandler.removeCallbacks(dispatchTurnRunnable);
+        turnCoalescer.reset();
         cancelReply();
         asrClient.stop();
         ttsClient.close();
     }
 
-    public boolean isStarted() {
-        return started;
+    public boolean isStarted() { return started; }
+    public boolean hasPendingTurn() { return turnCoalescer.hasPending(); }
+
+    /** 闸门仍关闭且缓存有未播句子时返回 true，说明主回复还未放音。 */
+    public boolean hasBufferedGatedSpeech() {
+        synchronized (gatedSentences) { return !speechGateOpen && !gatedSentences.isEmpty(); }
     }
 
+    /** 合成或播报闸门是否仍在等待本轮语音结束（供挂断编排等待 TTS 完成）。 */
+    public boolean isSynthesisPending() {
+        return replyInFlight || ttsClient.isRoundActive() || hasBufferedGatedSpeech();
+    }
+
+    /** AI 当前是否在播报（含底层 SCO 队列仍在放音的尾音窗口，供 VAD 持续检测打断）。 */
     public boolean isSpeaking() {
-        return replyInFlight || ttsClient.isRoundActive();
+        return isSynthesisPending() || (audioFlushControl != null && audioFlushControl.isAiPlaybackActive());
+    }
+
+    private boolean hasAudibleAiPlayback() {
+        AudioFlushControl control = audioFlushControl;
+        return control != null && (control.isAiPlaybackActive() || control.getPlayedAiMs() > 80L);
     }
 
     /** 推送一帧下行音频（客户声音）。 */
@@ -312,46 +316,35 @@ public class BailianDuplexVoiceEngine {
         if (!bargeInPending) {
             return;
         }
-        String normalized = normalizeForBargeIn(text);
+        String normalized = BargeInSpeechTracker.normalizeForBargeIn(text);
         if (normalized.isEmpty()) {
             return;
         }
-        if (isBackchannel(normalized)) {
+        if (BargeInSpeechTracker.isBackchannel(backchannels, normalized)) {
             Logger.i(TAG, "barge-in exempted, backchannel: " + normalized);
+            lastBackchannelExemptedAtMs = System.currentTimeMillis();
             closeBargeInWindow(true);
             return;
         }
         if (sentenceEnd || normalized.length() >= SUBSTANTIVE_MIN_CHARS) {
             Logger.i(TAG, "barge-in confirmed by asr: " + normalized);
+            lastTimeoutBargeInAtMs = 0L;
             bargeIn();
         }
     }
 
-    private static String normalizeForBargeIn(String text) {
-        if (text == null) {
-            return "";
-        }
-        return text.replaceAll("[\\s，。！？、,.!?~～…·:：;；\"'“”‘’()（）\\[\\]【】]", "");
-    }
-
-    /** 逐段剥离附和词（最长优先），全部剥离完即视为无信息量的附和。 */
-    private boolean isBackchannel(String normalized) {
-        if (normalized.isEmpty() || backchannels.isEmpty()) {
+    /** 刚因超短声响超时打断且随后识别为纯附和词（如“嗯/哦”）时返回 true，供编排器自然续接本阶段问题。 */
+    public boolean consumeRecentTimeoutBackchannel(String text) {
+        long at = lastTimeoutBargeInAtMs;
+        if (at <= 0L || System.currentTimeMillis() - at > 2500L) {
             return false;
         }
-        String rest = normalized;
-        boolean removed = true;
-        while (removed && !rest.isEmpty()) {
-            removed = false;
-            for (String token : backchannels) {
-                if (!token.isEmpty() && rest.startsWith(token)) {
-                    rest = rest.substring(token.length());
-                    removed = true;
-                    break;
-                }
-            }
+        String norm = BargeInSpeechTracker.normalizeForBargeIn(text);
+        if (BargeInSpeechTracker.isBackchannel(backchannels, norm)) {
+            lastTimeoutBargeInAtMs = 0L;
+            return true;
         }
-        return rest.isEmpty();
+        return false;
     }
 
     public void setUngroundedFactGuard(boolean enabled) {
@@ -372,6 +365,8 @@ public class BailianDuplexVoiceEngine {
      */
     public void requestReply(List<BailianLlmClient.Message> messages, ReplyCallback callback) {
         cancelReply();
+        currentRoundFullReply = "";
+        speechTracker.resetRound();
         guardedFallbackReply = "";
         ungroundedTripped = false;
         activeReplyCallback = callback;
@@ -408,9 +403,12 @@ public class BailianDuplexVoiceEngine {
                         if (ungroundedTripped) {
                             return;
                         }
-                        replyInFlight = false;
                         mainHandler.removeCallbacks(fillerRunnable);
-                        closeTtsRound();
+                        currentRoundFullReply = fullText == null ? "" : fullText.trim();
+                        synchronized (gatedSentences) {
+                            replyInFlight = false;
+                            closeTtsRound();
+                        }
                         ReplyCallback cb = activeReplyCallback;
                         activeReplyCallback = null;
                         if (cb != null) {
@@ -423,9 +421,11 @@ public class BailianDuplexVoiceEngine {
                         if (ungroundedTripped) {
                             return;
                         }
-                        replyInFlight = false;
                         mainHandler.removeCallbacks(fillerRunnable);
-                        closeTtsRound();
+                        synchronized (gatedSentences) {
+                            replyInFlight = false;
+                            closeTtsRound();
+                        }
                         ReplyCallback cb = activeReplyCallback;
                         activeReplyCallback = null;
                         if (cb != null) {
@@ -440,72 +440,96 @@ public class BailianDuplexVoiceEngine {
 
     /** 取消当前回复与播报（打断 / 挂断）。 */
     public void cancelReply() {
-        replyInFlight = false;
         activeReplyCallback = null;
         mainHandler.removeCallbacks(fillerRunnable);
         closeBargeInWindow(false);
         BailianLlmClient.StreamHandle handle = currentLlmCall;
         currentLlmCall = null;
-        if (handle != null) {
-            handle.cancel();
-        }
-        ttsClient.cancelRound();
-        ttsRoundOpen = false;
-        synchronized (sentenceBuffer) {
-            sentenceBuffer.setLength(0);
-        }
+        if (handle != null) handle.cancel();
+        synchronized (sentenceBuffer) { sentenceBuffer.setLength(0); }
         synchronized (gatedSentences) {
+            replyInFlight = false;
+            ttsClient.cancelRound();
+            ttsRoundOpen = false;
             gatedSentences.clear();
         }
+        speechTracker.resetRound();
     }
 
     /** 意图拦截切换回复：取消当前 LLM/TTS 并清空已缓冲播放，但不触发“客户插话”事件。 */
     public void cancelAndFlushReply() {
+        currentRoundFullReply = "";
         cancelReply();
         AudioFlushControl control = audioFlushControl;
-        if (control != null) {
-            control.flushAiPlayback();
+        if (control != null) control.flushAiPlayback();
+    }
+
+    private void scheduleTurnDispatch(long delayMs) {
+        mainHandler.removeCallbacks(dispatchTurnRunnable);
+        mainHandler.postDelayed(dispatchTurnRunnable, Math.max(0L, delayMs));
+    }
+
+    private void dispatchPendingTurn() {
+        if (!started) return;
+        TurnCoalescer.CoalescedTurn turn = turnCoalescer.consumePendingForDispatch();
+        if (turn != null && listener != null) {
+            listener.onAsrFinal(turn.text, turn.beginMs, turn.endMs);
         }
     }
 
-    /** 触发打断：取消 LLM/TTS 并清空尚未播放的尾音。 */
+    private boolean tryYieldBeforeAudibleSpeech(String normalized) {
+        if (hasAudibleAiPlayback()) return false;
+        boolean aiThinkingUnplayed = replyInFlight || ttsRoundOpen
+                || hasBufferedGatedSpeech() || turnCoalescer.hasReclaimableDispatched();
+        if (!aiThinkingUnplayed || normalized == null || normalized.isEmpty()) return false;
+        boolean reclaimed = turnCoalescer.reclaimDispatchedForContinuation();
+        if (!reclaimed) return false;
+        cancelAndFlushReply();
+        speechGateOpen = true;
+        if (listener != null) listener.onThinkingYieldRequested();
+        Logger.i(TAG, "yield unplayed reply for continued speech: " + normalized);
+        return true;
+    }
+
+    /** 触发打断：快照已说出口内容后取消 LLM/TTS 并清空尚未播放的尾音。 */
     public void bargeIn() {
         Logger.i(TAG, "barge-in triggered");
-        cancelReply();
+        mainHandler.removeCallbacks(dispatchTurnRunnable);
+        turnCoalescer.reset();
+        StringBuilder pendingSb = new StringBuilder();
+        synchronized (gatedSentences) { for (String s : gatedSentences) pendingSb.append(s); }
+        synchronized (sentenceBuffer) { pendingSb.append(sentenceBuffer); }
         AudioFlushControl control = audioFlushControl;
-        if (control != null) {
-            control.flushAiPlayback();
-        }
-        if (listener != null) {
-            listener.onBargeIn();
-        }
+        long playedMs = control != null ? control.getPlayedAiMs() : 0L;
+        BargeInSpeechTracker.InterruptedSpeech interrupted = speechTracker.snapshotOnBargeIn(
+                playedMs, currentRoundFullReply, pendingSb.toString());
+        currentRoundFullReply = "";
+        cancelReply();
+        if (control != null) control.flushAiPlayback();
+        if (listener != null) listener.onBargeIn(interrupted);
     }
 
     // ---------------- 流式切句 ----------------
 
     private void consumeDelta(String delta) {
-        if (delta == null || delta.isEmpty()) {
-            return;
-        }
+        if (delta == null || delta.isEmpty()) return;
         List<String> toEmit = new ArrayList<>();
         synchronized (sentenceBuffer) {
             sentenceBuffer.append(delta);
             int index;
-            while ((index = indexOfSentenceEnd(sentenceBuffer)) >= 0) {
+            while ((index = TtsTextSanitizer.indexOfSentenceEnd(sentenceBuffer)) >= 0) {
                 toEmit.add(sentenceBuffer.substring(0, index + 1));
                 sentenceBuffer.delete(0, index + 1);
             }
             if (sentenceBuffer.length() > MAX_TAIL_CHARS) {
-                int cut = lastCommaBefore(sentenceBuffer, MAX_TAIL_CHARS);
+                int cut = TtsTextSanitizer.lastCommaBefore(sentenceBuffer, MAX_TAIL_CHARS);
                 if (cut > 0) {
                     toEmit.add(sentenceBuffer.substring(0, cut + 1));
                     sentenceBuffer.delete(0, cut + 1);
                 }
             }
         }
-        for (String sentence : toEmit) {
-            emitSentence(sentence);
-        }
+        for (String sentence : toEmit) emitSentence(sentence);
     }
 
     private void flushTail() {
@@ -516,9 +540,7 @@ public class BailianDuplexVoiceEngine {
                 sentenceBuffer.setLength(0);
             }
         }
-        if (tail != null) {
-            emitSentence(tail);
-        }
+        if (tail != null) emitSentence(tail);
     }
 
     private void emitSentence(String rawSentence) {
@@ -536,9 +558,11 @@ public class BailianDuplexVoiceEngine {
             if (listener != null) {
                 listener.onAiSentence(UngroundedReplyGuard.SAFE_FALLBACK);
             }
-            speechGateOpen = true;
-            appendToTtsInternal(UngroundedReplyGuard.SAFE_FALLBACK);
-            closeTtsRound();
+            synchronized (gatedSentences) {
+                speechGateOpen = true;
+                appendToTtsInternal(UngroundedReplyGuard.SAFE_FALLBACK);
+                closeTtsRound();
+            }
             if (cb != null) {
                 cb.onComplete(UngroundedReplyGuard.SAFE_FALLBACK);
             }
@@ -551,26 +575,34 @@ public class BailianDuplexVoiceEngine {
     }
 
     private void appendToTts(String sentence) {
-        if (!speechGateOpen) {
-            synchronized (gatedSentences) {
+        synchronized (gatedSentences) {
+            if (!speechGateOpen) {
                 gatedSentences.add(sentence);
+                return;
             }
-            return;
+            appendToTtsInternal(sentence);
         }
-        appendToTtsInternal(sentence);
     }
 
     private void appendToTtsInternal(String sentence) {
-        List<String> chunks = TtsTextSanitizer.splitForStreaming(sentence);
-        if (chunks.isEmpty()) {
-            return;
-        }
-        if (!ttsRoundOpen) {
-            ttsClient.beginRound();
-            ttsRoundOpen = true;
-        }
-        for (String chunk : chunks) {
-            ttsClient.appendChunk(chunk);
+        synchronized (gatedSentences) {
+            List<String> chunks = TtsTextSanitizer.splitForStreaming(sentence);
+            if (chunks.isEmpty()) {
+                return;
+            }
+            if (!ttsRoundOpen) {
+                speechTracker.resetRound();
+                AudioFlushControl control = audioFlushControl;
+                if (control != null) {
+                    control.resetAiRoundPlayback();
+                }
+                ttsClient.beginRound();
+                ttsRoundOpen = true;
+            }
+            for (String chunk : chunks) {
+                speechTracker.onTextSentToTts(chunk);
+                ttsClient.appendChunk(chunk);
+            }
         }
     }
 
@@ -581,49 +613,32 @@ public class BailianDuplexVoiceEngine {
      * 从而把分类耗时从首字延迟的关键路径上移除。
      */
     public void setSpeechGate(boolean open) {
-        if (open == speechGateOpen) {
-            return;
-        }
-        speechGateOpen = open;
-        if (!open) {
-            return;
-        }
-        List<String> pending;
         synchronized (gatedSentences) {
-            pending = new ArrayList<>(gatedSentences);
+            if (open == speechGateOpen) {
+                return;
+            }
+            speechGateOpen = open;
+            if (!open) {
+                return;
+            }
+            List<String> pending = new ArrayList<>(gatedSentences);
             gatedSentences.clear();
-        }
-        for (String sentence : pending) {
-            appendToTtsInternal(sentence);
+            for (String sentence : pending) {
+                appendToTtsInternal(sentence);
+            }
+            if (!replyInFlight) {
+                closeTtsRound();
+            }
         }
     }
 
     private void closeTtsRound() {
-        if (ttsRoundOpen) {
-            ttsClient.endRound();
-            ttsRoundOpen = false;
-        }
-    }
-
-    private static int indexOfSentenceEnd(CharSequence text) {
-        for (int i = 0; i < text.length(); i++) {
-            char ch = text.charAt(i);
-            if (ch == '。' || ch == '！' || ch == '？' || ch == '!' || ch == '?' || ch == '；' || ch == ';') {
-                return i;
+        synchronized (gatedSentences) {
+            if (ttsRoundOpen) {
+                ttsClient.endRound();
+                ttsRoundOpen = false;
             }
         }
-        return -1;
-    }
-
-    private static int lastCommaBefore(CharSequence text, int limit) {
-        int end = Math.min(limit, text.length() - 1);
-        for (int i = end; i >= 8; i--) {
-            char ch = text.charAt(i);
-            if (ch == '，' || ch == ',' || ch == '、') {
-                return i;
-            }
-        }
-        return -1;
     }
 
     private void publishMetrics() {
@@ -648,6 +663,17 @@ public class BailianDuplexVoiceEngine {
         @Override
         public void onPartial(String text) {
             markAsrFirstResult();
+            String norm = BargeInSpeechTracker.normalizeForBargeIn(text);
+            boolean backchannelWord = BargeInSpeechTracker.isBackchannel(backchannels, norm);
+            boolean aiAudible = hasAudibleAiPlayback();
+            if (!norm.isEmpty() && (!backchannelWord || !aiAudible)) {
+                if (turnCoalescer.hasPending()) {
+                    turnCoalescer.notePartialActivity();
+                    scheduleTurnDispatch(TurnCoalescer.PARTIAL_EXTEND_DELAY_MS);
+                } else if (tryYieldBeforeAudibleSpeech(norm)) {
+                    scheduleTurnDispatch(TurnCoalescer.PARTIAL_EXTEND_DELAY_MS);
+                }
+            }
             decideBargeIn(text, false);
             if (listener != null) {
                 listener.onAsrPartial(text);
@@ -657,10 +683,31 @@ public class BailianDuplexVoiceEngine {
         @Override
         public void onFinal(String text, long beginMs, long endMs) {
             markAsrFirstResult();
-            decideBargeIn(text, true);
-            if (listener != null) {
-                listener.onAsrFinal(text, beginMs, endMs);
+            String normalized = BargeInSpeechTracker.normalizeForBargeIn(text);
+            boolean pureBackchannel = BargeInSpeechTracker.isBackchannel(backchannels, normalized);
+            long sinceExemptMs = System.currentTimeMillis() - lastBackchannelExemptedAtMs;
+            if (pureBackchannel && (hasAudibleAiPlayback() || (sinceExemptMs >= 0L && sinceExemptMs < 2500L))) {
+                Logger.i(TAG, "ignore backchannel final while ai speaking: " + text);
+                closeBargeInWindow(true);
+                if (listener != null) listener.onAsrBackchannelWhileSpeaking(text);
+                return;
             }
+            boolean allowFinalBargeIn = interruptMs > 0
+                    && (!requireTextConfirm || normalized.length() >= SUBSTANTIVE_MIN_CHARS);
+            if ((replyInFlight || ttsRoundOpen || isSpeaking()) && !pureBackchannel) {
+                if (!hasAudibleAiPlayback()) {
+                    tryYieldBeforeAudibleSpeech(normalized);
+                } else if (bargeInPending) {
+                    decideBargeIn(text, true);
+                } else if (!normalized.isEmpty() && allowFinalBargeIn) {
+                    Logger.i(TAG, "barge-in triggered on final while ai playing: " + normalized);
+                    bargeIn();
+                }
+            } else {
+                decideBargeIn(text, true);
+            }
+            long delayMs = turnCoalescer.appendFinal(text, beginMs, endMs);
+            if (delayMs > 0L) scheduleTurnDispatch(delayMs);
         }
 
         private void markAsrFirstResult() {
@@ -685,47 +732,31 @@ public class BailianDuplexVoiceEngine {
 
     private final class TtsListener implements BailianTtsClient.Listener {
 
-        @Override
-        public void onRoundStarted(String taskId) {
-            Logger.i(TAG, "tts round started: " + taskId);
-        }
+        @Override public void onRoundStarted(String taskId) { Logger.i(TAG, "tts round started: " + taskId); }
 
         @Override
         public void onAudio(byte[] pcm) {
             audioReceived = true;
             mainHandler.removeCallbacks(fillerRunnable);
+            if (hasAudibleAiPlayback()) turnCoalescer.clearReclaimableDispatched();
+            if (pcm != null) speechTracker.onAudioReceived(pcm.length, config.getTtsSampleRate());
             if (ttsFirstAudioMs <= 0L && requestStartedAtMs > 0L) {
                 ttsFirstAudioMs = System.currentTimeMillis() - requestStartedAtMs;
                 publishMetrics();
             }
-            if (listener != null) {
-                listener.onAiAudio(pcm);
-            }
+            if (listener != null) listener.onAiAudio(pcm);
         }
 
-        @Override
-        public void onSentenceBegin(String text) {
-            // 句子边界事件仅用于日志与字幕对齐，转写以 onAiSentence 为准
-        }
-
-        @Override
-        public void onSentenceEnd(String text) {
-            // 同上
-        }
+        @Override public void onSentenceBegin(String text) {}
+        @Override public void onSentenceEnd(String text) {}
 
         @Override
         public void onRoundFinished() {
-            if (listener != null) {
-                listener.onAiRoundFinished();
-            }
+            speechTracker.onTtsFinished();
+            if (listener != null) listener.onAiRoundFinished();
         }
 
-        @Override
-        public void onError(String message) {
-            if (listener != null) {
-                listener.onError(message);
-            }
-        }
+        @Override public void onError(String message) { if (listener != null) listener.onError(message); }
     }
 
     /** 供编排层复用的 LLM 单次非流式调用（意图分类，不重连以免阻塞实时对话）。 */
@@ -736,35 +767,17 @@ public class BailianDuplexVoiceEngine {
 
     /** 一次性播报固定文本（开场白、垫场、礼貌收尾），统一走文本净化与字幕回调。 */
     public void speakFixed(String text) {
-        if (text == null || text.trim().isEmpty()) {
-            return;
-        }
-        synchronized (sentenceBuffer) {
-            sentenceBuffer.setLength(0);
-        }
+        if (text == null || text.trim().isEmpty()) return;
+        synchronized (sentenceBuffer) { sentenceBuffer.setLength(0); }
+        currentRoundFullReply = TtsTextSanitizer.sanitize(text);
+        speechTracker.resetRound();
         consumeDelta(text);
         flushTail();
         closeTtsRound();
     }
 
-    /** 当前配置是否可用。 */
-    public boolean isConfigured() {
-        return config.isConfigured();
-    }
-
-    /** 供测试与诊断使用：返回内部 ASR 客户端状态。 */
-    public boolean isAsrTaskStarted() {
-        return asrClient.isTaskStarted();
-    }
-
-    /** 结束 ASR 任务（挂断前调用，让服务端输出最后一句）。 */
-    public void finishAsrTask() {
-        asrClient.finishTask();
-    }
-
-    /** 释放资源。 */
-    public void release() {
-        stop();
-        mainHandler.removeCallbacksAndMessages(null);
-    }
+    public boolean isConfigured() { return config.isConfigured(); }
+    public boolean isAsrTaskStarted() { return asrClient.isTaskStarted(); }
+    public void finishAsrTask() { asrClient.finishTask(); }
+    public void release() { stop(); mainHandler.removeCallbacksAndMessages(null); }
 }

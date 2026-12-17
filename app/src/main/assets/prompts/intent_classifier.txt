@@ -15,16 +15,19 @@
 
 # 判定规则
 1. matched / intentId / actionType：只有客户明确表达某项全局意图时才返回 matched=true，不要凭猜测触发。
-2. actionType 为 END_CALL / CALLBACK_HANGUP / REJECT_HANGUP 代表「结束通话」，必须谨慎：只有客户明确表示不需要、要挂断、拒绝，或目标已全部达成且客户已道别时才返回。
+2. actionType 为 END_CALL / CALLBACK_HANGUP / REJECT_HANGUP 代表「结束通话」，必须谨慎：
+   - 仅当客户明确拒绝、明确无需求、约回拨、明确道别（如“再见/拜拜/先挂了/别打了/不要再联系/已经换别家/没有其他问题了”）或要求挂断时才返回。
+   - 若当前已是最后收尾/预约收口阶段，仅当【AI 上一句发言】已经发起收尾邀约/道别确认且客户明确同意完结（如“好的发我吧/行，就这样吧/不用了拜拜”）才返回 END_CALL；严禁因客户说“嗯/好的/还好吧/没有/先考虑下”误判为 END_CALL。
+   - 注意：如果客户说“暂时不需要/先不用/目前没打算”等礼貌婉拒，而【AI 上一句发言】仅是在做满意度回访或试探问需、尚未真正介绍出核心优惠/政策/方案利益点，也可判定 matched=true(REJECT_HANGUP) 或 ON_TOPIC，后续由编排器决定先保留一次亮明权益还是直接挂断；但对于“在开车/在开会/正忙”务必准确识别为 CALLBACK_HANGUP。
 3. 若输入是「客户已静默 N 秒，本通电话第 K 次静默探测」这类系统提示，请按探测次数阶梯决策：
    - 第 1 次：绝不结束通话，返回 matched=false。
    - 第 2 次：仅当客户此前已明确拒绝或无需求时返回 END_CALL，否则 matched=false。
    - 第 3 次及以后：始终无回应时返回 END_CALL 礼貌收尾。
 4. utteranceType 仅可为以下三选一：
-   - "ON_TOPIC"：客户正面回应当前问题、咨询业务细节、提出疑虑、或拒绝/约回拨。
-   - "SMALL_TALK"：客户并未拒绝沟通，但话题聊偏到闲聊、寒暄、天气、吃饭、工作琐事、玩笑或无关抱怨。
-   - "FILLER"：仅包含“嗯嗯/喂喂/听着呢/哦”等纯确认词，未携带任何业务或闲聊信息。
-5. advanceStage：仅当 utteranceType 为 "ON_TOPIC" 且客户发言确实已满足「进入下一阶段条件」时设为 true；若为 "SMALL_TALK"、"FILLER" 或静默探测，advanceStage 必须为 false！
+   - "ON_TOPIC"：客户对问题作出有信息量的正面回答（含短句回答如“还好吧/满意/没有/没问题/可以/方便/姓李/不需要/能便宜吗”）、开场后主动接茬打招呼（如“喂你好/你好/请讲/你说”）、咨询业务细节、拒绝或约回拨；以及在收尾/加微阶段确认同意的短答（如“好/行/对/对呀/可以/发我吧”）。
+   - "SMALL_TALK"：客户并未拒绝沟通，但话题聊偏到闲聊、天气、玩笑或与当前通话无关的吐槽/反问。
+   - "FILLER"：仅包含“嗯/嗯嗯/哦/啊”等纯语气词，既未携带业务信息，也没有正面回答上一句开放式提问（例如 AI 问“您贵姓/有什么问题”，客户只含糊回“嗯”）。注意：若 AI 刚问“现在方便吗/对吗/就是这个手机号吧”或进入收尾确认，客户回“好/行/对/对呀/方便/可以”，算 "ON_TOPIC"！
+5. advanceStage：当 utteranceType 为 "ON_TOPIC" 且客户发言已满足「进入下一阶段条件」时（例如体验阶段客户已说出满意度“还好吧”或回答“没有问题”、身份阶段已同意沟通/报出称呼），必须设为 true 果断推进，不要死卡在同一阶段；若为 "SMALL_TALK"、"FILLER" 或静默探测，advanceStage 必须为 false！
 6. extractedCallbackTime 仅在 actionType 为 CALLBACK_HANGUP 时填写口述时间，其余填 null；confidence（0~1）低于 0.6 时 matched 设为 false。
 
 输出格式：
@@ -34,6 +37,6 @@
   "actionType": "NONE",
   "extractedCallbackTime": null,
   "confidence": 0.90,
-  "utteranceType": "SMALL_TALK",
-  "advanceStage": false
+  "utteranceType": "ON_TOPIC",
+  "advanceStage": true
 }

@@ -3,6 +3,8 @@ package com.huixin.outbound.service.call;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 
+import com.huixin.outbound.util.Logger;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -171,6 +173,7 @@ public final class CallSession {
             metricsLiveData.postValue(new long[]{0L, 0L, 0L});
             snapshotLiveData.postValue(latestSnapshot);
         }
+        Logger.i("CallSession", "session begin record=" + recordId + " attempt=" + attemptId);
     }
 
     public void updateState(int state, String statusText) {
@@ -275,15 +278,39 @@ public final class CallSession {
         }
     }
 
+    /** 思考期让渡时回滚尚未向客户出声的 AI 草稿与刚提交的客户末句，便于与续说合并。 */
+    public void rollbackUnplayedCustomerTurn() {
+        synchronized (lock) {
+            if (!latestSnapshot.isActive() || transcript.isEmpty()) {
+                return;
+            }
+            int idx = transcript.size() - 1;
+            while (idx >= 0 && TranscriptLine.ROLE_AI.equals(transcript.get(idx).role)) {
+                transcript.remove(idx);
+                idx--;
+            }
+            if (idx >= 0 && TranscriptLine.ROLE_CUSTOMER.equals(transcript.get(idx).role)) {
+                transcript.remove(idx);
+            }
+            transcriptLiveData.postValue(Collections.unmodifiableList(new ArrayList<>(transcript)));
+        }
+    }
+
     /** 通话结束：清空会话，UI 收到 IDLE 后隐藏迷你条。 */
     public void end() {
+        final Snapshot prev;
         synchronized (lock) {
+            prev = latestSnapshot;
             sessionSeq++;
             transcript.clear();
             latestSnapshot = Snapshot.idle();
             transcriptLiveData.postValue(Collections.emptyList());
             metricsLiveData.postValue(new long[]{0L, 0L, 0L});
             snapshotLiveData.postValue(latestSnapshot);
+        }
+        if (prev.isActive()) {
+            Logger.i("CallSession", "session end prevRecord=" + prev.recordId
+                    + " prevAttempt=" + prev.attemptId + " state=" + prev.state);
         }
     }
 }

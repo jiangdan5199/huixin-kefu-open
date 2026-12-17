@@ -3,16 +3,11 @@ package com.huixin.outbound.service.call;
 import android.content.Context;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbDeviceConnection;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.VibrationEffect;
-import android.os.Vibrator;
 
 import com.huixin.outbound.data.db.entity.AgentEntity;
 import com.huixin.outbound.data.prefs.SecurePrefsManager;
-import com.huixin.outbound.data.repository.CallRepository;
-import com.huixin.outbound.data.repository.RepositoryCallback;
 import com.huixin.outbound.hardware.hfp.HfpBridgeController;
 import com.huixin.outbound.hardware.hfp.HfpNativeEvent;
 import com.huixin.outbound.hardware.hfp.PcmResampler;
@@ -21,7 +16,7 @@ import com.huixin.outbound.hardware.hfp.ScoAudioRouter;
 import com.huixin.outbound.hardware.hfp.UsbBtDongleManager;
 import com.huixin.outbound.service.ai.BailianConfig;
 import com.huixin.outbound.service.ai.BailianDuplexVoiceEngine;
-import com.huixin.outbound.service.ai.PostCallIntentAnalyzer;
+import com.huixin.outbound.service.ai.BargeInSpeechTracker;
 import com.huixin.outbound.service.ai.StageIntentOrchestrator;
 import com.huixin.outbound.service.ai.WhisperQueue;
 import com.huixin.outbound.util.AppExecutors;
@@ -88,6 +83,12 @@ public class CallSessionManager {
     /** 本通电话已做的静默探测次数（客户一开口即归零）。 */
     private volatile int silenceProbeCount;
     private volatile long lastSilenceCheckAtMs;
+    private volatile long lastTranscriptMs;
+    private volatile long activeRecordId;
+    private volatile long activeAttemptId;
+    private volatile long activeCustomerId;
+    private volatile String activeCustomerName = "";
+    private volatile String activePhone = "";
     private volatile boolean callActive;
     private volatile boolean tickRunning;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -162,7 +163,7 @@ public class CallSessionManager {
             return;
         }
         BailianDuplexVoiceEngine engine = voiceEngine;
-        if (engine != null && engine.isSpeaking()) {
+        if (engine != null && (engine.isSpeaking() || engine.hasPendingTurn())) {
             lastCustomerSpeechAtMs = now;
             return;
         }
@@ -321,7 +322,14 @@ public class CallSessionManager {
         CallEventParser.Outcome outcome = CallEventParser.parse(state, callActive, connectedAtMs > 0L);
         switch (outcome.type) {
             case IDLE_CLEANUP_SESSION:
-                if (CallSession.get().current().isActive()) {
+                synchronized (lock) {
+                    if (callActive) {
+                        break;
+                    }
+                }
+                CallSession.Snapshot curSnap = CallSession.get().current();
+                if (curSnap.isActive() && (curSnap.state != CallSession.STATE_DIALING
+                        || System.currentTimeMillis() - curSnap.startedAtMs > 2000L)) {
                     CallSession.get().end();
                 }
                 break;
@@ -367,6 +375,17 @@ public class CallSessionManager {
 
     // ---------------- 通话生命周期 ----------------
 
+    /** 绑定本通数据库主记录与明细 ID，避免会话状态被意外清空时回填丢失。 */
+    public void setActiveCallIds(long recordId, long attemptId, long customerId, String customerName, String phone) {
+        synchronized (lock) {
+            this.activeRecordId = recordId;
+            this.activeAttemptId = attemptId;
+            this.activeCustomerId = customerId;
+            this.activeCustomerName = customerName == null ? "" : customerName;
+            this.activePhone = phone == null ? "" : phone;
+        }
+    }
+
     /** 发起通话后的会话准备（录音、AI 引擎与编排器）。同一通电话内幂等。 */
     public void prepareCall(long agentId, long customerId, String customerName, String phone) {
         prepareCall(null, agentId, customerId, customerName, phone);
@@ -385,6 +404,12 @@ public class CallSessionManager {
             lastCustomerSpeechAtMs = System.currentTimeMillis();
             lastSilenceCheckAtMs = 0L;
             silenceProbeCount = 0;
+            lastTranscriptMs = 0L;
+            activeRecordId = 0L;
+            activeAttemptId = 0L;
+            activeCustomerId = customerId;
+            activeCustomerName = customerName == null ? "" : customerName;
+            activePhone = phone == null ? "" : phone;
         }
         mainHandler.removeCallbacksAndMessages(null);
         BailianConfig config = BailianConfig.from(prefs);
@@ -395,6 +420,7 @@ public class CallSessionManager {
         voiceEngine = new BailianDuplexVoiceEngine(appContext, config, new EngineListener());
         if (agent != null) {
             voiceEngine.configureForAgent(appContext, agent);
+            audioRouter.configureAmbientAudio(agent.bgAudio, agent.bgVolume);
         }
         voiceEngine.setAudioFlushControl(audioRouter);
         audioRouter.setAsrSampleRate(config.getAsrSampleRate());
@@ -412,8 +438,13 @@ public class CallSessionManager {
             if (connectedAtMs > 0L) {
                 return;
             }
-            connectedAtMs = System.currentTimeMillis();
+            long now = System.currentTimeMillis();
+            connectedAtMs = now;
             dialStartedAtMs = 0L;
+            lastCustomerSpeechAtMs = now;
+            lastSilenceCheckAtMs = now;
+            silenceProbeCount = 0;
+            lastTranscriptMs = 0L;
         }
         Logger.i(TAG, "call connected, start audio + ai");
         CallSession.get().updateState(CallSession.STATE_CONNECTED, "已接通");
@@ -470,35 +501,25 @@ public class CallSessionManager {
         lastCallDurationSec = durationSec;
 
         List<TranscriptLine> lines = CallSession.get().transcript();
-        String transcriptJson = PostCallIntentAnalyzer.buildTranscriptJson(lines);
-        String transcriptText = PostCallIntentAnalyzer.buildTranscriptText(lines);
-
         CallSession.Snapshot snapshot = CallSession.get().current();
-        long recordId = snapshot.recordId;
-        long attemptId = snapshot.attemptId;
+        long recordId = snapshot.recordId > 0L ? snapshot.recordId : activeRecordId;
+        long attemptId = snapshot.attemptId > 0L ? snapshot.attemptId : activeAttemptId;
+        long customerId = snapshot.customerId > 0L ? snapshot.customerId : activeCustomerId;
+        String customerName = !snapshot.customerName.isEmpty() ? snapshot.customerName : activeCustomerName;
+        String phone = !snapshot.phone.isEmpty() ? snapshot.phone : activePhone;
+        if (snapshot.attemptId <= 0L && attemptId > 0L) {
+            Logger.w(TAG, "CallSession snapshot cleared early, fallback to active ids record="
+                    + recordId + " attempt=" + attemptId);
+        }
+        activeRecordId = 0L;
+        activeAttemptId = 0L;
         boolean wasConnected = connectedAtMs > 0L;
         final BailianDuplexVoiceEngine engineForAnalysis = voiceEngine;
 
         stopAudioAndEngine();
-
-        CallRepository.get(appContext).finishAttempt(recordId, attemptId, wasConnected, durationSec,
-                recordingPath, missReason == null ? "" : missReason, transcriptJson,
-                new RepositoryCallback<Boolean>() {
-                    @Override
-                    public void onSuccess(Boolean result) {
-                        CallPostProcessor.runPostAnalysis(appContext, prefs, engineForAnalysis,
-                                recordId, attemptId, snapshot.customerId, snapshot.customerName,
-                                snapshot.phone, transcriptText, wasConnected);
-                    }
-
-                    @Override
-                    public void onError(Throwable error) {
-                        Logger.e(TAG, "finish attempt failed", error);
-                    }
-                });
-
+        CallPostProcessor.finishCall(appContext, prefs, engineForAnalysis, recordId, attemptId,
+                customerId, customerName, phone, wasConnected, durationSec, recordingPath, missReason, lines);
         CallSession.get().end();
-        CallPostProcessor.touchCustomerLastCall(appContext, snapshot.customerId);
         if (listener != null) {
             listener.onCallEnded(recordId, attemptId);
         }
@@ -552,6 +573,18 @@ public class CallSessionManager {
         }
 
         @Override
+        public void onAsrBackchannelWhileSpeaking(String text) {
+            if (!callActive) {
+                return;
+            }
+            lastCustomerSpeechAtMs = System.currentTimeMillis();
+            silenceProbeCount = 0;
+            CallSession.get().updateSpeaking(voiceEngine != null && voiceEngine.isSpeaking(), false);
+            CallSession.get().appendTranscript(new TranscriptLine(
+                    TranscriptLine.ROLE_CUSTOMER, text, relativeMs(0L), TranscriptLine.MARKER_NONE));
+        }
+
+        @Override
         public void onAsrFinal(String text, long beginMs, long endMs) {
             if (!callActive) {
                 return;
@@ -565,6 +598,15 @@ public class CallSessionManager {
             if (current != null) {
                 current.onCustomerSentence(text);
             }
+        }
+
+        @Override
+        public void onThinkingYieldRequested() {
+            if (!callActive) return;
+            StageIntentOrchestrator current = orchestrator;
+            if (current != null) current.onThinkingYield();
+            CallSession.get().rollbackUnplayedCustomerTurn();
+            CallSession.get().updateSpeaking(false, true);
         }
 
         @Override
@@ -599,9 +641,16 @@ public class CallSessionManager {
         }
 
         @Override
-        public void onBargeIn() {
+        public void onBargeIn(BargeInSpeechTracker.InterruptedSpeech speech) {
             if (!callActive) {
                 return;
+            }
+            lastCustomerSpeechAtMs = System.currentTimeMillis();
+            silenceProbeCount = 0;
+            mainHandler.removeCallbacksAndMessages(null);
+            StageIntentOrchestrator current = orchestrator;
+            if (current != null) {
+                current.onBargeIn(speech);
             }
             CallSession.get().updateSpeaking(false, true);
             CallSession.get().appendTranscript(new TranscriptLine(
@@ -645,7 +694,7 @@ public class CallSessionManager {
             if (!callActive) {
                 return;
             }
-            long delayMs = Math.max(150L, Math.min(2500L, audioRouter.pendingUplinkMs() + 180L));
+            long delayMs = Math.max(250L, Math.min(6000L, audioRouter.pendingUplinkMs() + 450L));
             Logger.i(TAG, "hangup after speech: " + reason + " delayMs=" + delayMs);
             mainHandler.removeCallbacksAndMessages(null);
             mainHandler.postDelayed(() -> {
@@ -677,44 +726,21 @@ public class CallSessionManager {
     // ---------------- 辅助 ----------------
 
     private String resolveMarker(String text) {
-        return checkSensitive(text) ? TranscriptLine.MARKER_SENSITIVE : markerDetector.detect(text);
+        return CallPostProcessor.checkSensitiveAndAlert(
+                appContext, prefs, sensitiveWordFilter, listener, text)
+                ? TranscriptLine.MARKER_SENSITIVE : markerDetector.detect(text);
     }
 
     private long relativeMs(long asrBeginMs) {
         long base = connectedAtMs > 0L ? connectedAtMs : System.currentTimeMillis();
-        long now = System.currentTimeMillis();
-        long elapsed = Math.max(0L, now - base);
-        return asrBeginMs > 0L ? Math.min(asrBeginMs, elapsed) : elapsed;
-    }
-
-    /** 检测敏感词；命中时触发预警并返回 true。 */
-    private boolean checkSensitive(String text) {
-        if (sensitiveWordFilter == null || !prefs.isSensitiveWordAlertEnabled()) {
-            return false;
+        long elapsed = Math.max(0L, System.currentTimeMillis() - base);
+        long candidate = (asrBeginMs > 0L && elapsed - asrBeginMs <= 3000L)
+                ? Math.min(asrBeginMs, elapsed) : elapsed;
+        if (candidate < lastTranscriptMs) {
+            candidate = lastTranscriptMs;
         }
-        String word = sensitiveWordFilter.firstMatch(text);
-        if (word == null) {
-            return false;
-        }
-        Logger.w(TAG, "sensitive word hit: " + word);
-        if (listener != null) {
-            listener.onSensitiveWord(word);
-        }
-        if (prefs.isVibrateOnSensitiveWord()) {
-            try {
-                Vibrator vibrator = (Vibrator) appContext.getSystemService(Context.VIBRATOR_SERVICE);
-                if (vibrator != null) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        vibrator.vibrate(VibrationEffect.createOneShot(200L, VibrationEffect.DEFAULT_AMPLITUDE));
-                    } else {
-                        vibrator.vibrate(200L);
-                    }
-                }
-            } catch (SecurityException error) {
-                Logger.w(TAG, "vibrate permission denied", error);
-            }
-        }
-        return true;
+        lastTranscriptMs = candidate;
+        return candidate;
     }
 
     private void notifyError(String message) {

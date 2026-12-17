@@ -15,12 +15,14 @@
 namespace hfp {
 
 void HfpStackEngine::markSlcEstablished(std::vector<NativeEvent>& out) {
+    rfcommDisconnReopenCount_ = 0;
+    rfcommDeferredReopenPending_ = false;
     if (slcPhase_ < 6) {
         slcPhase_ = 6;
         slcCmdSentMs_ = 0;
         slcCmdRetryCount_ = 0;
-        stage_ = STAGE_HFP_SLC;
-        emitStatus(out, STAGE_HFP_SLC, "HFP service level connection established");
+        stage_ = (scoActive_ && scoHandle_ != 0) ? STAGE_SCO_ACTIVE : STAGE_HFP_SLC;
+        emitStatus(out, stage_, "HFP service level connection established");
     }
 }
 
