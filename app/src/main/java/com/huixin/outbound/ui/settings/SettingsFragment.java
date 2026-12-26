@@ -325,11 +325,19 @@ public class SettingsFragment extends BaseFragment {
                 ? "未绑定 · 广播名「" + prefs.getLocalName() + "」"
                 : "MAC " + mac + " · 广播名「" + prefs.getLocalName() + "」");
         // 「已连接」只在 HFP 服务链路（SLC）建立后出现；适配器插上但未连手机时显示「适配器就绪」
-        binding.setHfpChip.setText(connected ? "已连接" : (adapterReady ? "适配器就绪" : "未连接"));
-        binding.setHfpChip.setBackgroundResource(connected
-                ? R.drawable.bg_chip_green : R.drawable.bg_chip_amber);
-        binding.setHfpChip.setTextColor(ContextCompat.getColor(requireContext(),
-                connected ? R.color.semantic_green : R.color.semantic_amber));
+        int usbState = com.huixin.outbound.hardware.hfp.UsbBtDongleManager
+                .getInstance(requireContext()).getState();
+        boolean usbWaitAuth = usbState == com.huixin.outbound.hardware.hfp.UsbBtDongleManager.STATE_PERMISSION_REQUIRED
+                || usbState == com.huixin.outbound.hardware.hfp.UsbBtDongleManager.STATE_PERMISSION_DENIED;
+        String chipText = connected ? "已连接"
+                : (adapterReady ? "适配器就绪" : (usbWaitAuth ? "USB 待授权" : "未连接"));
+        int chipBg = connected ? R.drawable.bg_chip_green
+                : ((adapterReady || usbWaitAuth) ? R.drawable.bg_chip_amber : R.drawable.bg_chip_neutral);
+        int chipColorRes = connected ? R.color.semantic_green
+                : ((adapterReady || usbWaitAuth) ? R.color.semantic_amber : R.color.ink_secondary);
+        binding.setHfpChip.setText(chipText);
+        binding.setHfpChip.setBackgroundResource(chipBg);
+        binding.setHfpChip.setTextColor(ContextCompat.getColor(requireContext(), chipColorRes));
     }
 
     @SuppressWarnings("deprecation")

@@ -124,6 +124,7 @@ public class KnowledgeBaseFragment extends BaseFragment implements KbDocAdapter.
     public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container,
                              @Nullable Bundle savedInstanceState) {
         binding = KbFragmentKnowledgeBaseBinding.inflate(inflater, container, false);
+        com.huixin.outbound.ui.common.WindowInsetsHelper.applyBottomInset(binding.getRoot());
         return binding.getRoot();
     }
 

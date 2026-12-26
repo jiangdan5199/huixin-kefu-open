@@ -87,7 +87,7 @@ public final class DialPreflight {
         }
         boolean hfpReady = CallController.get().isHfpReady();
         if (!hfpReady) {
-            return blocked("HFP 未连接：任务只能走 AI 模式，请先在系统配置中绑定目标手机", false, false);
+            return blocked("HFP 未连接：任务只能走 AI 模式，请先配对并连接目标手机", false, false);
         }
         if (!isAiConfigured(context)) {
             return blocked("尚未配置阿里云百炼 API Key：任务只能走 AI 模式，请先在系统配置中填写", true, false);

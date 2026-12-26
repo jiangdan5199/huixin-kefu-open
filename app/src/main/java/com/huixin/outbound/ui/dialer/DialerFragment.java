@@ -278,8 +278,13 @@ public class DialerFragment extends BaseFragment {
     private void bindHfp(HfpBridgeController.State state) {
         boolean connected = state != null && state.hfpConnected;
         boolean adapterReady = state != null && state.adapterReady();
+        int usbState = com.huixin.outbound.hardware.hfp.UsbBtDongleManager
+                .getInstance(requireContext()).getState();
+        boolean usbWaitAuth = usbState == com.huixin.outbound.hardware.hfp.UsbBtDongleManager.STATE_PERMISSION_REQUIRED
+                || usbState == com.huixin.outbound.hardware.hfp.UsbBtDongleManager.STATE_PERMISSION_DENIED;
         String label = connected ? "HFP 已连接"
-                : (adapterReady ? "适配器就绪 · 去连手机" : "HFP 未连接");
+                : (adapterReady ? "适配器就绪 · 去连接手机"
+                : (usbWaitAuth ? "USB 待授权 · 去授权" : "HFP 未连接 · 去连接"));
         binding.dialHfpTitle.setText(label);
         binding.dialHfpCard.setBackgroundResource(
                 connected ? R.drawable.bg_chip_green : R.drawable.bg_chip_neutral);
@@ -468,12 +473,12 @@ public class DialerFragment extends BaseFragment {
         boolean enabled = !digits.isEmpty() && !inCall && preflight.canDial();
         binding.dialCallBtn.setEnabled(enabled);
         binding.dialCallBtn.setBackgroundResource(enabled
-                ? (systemMode ? R.drawable.bg_btn_white_pill : R.drawable.bg_btn_primary_pill)
+                ? (systemMode ? R.drawable.bg_btn_neutral_pill : R.drawable.bg_btn_primary_pill)
                 : R.drawable.bg_btn_primary_disabled_pill);
         binding.dialCallBtn.setAlpha(enabled ? 1f : 0.6f);
         binding.dialCallBtn.setText(systemMode ? "系统直拨（本机号码）" : "发起 AI 智能拨打");
         int contentColor = requireContext().getColor(systemMode
-                ? R.color.ink_primary : R.color.ink_on_brand);
+                ? R.color.neutral_action_text : R.color.ink_on_brand);
         binding.dialCallBtn.setTextColor(contentColor);
 
         String hint;
@@ -481,10 +486,8 @@ public class DialerFragment extends BaseFragment {
             hint = "当前已有通话进行中";
         } else if (digits.isEmpty()) {
             hint = "请输入号码或选择客户";
-        } else if (preflight.mode == DialPreflight.Mode.BLOCKED) {
+        } else if (preflight.mode == DialPreflight.Mode.BLOCKED || systemMode) {
             hint = preflight.message;
-        } else if (systemMode) {
-            hint = "未连接 HFP：本次将用本机系统直拨，无 AI 对话与录音";
         } else {
             hint = "";
         }

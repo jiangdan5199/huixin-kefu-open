@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <usb-device />
+    <!-- 标准 USB 无线控制器（Bluetooth HCI：class=0xE0, subclass=0x01, protocol=0x01） -->
+    <usb-device class="224" subclass="1" protocol="1" />
+    <usb-device class="224" />
+    <!-- Realtek (0x0BDA) 与 CSR8510 (0x0A12:0x0001) 蓝牙适配器 -->
+    <usb-device vendor-id="3034" />
+    <usb-device vendor-id="2578" product-id="1" />
 </resources>

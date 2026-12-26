@@ -102,7 +102,7 @@ public class TodoTaskAdapter extends RecyclerView.Adapter<TodoTaskAdapter.Holder
         int called = Math.max(0, Math.min(item.calledCount, total));
         int percent = total <= 0 ? 0 : Math.round(called * 100f / total);
         ProgressFill.apply(holder.binding.todoProgressFill, holder.binding.todoProgressRest, percent);
-        holder.binding.todoProgress.setText("已完成 " + called + " / " + total + " 通");
+        holder.binding.todoProgress.setText("已呼 " + called + " / " + total + " 位");
         holder.binding.todoHighIntent.setText("高意向 " + item.highIntentCount + " 位");
 
         holder.binding.getRoot().setOnClickListener(v -> {

@@ -62,6 +62,7 @@ public class IntentOverviewFragment extends BaseFragment {
     public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container,
                              @Nullable Bundle savedInstanceState) {
         binding = WbFragmentIntentOverviewBinding.inflate(inflater, container, false);
+        com.huixin.outbound.ui.common.WindowInsetsHelper.applyScrollBottomInset(binding.getRoot());
         return binding.getRoot();
     }
 

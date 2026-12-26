@@ -64,6 +64,23 @@ public class MainActivity extends AppCompatActivity implements MainNavigator {
     private int currentTab = TAB_WORKBENCH;
     private boolean miniBarShown;
     private boolean lastCallStateActive;
+    private final com.huixin.outbound.hardware.hfp.UsbBtDongleManager.Listener usbListener =
+            new com.huixin.outbound.hardware.hfp.UsbBtDongleManager.Listener() {
+                @Override
+                public void onUsbStateChanged(int state, @Nullable android.hardware.usb.UsbDevice device) {
+                    runOnUiThread(() -> {
+                        if (binding != null && !isDestroyed()) {
+                            refreshWorkbenchHeader();
+                        }
+                    });
+                }
+
+                @Override
+                public void onUsbConnectionReady(@NonNull android.hardware.usb.UsbDevice device,
+                                                 @NonNull android.hardware.usb.UsbDeviceConnection connection) {
+                    // HFP 状态随后由 HfpBridgeController 同步
+                }
+            };
 
     private final OnBackPressedCallback backPressedCallback = new OnBackPressedCallback(false) {
         @Override
@@ -120,6 +137,7 @@ public class MainActivity extends AppCompatActivity implements MainNavigator {
 
         getSupportFragmentManager().addOnBackStackChangedListener(this::refreshChrome);
         HfpBridgeController.get(this).observeState().observe(this, state -> refreshWorkbenchHeader());
+        com.huixin.outbound.hardware.hfp.UsbBtDongleManager.getInstance(this).addListener(usbListener);
         CallSession.get().observe().observe(this, snapshot -> {
             lastCallStateActive = snapshot.isActive();
             binding.bottomNav.setInCall(snapshot.isActive());
@@ -191,6 +209,7 @@ public class MainActivity extends AppCompatActivity implements MainNavigator {
 
     @Override
     protected void onDestroy() {
+        com.huixin.outbound.hardware.hfp.UsbBtDongleManager.getInstance(this).removeListener(usbListener);
         ticker.removeCallbacks(tickRunnable);
         super.onDestroy();
     }
@@ -438,9 +457,13 @@ public class MainActivity extends AppCompatActivity implements MainNavigator {
         HfpBridgeController.State state = HfpBridgeController.get(this).currentState();
         boolean connected = state != null && state.hfpConnected;
         boolean adapterReady = state != null && state.adapterReady();
+        int usbState = com.huixin.outbound.hardware.hfp.UsbBtDongleManager.getInstance(this).getState();
+        boolean usbWaitAuth = usbState == com.huixin.outbound.hardware.hfp.UsbBtDongleManager.STATE_PERMISSION_REQUIRED
+                || usbState == com.huixin.outbound.hardware.hfp.UsbBtDongleManager.STATE_PERMISSION_DENIED;
         String hfpText = connected
-                ? "HFP 已连接 · 点此配对"
-                : (adapterReady ? "适配器就绪 · 去连接手机" : "HFP 未连接 · 去绑定");
+                ? "HFP 已连接 · 点击管理"
+                : (adapterReady ? "适配器就绪 · 去连接手机"
+                : (usbWaitAuth ? "USB 待授权 · 去授权" : "HFP 未连接 · 去连接"));
         int chipColor = getColor(connected ? R.color.semantic_green : R.color.semantic_amber);
         binding.appHeader.headerWbHfpChip.setBackgroundResource(
                 connected ? R.drawable.bg_chip_green : R.drawable.bg_chip_amber);

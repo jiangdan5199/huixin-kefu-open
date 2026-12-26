@@ -53,6 +53,7 @@ public class CallRecordsFragment extends BaseFragment {
     public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container,
                              @Nullable Bundle savedInstanceState) {
         binding = WbFragmentCallRecordsBinding.inflate(inflater, container, false);
+        com.huixin.outbound.ui.common.WindowInsetsHelper.applyBottomInset(binding.getRoot());
         return binding.getRoot();
     }
 

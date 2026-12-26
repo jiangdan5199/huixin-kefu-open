@@ -114,7 +114,7 @@ public final class TaskDetailSheet {
             public void onSuccess(List<TaskQueueItemEntity> result) {
                 List<TaskQueueItemEntity> queue = result == null ? new ArrayList<>() : result;
                 if (queue.isEmpty()) {
-                    bindMembers(binding, adapter, new ArrayList<>());
+                    bindMembers(task, binding, adapter, new ArrayList<>());
                     return;
                 }
                 List<Long> customerIds = new ArrayList<>();
@@ -135,12 +135,12 @@ public final class TaskDetailSheet {
                                 for (TaskQueueItemEntity item : queue) {
                                     rows.add(new TaskMemberAdapter.Row(item, byId.get(item.customerId)));
                                 }
-                                bindMembers(binding, adapter, rows);
+                                bindMembers(task, binding, adapter, rows);
                             }
 
                             @Override
                             public void onError(Throwable error) {
-                                bindMembers(binding, adapter, new ArrayList<>());
+                                bindMembers(task, binding, adapter, new ArrayList<>());
                                 Toast.makeText(context, "读取队列客户失败", Toast.LENGTH_SHORT).show();
                             }
                         });
@@ -148,25 +148,36 @@ public final class TaskDetailSheet {
 
             @Override
             public void onError(Throwable error) {
-                bindMembers(binding, adapter, new ArrayList<>());
+                bindMembers(task, binding, adapter, new ArrayList<>());
                 Toast.makeText(context, "读取队列失败", Toast.LENGTH_SHORT).show();
             }
         });
     }
 
-    private static void bindMembers(TaskSheetDetailBinding binding, TaskMemberAdapter adapter,
-                                    List<TaskMemberAdapter.Row> rows) {
+    private static void bindMembers(OutboundTaskEntity task, TaskSheetDetailBinding binding,
+                                    TaskMemberAdapter adapter, List<TaskMemberAdapter.Row> rows) {
         adapter.submit(rows);
         boolean empty = rows.isEmpty();
         binding.detailMemberList.setVisibility(empty ? View.GONE : View.VISIBLE);
         binding.detailMemberEmpty.setVisibility(empty ? View.VISIBLE : View.GONE);
-        int called = 0;
+        int total = rows.size();
+        int attempted = 0;
+        int connected = 0;
         for (TaskMemberAdapter.Row row : rows) {
-            if (row.called()) {
-                called++;
+            if (row.attempted()) {
+                attempted++;
+            }
+            if (row.connected()) {
+                connected++;
             }
         }
-        binding.detailMemberLabel.setText("队列客户（" + rows.size() + " 位 · 已通话 " + called + " 位）");
+        int percent = total <= 0 ? 0 : Math.max(0, Math.min(100, Math.round(attempted * 100f / total)));
+        binding.detailProgressText.setText("已呼 " + attempted + " / " + total + " 位");
+        binding.detailProgressPercent.setText(FormatUtil.percent(attempted, total));
+        TaskProgress.bindProgress(binding.detailProgressFill, binding.detailProgressRest, percent);
+        binding.detailStats.setText("接通 " + connected + " 位 · 高意向 "
+                + Math.min(task.highIntentCount, connected) + " 位");
+        binding.detailMemberLabel.setText("队列客户（共 " + total + " 位 · 已呼 " + attempted + " 位）");
     }
 
     private static void openRecord(Context context, CustomerEntity customer,

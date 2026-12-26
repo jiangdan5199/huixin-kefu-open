@@ -38,8 +38,12 @@ class TaskMemberAdapter extends RecyclerView.Adapter<TaskMemberAdapter.Holder> {
             this.customer = customer;
         }
 
-        boolean called() {
+        boolean attempted() {
             return !TaskQueueItemEntity.STATUS_PENDING.equals(item.callStatus);
+        }
+
+        boolean connected() {
+            return TaskQueueItemEntity.STATUS_CONNECTED.equals(item.callStatus);
         }
     }
 
@@ -75,9 +79,9 @@ class TaskMemberAdapter extends RecyclerView.Adapter<TaskMemberAdapter.Holder> {
 
         String phone = customer == null || customer.phone == null || customer.phone.isEmpty()
                 ? "号码缺失" : PhoneUtil.mask(customer.phone);
-        holder.binding.memberMeta.setText(phone + " · " + (row.called() ? "已通话" : "排队中"));
+        holder.binding.memberMeta.setText(phone + " · " + statusLabel(row.item.callStatus));
 
-        holder.binding.memberRecord.setVisibility(row.called() ? View.VISIBLE : View.GONE);
+        holder.binding.memberRecord.setVisibility(row.connected() ? View.VISIBLE : View.GONE);
         holder.binding.memberRecord.setOnClickListener(v -> {
             if (customer != null) {
                 listener.onOpenRecord(customer);
@@ -93,6 +97,22 @@ class TaskMemberAdapter extends RecyclerView.Adapter<TaskMemberAdapter.Holder> {
     @Override
     public int getItemCount() {
         return items.size();
+    }
+
+    static String statusLabel(String callStatus) {
+        if (TaskQueueItemEntity.STATUS_DIALING.equals(callStatus)) {
+            return "拨号中";
+        }
+        if (TaskQueueItemEntity.STATUS_CONNECTED.equals(callStatus)) {
+            return "已接通";
+        }
+        if (TaskQueueItemEntity.STATUS_MISSED.equals(callStatus)) {
+            return "未接通";
+        }
+        if (TaskQueueItemEntity.STATUS_SKIPPED.equals(callStatus)) {
+            return "已跳过";
+        }
+        return "待拨打";
     }
 
     static final class Holder extends RecyclerView.ViewHolder {

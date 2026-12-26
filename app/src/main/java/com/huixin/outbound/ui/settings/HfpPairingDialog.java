@@ -616,12 +616,12 @@ public final class HfpPairingDialog {
             if (usbState == UsbBtDongleManager.STATE_PERMISSION_REQUIRED
                     || usbState == UsbBtDongleManager.STATE_PERMISSION_DENIED
                     || usbState == UsbBtDongleManager.STATE_DEVICE_FOUND) {
-                guideText.setText("已检测到 USB 蓝牙适配器，请授予 USB 访问权限后继续");
+                guideText.setText("已检测到 USB 蓝牙适配器，请授予权限（系统弹窗勾选「一律打开」后下次插拔免提示）");
                 guideAction.setVisibility(View.VISIBLE);
                 guideAction.setText("点击授权");
                 guideAction.setOnClickListener(v -> dongle.requestPermissionForBestCandidate(null));
                 if (deviceEmpty != null) {
-                    deviceEmpty.setText("授予 USB 权限后自动开始搜索附近设备");
+                    deviceEmpty.setText("授予 USB 权限后自动开始搜索附近设备（勾选「一律打开」可免重复确认）");
                 }
             } else {
                 guideText.setText("未检测到 USB 蓝牙适配器：请插入适配器，插入后会自动开始搜索");

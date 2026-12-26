@@ -48,7 +48,7 @@ public class UsbBtDongleManager {
     /** CSR 蓝牙适配器厂商/产品 ID。 */
     public static final int CSR_VENDOR_ID = 0x0A12;
     public static final int CSR_PRODUCT_ID = 0x0001;
-    private static final long PERMISSION_PROMPT_COOLDOWN_MS = 12_000L;
+    private static final long PERMISSION_IN_FLIGHT_TIMEOUT_MS = 30_000L;
 
     private static volatile UsbBtDongleManager instance;
 
@@ -62,13 +62,15 @@ public class UsbBtDongleManager {
         return thread;
     });
     private final Set<String> deniedDeviceKeys = ConcurrentHashMap.newKeySet();
+    private final Set<String> promptedAttachKeys = ConcurrentHashMap.newKeySet();
 
     private volatile int state = STATE_IDLE;
     private volatile UsbDevice currentDevice;
     private volatile UsbDeviceConnection currentConnection;
     private volatile UsbDevice lastReportedDevice;
     private volatile boolean receiverRegistered;
-    private volatile long lastPermissionRequestAtMs;
+    private volatile long permissionRequestAtMs;
+    private volatile String permissionRequestDeviceKey = "";
     private volatile String lastPermissionDeviceKey = "";
     private volatile String openingDeviceKey = "";
 
@@ -96,7 +98,15 @@ public class UsbBtDongleManager {
                     break;
                 case UsbManager.ACTION_USB_DEVICE_DETACHED:
                     if (device != null) {
-                        deniedDeviceKeys.remove(deviceKey(device));
+                        String key = deviceKey(device);
+                        deniedDeviceKeys.remove(key);
+                        promptedAttachKeys.remove(key);
+                        if (key.equals(permissionRequestDeviceKey)) {
+                            permissionRequestDeviceKey = "";
+                        }
+                    } else {
+                        promptedAttachKeys.clear();
+                        permissionRequestDeviceKey = "";
                     }
                     onDeviceDetached(device);
                     break;
@@ -127,8 +137,12 @@ public class UsbBtDongleManager {
             return;
         }
         String key = deviceKey(device);
+        if (key.equals(permissionRequestDeviceKey)) {
+            permissionRequestDeviceKey = "";
+        }
         if (granted || (usbManager != null && usbManager.hasPermission(device))) {
             deniedDeviceKeys.remove(key);
+            promptedAttachKeys.remove(key);
             Logger.i(TAG, "usb permission granted: " + describe(device));
             openDevice(device);
         } else {
@@ -230,7 +244,12 @@ public class UsbBtDongleManager {
     }
 
     public void requestPermission(UsbDevice device, @Nullable Activity activity) {
-        requestPermissionInternal(device, activity, true);
+        requestPermissionInternal(device, activity, false);
+    }
+
+    /** 由系统 USB_DEVICE_ATTACHED 活动入口触发的权限申请：遵守去重与在途保护，避免叠加双弹窗。 */
+    public void requestPermissionFromAttach(UsbDevice device, @Nullable Activity activity) {
+        requestPermissionInternal(device, activity, false);
     }
 
     /** UI 点击触发：为当前首选蓝牙适配器重新申请 USB 权限或直接打开连接。 */
@@ -258,27 +277,46 @@ public class UsbBtDongleManager {
         }
         registerReceiverIfNeeded();
         String key = deviceKey(device);
-        if (usbManager.hasPermission(device)) {
+        if ((state == STATE_CONNECTED && currentDevice != null && sameDevice(currentDevice, device)
+                && currentConnection != null && currentConnection.getFileDescriptor() >= 0)
+                || usbManager.hasPermission(device)) {
             deniedDeviceKeys.remove(key);
+            promptedAttachKeys.remove(key);
+            if (key.equals(permissionRequestDeviceKey)) {
+                permissionRequestDeviceKey = "";
+            }
             openDevice(device);
             if (activity != null) {
                 activity.finish();
             }
             return;
         }
+        long now = android.os.SystemClock.elapsedRealtime();
         if (userInitiated) {
             deniedDeviceKeys.remove(key);
-        } else if (deniedDeviceKeys.contains(key)) {
-            updateState(STATE_PERMISSION_DENIED, device);
-            return;
+            promptedAttachKeys.remove(key);
+        } else {
+            if (deniedDeviceKeys.contains(key)) {
+                updateState(STATE_PERMISSION_DENIED, device);
+                if (activity != null) {
+                    activity.finish();
+                }
+                return;
+            }
+            if (promptedAttachKeys.contains(key)
+                    || (key.equals(permissionRequestDeviceKey)
+                    && now - permissionRequestAtMs < PERMISSION_IN_FLIGHT_TIMEOUT_MS)) {
+                updateState(STATE_PERMISSION_REQUIRED, device);
+                if (activity != null) {
+                    activity.finish();
+                }
+                return;
+            }
         }
-        long now = android.os.SystemClock.elapsedRealtime();
-        if (!userInitiated && key.equals(lastPermissionDeviceKey)
-                && now - lastPermissionRequestAtMs < PERMISSION_PROMPT_COOLDOWN_MS) {
-            return;
-        }
+        promptedAttachKeys.add(key);
         lastPermissionDeviceKey = key;
-        lastPermissionRequestAtMs = now;
+        permissionRequestDeviceKey = key;
+        permissionRequestAtMs = now;
 
         Intent permissionIntent = new Intent(ACTION_USB_PERMISSION)
                 .setPackage(appContext.getPackageName());
@@ -304,14 +342,20 @@ public class UsbBtDongleManager {
             return;
         }
         Logger.i(TAG, "usb attached: " + describe(device));
-        deniedDeviceKeys.remove(deviceKey(device));
-        updateState(STATE_DEVICE_FOUND, device);
+        String key = deviceKey(device);
+        deniedDeviceKeys.remove(key);
         if (usbManager != null && usbManager.hasPermission(device)) {
+            promptedAttachKeys.remove(key);
+            if (key.equals(permissionRequestDeviceKey)) {
+                permissionRequestDeviceKey = "";
+            }
+            updateState(STATE_DEVICE_FOUND, device);
             openDevice(device);
-        } else {
-            updateState(STATE_PERMISSION_REQUIRED, device);
-            requestPermissionInternal(device, null, false);
+            return;
         }
+        // 热插拔时由 Manifest 的 UsbPermissionActivity 统一承接系统授权（支持勾选「一律打开」），
+        // 广播侧不再抢先或延迟重复调用 requestPermission，避免同一插拔动作连续弹出两个授权框。
+        updateState(STATE_PERMISSION_REQUIRED, device);
     }
 
     /**
@@ -327,6 +371,9 @@ public class UsbBtDongleManager {
         }
         List<UsbDevice> devices = listCandidateDevices();
         if (devices.isEmpty()) {
+            promptedAttachKeys.clear();
+            deniedDeviceKeys.clear();
+            permissionRequestDeviceKey = "";
             if (state == STATE_CONNECTED || state == STATE_DEVICE_FOUND
                     || state == STATE_PERMISSION_REQUIRED || state == STATE_PERMISSION_DENIED) {
                 Logger.w(TAG, "refresh: adapter absent, correct stale state=" + state);
@@ -336,19 +383,24 @@ public class UsbBtDongleManager {
             return;
         }
         UsbDevice device = devices.get(0);
+        String key = deviceKey(device);
         if (state == STATE_CONNECTED && currentConnection != null && currentDevice != null
                 && sameDevice(currentDevice, device)
                 && currentConnection.getFileDescriptor() >= 0) {
             return;
         }
         if (usbManager.hasPermission(device)) {
+            promptedAttachKeys.remove(key);
+            if (key.equals(permissionRequestDeviceKey)) {
+                permissionRequestDeviceKey = "";
+            }
             Logger.i(TAG, "refresh: open adapter " + describe(device));
             openDevice(device);
-        } else if (deniedDeviceKeys.contains(deviceKey(device))) {
+        } else if (deniedDeviceKeys.contains(key)) {
             updateState(STATE_PERMISSION_DENIED, device);
         } else {
+            // 监督轮询仅同步状态，不在后台自动弹窗骚扰用户；需授权时由 UsbPermissionActivity 或界面点击触发
             updateState(STATE_PERMISSION_REQUIRED, device);
-            requestPermissionInternal(device, null, false);
         }
     }
 

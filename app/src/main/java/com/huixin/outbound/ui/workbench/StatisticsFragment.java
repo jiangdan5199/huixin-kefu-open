@@ -67,6 +67,7 @@ public class StatisticsFragment extends BaseFragment {
     public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container,
                              @Nullable Bundle savedInstanceState) {
         binding = WbFragmentStatisticsBinding.inflate(inflater, container, false);
+        com.huixin.outbound.ui.common.WindowInsetsHelper.applyScrollBottomInset(binding.getRoot());
         return binding.getRoot();
     }
 

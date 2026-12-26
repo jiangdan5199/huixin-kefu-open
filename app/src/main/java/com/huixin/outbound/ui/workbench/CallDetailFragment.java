@@ -86,6 +86,7 @@ public class CallDetailFragment extends BaseFragment implements RecordingPlayerC
     public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container,
                              @Nullable Bundle savedInstanceState) {
         binding = WbFragmentCallDetailBinding.inflate(inflater, container, false);
+        com.huixin.outbound.ui.common.WindowInsetsHelper.applyScrollBottomInset(binding.getRoot());
         return binding.getRoot();
     }
 

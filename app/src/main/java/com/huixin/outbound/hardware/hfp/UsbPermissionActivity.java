@@ -51,6 +51,6 @@ public class UsbPermissionActivity extends Activity {
             finish();
             return;
         }
-        dongleManager.requestPermission(device, this);
+        dongleManager.requestPermissionFromAttach(device, this);
     }
 }
