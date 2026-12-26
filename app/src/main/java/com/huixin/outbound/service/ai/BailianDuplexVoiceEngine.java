@@ -215,15 +215,16 @@ public class BailianDuplexVoiceEngine {
         if (!bargeInPending) {
             return;
         }
-        if (requireTextConfirm && !vad.isActivelyVoicedRecently(ACTIVE_VAD_FALLBACK_GAP_MS)) {
-            Logger.i(TAG, "barge-in window timeout, level=low & quiet -> resume playback");
+        boolean hasPartial = lastAsrPartial != null && !lastAsrPartial.trim().isEmpty();
+        if (!hasPartial && !vad.isActivelyVoicedRecently(ACTIVE_VAD_FALLBACK_GAP_MS)) {
+            Logger.i(TAG, "barge-in window timeout, quiet & no asr text -> resume playback");
             closeBargeInWindow(false);
             return;
         }
         Logger.i(TAG, requireTextConfirm
                 ? "barge-in window timeout, level=low but still voiced -> barge in"
                 : "barge-in window timeout, no asr text -> barge in");
-        if (!hasAudibleAiPlayback() && (lastAsrPartial == null || lastAsrPartial.trim().isEmpty())) {
+        if (!hasAudibleAiPlayback() && !hasPartial) {
             Logger.i(TAG, "skip timeout barge-in: ai not yet audible and no asr text");
             closeBargeInWindow(false);
             return;

@@ -190,7 +190,22 @@ public class BailianDuplexVoiceEngineBehaviorTest {
         timeout.run();
         Assert.assertEquals(0, listener.bargeIns.get());
 
-        // 3. AI 真正持续播报时，达到门槛且超时仍无 ASR 文本应正常触发 bargeIn
+        // 3. 短促咳嗽/清嗓（300ms 后恢复安静且无 ASR 文本）超时后应恢复播报，不得误打断
+        engine.clearBargeInCooldownForTest();
+        audibleNow.set(1);
+        pendingMs.set(1500L);
+        for (int i = 0; i < 3; i++) {
+            engine.onDownlinkVadFrameForTest(loudFrame);
+        }
+        Runnable coughTimeout = pendingTimeout.get();
+        Assert.assertNotNull(coughTimeout);
+        try {
+            Thread.sleep(400L);
+        } catch (InterruptedException ignored) {}
+        coughTimeout.run();
+        Assert.assertEquals(0, listener.bargeIns.get());
+
+        // 4. AI 真正持续播报时，持续语音触发门槛且超时仍活跃应正常触发 bargeIn
         engine.clearBargeInCooldownForTest();
         audibleNow.set(1);
         pendingMs.set(1500L);

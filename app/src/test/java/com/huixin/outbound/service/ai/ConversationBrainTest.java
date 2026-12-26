@@ -161,5 +161,10 @@ public class ConversationBrainTest {
         String prompt = brain.formatPromptBlock();
         Assert.assertTrue(prompt.contains("服务信任"));
         Assert.assertTrue(brain.hasUnresolvedQuestions());
+
+        AgentGlobalIntentEntity busyIntent = new AgentGlobalIntentEntity();
+        busyIntent.actionType = AgentGlobalIntentEntity.ACTION_CALLBACK_HANGUP;
+        Assert.assertFalse(AdaptiveConversationBrain.isUnambiguousHardRefusal("都不方便。", busyIntent));
+        Assert.assertTrue(AdaptiveConversationBrain.isUnambiguousHardRefusal("我现在在开车", busyIntent));
     }
 }

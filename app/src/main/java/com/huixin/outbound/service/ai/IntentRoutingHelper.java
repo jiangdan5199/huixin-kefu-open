@@ -39,6 +39,8 @@ final class IntentRoutingHelper {
             Pattern.compile("(?:挂机后[^？?]{2,}|挂完电话[^？?]{2,}|挂断后[^？?]{2,}|先不打扰|就不打扰|不打扰您|那就先这样|微信上见|后续有需要[^？?]{1,8}联系)");
     private static final Pattern TRAILING_QUESTION_PATTERN =
             Pattern.compile("(?:吗|么|呢|怎么样|方不方便|可不可以|行不行|对不对|是不是)[？?！!。.~～… ]*$");
+    private static final Pattern WH_QUESTION_CLAUSE_PATTERN =
+            Pattern.compile("(?:什么时候|哪天|几点|哪个时间|什么时间|怎么称呼|贵姓|哪位)");
 
     private IntentRoutingHelper() {
     }
@@ -71,10 +73,17 @@ final class IntentRoutingHelper {
             return true;
         }
         String[] clauses = text.split("[。！!；;\\n]+");
-        for (int i = clauses.length - 1; i >= 0; i--) {
+        int checked = 0;
+        for (int i = clauses.length - 1; i >= 0 && checked < 2; i--) {
             String tail = clauses[i].trim();
             if (!tail.isEmpty()) {
-                return TRAILING_QUESTION_PATTERN.matcher(tail).find();
+                checked++;
+                if (checked == 1 && TRAILING_QUESTION_PATTERN.matcher(tail).find()) {
+                    return true;
+                }
+                if (WH_QUESTION_CLAUSE_PATTERN.matcher(tail).find()) {
+                    return true;
+                }
             }
         }
         return false;

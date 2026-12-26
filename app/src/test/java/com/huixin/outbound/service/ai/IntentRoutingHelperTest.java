@@ -159,4 +159,13 @@ public class IntentRoutingHelperTest {
         assertNull(IntentRoutingHelper.parseClassification("no braces here"));
         assertEquals("a\\\"b", IntentRoutingHelper.escape("a\"b"));
     }
+
+    @Test
+    public void whQuestionClauseWithoutQuestionMarkBlocksPrematureHangup() {
+        assertTrue(IntentRoutingHelper.endsWithQuestion("那您什么时候方便接，我就按您说的时间打。"));
+        assertTrue(IntentRoutingHelper.endsWithQuestion("那您哪天方便，我到时联系您。"));
+        assertFalse(IntentRoutingHelper.isClosingFarewell("那您什么时候方便接，我就按您说的时间打。", true));
+        assertTrue(IntentRoutingHelper.isClosingFarewell("好的，您先忙。", false));
+        assertFalse(IntentRoutingHelper.isClosingFarewell("好的，您先忙，您什么时候方便再联系。", false));
+    }
 }

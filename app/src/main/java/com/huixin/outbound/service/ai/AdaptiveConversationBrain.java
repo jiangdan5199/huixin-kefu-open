@@ -100,6 +100,9 @@ final class AdaptiveConversationBrain {
             if (UNSAFE_PRODUCT_ISSUE_WORD.matcher(text).find()) {
                 return false;
             }
+            if (text.contains("都不") || text.contains("都不行") || text.contains("都不方便")) {
+                return false;
+            }
             if (BUSY_PATTERN.matcher(text).find()) {
                 return true;
             }

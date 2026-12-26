@@ -83,5 +83,11 @@ public class OrchestratorPromptBuilderTest {
                 java.util.Collections.singletonList(intent), null);
         Assert.assertTrue(thinkProtocol.contains("@plan{act="));
         Assert.assertTrue(thinkProtocol.contains("费用异议(RETURN_STAGE)"));
+
+        String declinedTimeLedger = OrchestratorPromptBuilder.buildFactLedgerBlock(
+                renewal, "李四", "", "",
+                java.util.Collections.singletonList(BailianLlmClient.Message.user("都不方便。")),
+                "老客续费政策：连续 12 个月无投诉的老客户续费可享 8 折优惠。", vp);
+        Assert.assertTrue(declinedTimeLedger.contains("[事实·时间偏好]"));
     }
 }

@@ -232,7 +232,12 @@ public class StageIntentOrchestrator {
             return;
         }
         AgentGlobalIntentEntity localHit = IntentRoutingHelper.prefilter(userText, intents, aiConfig);
-        if (localHit != null && (!IntentRoutingHelper.isHangupAction(localHit.actionType)
+        boolean shortCallbackAfterQuestion = localHit != null
+                && AgentGlobalIntentEntity.ACTION_CALLBACK_HANGUP.equals(localHit.actionType)
+                && IntentRoutingHelper.endsWithQuestion(preRoundLastAiSentence)
+                && !userText.contains("在开车") && !userText.contains("在开会") && !userText.contains("正忙");
+        if (localHit != null && !shortCallbackAfterQuestion
+                && (!IntentRoutingHelper.isHangupAction(localHit.actionType)
                 || AdaptiveConversationBrain.isUnambiguousHardRefusal(userText, localHit))) {
             if (IntentRoutingHelper.isHangupAction(localHit.actionType)) {
                 synchronized (turnLock) { if (turnId == turnSeq) turnClassified = true; }
@@ -624,7 +629,9 @@ public class StageIntentOrchestrator {
                 boolean endsWithQ = IntentRoutingHelper.endsWithQuestion(reply);
                 if (planEndRequested[0] && pendingHangupReason == null && !endsWithQ) {
                     pendingHangupReason = "MODEL_END";
-                } else if ("MODEL_END".equals(pendingHangupReason) && endsWithQ && !turnAutoClosingArmed) {
+                } else if (endsWithQ && !turnAutoClosingArmed
+                        && ("MODEL_END".equals(pendingHangupReason) || "CALLBACK".equals(pendingHangupReason))) {
+                    Logger.i(TAG, "withhold hangup because reply ended with question: " + reply);
                     pendingHangupReason = null;
                 }
                 boolean farewellClosing;
