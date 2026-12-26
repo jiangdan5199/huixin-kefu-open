@@ -47,4 +47,41 @@ public class OrchestratorPromptBuilderTest {
         Assert.assertTrue(block.contains("男声"));
         Assert.assertTrue(block.contains("你的声音"));
     }
+
+    @Test
+    public void factLedgerHighlightsMissingOrderAndJoinGapsCleanly() {
+        com.huixin.outbound.data.db.entity.AgentEntity renewal =
+                new com.huixin.outbound.data.db.entity.AgentEntity();
+        renewal.scenario = "老客续费 / 满意度回访";
+        TtsVoiceCatalog.VoiceProfile vp = TtsVoiceCatalog.resolveVoiceProfile(
+                "自然女声·知夏", "qwen-audio-3.1-tts-flash");
+
+        String missingOrderLedger = OrchestratorPromptBuilder.buildFactLedgerBlock(
+                renewal, "李四", "", "", null,
+                "老客续费政策：连续 12 个月无投诉的老客户续费可享 8 折优惠，并赠送一次上门巡检服务。", vp);
+        Assert.assertTrue(missingOrderLedger.contains("[缺失前提·未接入订单明细]"));
+        Assert.assertTrue(missingOrderLedger.contains("中止推进“免费体检/上门巡检”"));
+
+        String resolvedProductLedger = OrchestratorPromptBuilder.buildFactLedgerBlock(
+                renewal, "李四", "购买型号=净水机X1", "", null,
+                "老客续费政策：连续 12 个月无投诉的老客户续费可享 8 折优惠。", vp);
+        Assert.assertFalse(resolvedProductLedger.contains("[缺失前提·未接入订单明细]"));
+
+        com.huixin.outbound.data.db.entity.AgentEntity join =
+                new com.huixin.outbound.data.db.entity.AgentEntity();
+        join.scenario = "品牌招商 / 意向初筛";
+        String joinLedger = OrchestratorPromptBuilder.buildFactLedgerBlock(
+                join, "", "", "", null, "区域补贴政策：杭州可申请装修补贴。", vp);
+        Assert.assertTrue(joinLedger.contains("[缺失前提·区域与预算未明]"));
+
+        com.huixin.outbound.data.db.entity.AgentGlobalIntentEntity intent =
+                new com.huixin.outbound.data.db.entity.AgentGlobalIntentEntity();
+        intent.intentName = "费用异议";
+        intent.actionType = "RETURN_STAGE";
+        intent.enabled = true;
+        String thinkProtocol = OrchestratorPromptBuilder.buildThinkFirstProtocolBlock(
+                java.util.Collections.singletonList(intent), null);
+        Assert.assertTrue(thinkProtocol.contains("@plan{act="));
+        Assert.assertTrue(thinkProtocol.contains("费用异议(RETURN_STAGE)"));
+    }
 }

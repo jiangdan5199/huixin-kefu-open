@@ -26,7 +26,7 @@ final class AdaptiveConversationBrain {
             "(?:[?？]|多少钱|多少费|怎么收|收费|价格|费用|几折|折扣|补贴|回本|周期|多久|什么时候|哪天|"
                     + "在哪|哪里|地址|哪家|哪位|谁呀|谁啊|找谁|凭什么|凭啥|怎么用|有什么区别|真的吗|靠谱吗|"
                     + "啥事|什么事|干嘛|干啥|干什么|什么意思|啥意思|包含什么|送什么|怎么办|"
-                    + "什么设备|啥设备|什么产品|啥产品|哪款|什么东西|啥东西|是啥|是什么|为啥|为什么)");
+                    + "什么设备|啥设备|什么产品|啥产品|什么型号|啥型号|买啥|买什么|哪款|什么东西|啥东西|是啥|是什么|为啥|为什么|到底)");
 
     private static final Pattern PURE_CONFIRMATION_RHETORIC = Pattern.compile(
             "^(?:喂|你好|您好|嗯|哦|好|好的|行|可以|对|是吗|对吧|行吧|可以吧|方便|在听)[?？]*$");
@@ -62,7 +62,7 @@ final class AdaptiveConversationBrain {
             "(?:没法给您说准|核实一下|不太清楚|说不准|对照订单|对着您的购买记录|手头资料里暂时没列全)");
 
     private static final Pattern PRODUCT_INSPECTION_CONFUSION = Pattern.compile(
-            "(?:什么设备|啥设备|什么产品|啥产品|哪款|什么东西|啥东西|是啥|是什么|听不明白|凭啥|凭什么|为什么上门|干嘛上门)");
+            "(?:什么设备|啥设备|什么产品|啥产品|什么型号|啥型号|买啥|买什么|哪款|什么东西|啥东西|是啥|是什么|听不明白|凭啥|凭什么|为什么上门|干嘛上门)");
 
     private static final Pattern SEVERE_ABUSE_PATTERN = Pattern.compile(
             "(?:滚蛋?|去死|神经病|有病|脑残|傻逼|智障|骗子|骚扰电话|报警|投诉到底)");
@@ -193,6 +193,31 @@ final class AdaptiveConversationBrain {
     synchronized void onThinkingYield(ConversationState.Snapshot preRoundSnapshot) {
         restoreSnapshot(preRoundSnapshot);
         state.interruptionStatus = ConversationState.InterruptionStatus.THINKING_YIELDED;
+    }
+
+    synchronized void onPlanUpdated(TurnPlan plan, String userText) {
+        if (plan == null || !plan.parsed) {
+            return;
+        }
+        if (!plan.concern.isEmpty() && !"无".equals(plan.concern)) {
+            state.mainConcern = plan.concern;
+        }
+        if ("negative".equals(plan.sentiment)
+                && state.willingness != ConversationState.Willingness.UNWILLING
+                && state.willingness != ConversationState.Willingness.BUSY) {
+            state.willingness = ConversationState.Willingness.HESITANT;
+        } else if ("positive".equals(plan.sentiment)
+                && state.willingness == ConversationState.Willingness.NORMAL
+                && userText != null && userText.length() >= 4) {
+            state.willingness = ConversationState.Willingness.PROACTIVE;
+        }
+        if (plan.hasUnresolvedGap() && state.nextAction != ConversationState.ConversationAction.POLITE_CLOSE) {
+            state.nextAction = ConversationState.ConversationAction.DIRECT_ANSWER;
+        }
+    }
+
+    synchronized boolean hasUnresolvedQuestions() {
+        return !state.unresolvedQuestions.isEmpty();
     }
 
     synchronized void onClassifierUpdated(IntentClassification classification, String userText) {

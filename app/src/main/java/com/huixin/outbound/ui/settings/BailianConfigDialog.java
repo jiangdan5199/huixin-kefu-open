@@ -40,7 +40,9 @@ public final class BailianConfigDialog {
     };
     static final String[] LLM_MODELS = {
             "deepseek-v4.1-flash-1017",
-            "deepseek-v4.1-flash"
+            "deepseek-v4.1-flash",
+            "qwen-plus-latest",
+            "qwen-plus"
     };
     static final String[] TTS_MODELS = {
             "qwen-audio-3.1-tts-flash",

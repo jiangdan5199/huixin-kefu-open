@@ -145,4 +145,21 @@ public class ConversationBrainTest {
         gate.cancelAndClear();
         Assert.assertEquals("", gate.getDispatchedTextSnapshot());
     }
+
+    @Test
+    public void onPlanUpdatedCapturesConcernSentimentAndGapDecision() {
+        AdaptiveConversationBrain brain = new AdaptiveConversationBrain();
+        CustomerCallProfile profile = new CustomerCallProfile();
+        AgentStageEntity stage = new AgentStageEntity();
+        stage.stageName = "体验切入";
+
+        brain.onCustomerTurn("你们老说巡检，我到底买啥了", profile, stage, false, false, false);
+        TurnPlan plan = TurnPlan.parseHeader(
+                "@plan{act=VERIFY,gap=未接入订单购买型号,adv=false,end=false,sentiment=negative,concern=服务信任,chk=先核对购买记录停推巡检}");
+        brain.onPlanUpdated(plan, "你们老说巡检，我到底买啥了");
+        Assert.assertTrue(plan.blocksStageAdvance());
+        String prompt = brain.formatPromptBlock();
+        Assert.assertTrue(prompt.contains("服务信任"));
+        Assert.assertTrue(brain.hasUnresolvedQuestions());
+    }
 }

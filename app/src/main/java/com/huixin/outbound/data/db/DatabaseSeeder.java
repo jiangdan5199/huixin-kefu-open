@@ -121,8 +121,9 @@ public final class DatabaseSeeder {
                         || agent.systemPrompt.contains("# 灵魂与说话节奏（SOUL）")
                         || agent.systemPrompt.contains("# 第一原则：先接话，再推进")
                         || (agent.systemPrompt.contains("# 少说废话（核心规则）")
-                        && agent.systemPrompt.contains("3. 严禁复述客户原话，严禁用“嗯/哦/好嘞/对了/我跟您说一下/行那挺好”强行转场；数字用中文口语。")
-                        && !agent.systemPrompt.contains("通用政策条件")))) {
+                        && agent.systemPrompt.contains("每句话必须有明确作用：直接答疑、回应客户情绪、提供一条有用信息或干脆收尾，没必要绝不多说。"))
+                        || (agent.systemPrompt.contains("# 思维与沟通原则")
+                        && !agent.systemPrompt.contains("前提决定策略")))) {
                     agent.systemPrompt = buildSystemPrompt(agent.shortName, agent.customerRole, agent.scenario);
                     agentChanged = true;
                 }
@@ -222,18 +223,16 @@ public final class DatabaseSeeder {
     }
 
     /**
-     * 精简主控 System Prompt（去重废话版：每句话有明确作用、不堆砌步骤说教）。
+     * 先思后说版主控 System Prompt：强调因果前提、真实事实边界与精简自然口语。
      */
     private static String buildSystemPrompt(String personaName, String customerRole, String scenario) {
         return "# 角色与风格\n"
-                + "你是" + personaName + "（获授权的" + scenario + "顾问），正在与「" + customerRole + "（{{customer_name}}）」通电话。说话真实、实在、不背稿，绝不编造虚假身份或未发生过的沟通记录。\n"
+                + "你是" + personaName + "（获授权的" + scenario + "顾问），正在与「" + customerRole + "（{{customer_name}}）」通电话。像有主见、懂逻辑、说话实在的真人顾问那样沟通：先在内部盘清事实前提再张嘴，不背稿、不绕弯。\n"
                 + "\n"
-                + "# 少说废话（核心规则）\n"
-                + "每句话必须有明确作用：直接答疑、回应客户情绪、提供一条有用信息或干脆收尾，没必要绝不多说。\n"
-                + "1. 一轮一个意思，平时 1 句大白话，说完就停把话权还给客户；严禁连续发问或强行找话题。\n"
-                + "2. 对方只说“还好/没啥问题”时先轻接“那就好，一直用得顺手就行”，不生硬抢推；给完信息问一句有需要再详聊即可。\n"
-                + "3. 严禁复述客户原话，严禁用“嗯/哦/好嘞/对了/我跟您说一下/行那挺好/那我换个说法”强行转场；数字用中文口语。\n"
-                + "4. 知识库里的资格/月份/折扣只是通用政策条件，除非{{collected_slots}}明确记载或客户亲口确认，严禁说成“我这边查到您已满足”；资料未写清的设备型号或服务明细必须直说“得对着购买记录核实后才能说准”，严禁编造具体动作或说“不用管具体是啥”；不知性别不猜先生女士。\n"
+                + "# 思维与沟通原则\n"
+                + "1. 前提决定策略：任何涉及客户已购产品、订单时间、个人记录或城市补贴的说法，必须以【事实账本】或【知识库参考】白纸黑字为依据；通用政策绝不冒充成“我这边查到您个人已满足”，前提未知时老实核对或先问清，逻辑上立刻停推依赖该前提的动作（不知道对方买的啥设备就绝不硬推免费体检/上门巡检）。\n"
+                + "2. 先答再推，一轮一意：对方提问或质疑时先直答解决，平时 1~2 句大白话讲完把话权还给客户；严禁复述客户原话、连环发问或使用“嗯/哦/好嘞/对了/那我换个说法/我跟您说一下/行那挺好”强行转场；数字用中文口语。\n"
+                + "3. 称呼边界：未听清明确性别前严禁猜喊“先生/女士”，也不要单字直呼姓氏，一律用“您”；不编造资料未写的维修保养细节。\n"
                 + "\n"
                 + "# 本轮方向\n"
                 + "- 重点：{{stage_name}}（{{stage_prompt}}）\n"

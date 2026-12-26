@@ -93,6 +93,7 @@ public class StageIntentOrchestrator {
     private volatile boolean stopped;
     private volatile String previousCallMemory = "";
     private volatile String activeTtsModel = "";
+    private volatile TurnPlan lastRoundPlan = TurnPlan.empty();
 
     public StageIntentOrchestrator(Context context, BailianDuplexVoiceEngine engine, long agentId,
                                    long customerId, String customerName, Callback callback) {
@@ -240,16 +241,13 @@ public class StageIntentOrchestrator {
             applyIntent(localHit, null, userText, turnId);
             return;
         }
-        boolean needGateWait = !postOpeningGreeting && !softDeclinePreset
-                && IntentRoutingHelper.shouldGateForClassification(userText);
-        engine.setSpeechGate(!needGateWait);
-        if (needGateWait) {
-            scheduleGateOpen();
-        }
+        engine.setSpeechGate(true);
+        mainHandler.removeCallbacks(gateOpenRunnable);
         String initExtra = postOpeningGreeting ? customerProfile.buildPostOpeningInstruction()
                 : (softDeclinePreset ? customerProfile.buildSoftDeclineRetentionInstruction(agent) : null);
+        // 单脑 Think-First 主流式链路：由看过完整历史、事实账本与知识库的主模型在 @plan{...} 中先思后说并统一裁决阶段/意图，
+        // 避免旁路盲分类器抢先乱跳阶段或引发取消重生成的 2.6 秒沉默。
         mainlineTurn(userText, initExtra, turnId, softDeclinePreset);
-        classifyIntent(userText, false, 0, 0, turnId);
     }
 
     private void scheduleGateOpen() {
@@ -574,7 +572,7 @@ public class StageIntentOrchestrator {
                 }
             }
             engine.setUngroundedFactGuard(noRagFactual);
-            requestReply(assembleMessages(userText, effectiveRagBlock, extraInstruction, closing, false), turnId);
+            requestReply(userText, assembleMessages(userText, effectiveRagBlock, extraInstruction, closing, false), turnId);
         });
     }
 
@@ -585,6 +583,10 @@ public class StageIntentOrchestrator {
     }
 
     private void requestReply(List<BailianLlmClient.Message> messages, long turnId) {
+        requestReply("", messages, turnId);
+    }
+
+    private void requestReply(String userText, List<BailianLlmClient.Message> messages, long turnId) {
         AgentStageEntity stg = currentStage();
         String stgName = stg == null ? "" : stg.stageName;
         String voiceId = agent == null ? "" : agent.voiceId;
@@ -593,14 +595,25 @@ public class StageIntentOrchestrator {
                 pendingHangupReason, stgName, customerProfile, conversationBrain, vp);
         engine.setRoundProsody(prosodyPlan.rate, prosodyPlan.pitch, prosodyPlan.sceneCue);
         int tokenCap = pendingHangupReason != null ? 55 : 0;
-        engine.requestReply(messages, tokenCap, new BailianDuplexVoiceEngine.ReplyCallback() {
+        final boolean[] planEndRequested = new boolean[]{false};
+        final TurnPlan[] roundPlanHolder = new TurnPlan[]{TurnPlan.empty()};
+        engine.requestReply(messages, tokenCap, true, new BailianDuplexVoiceEngine.ReplyCallback() {
+            @Override
+            public void onPlan(TurnPlan plan) {
+                if (stopped || (turnId > 0L && isTurnStale(turnId)) || plan == null) {
+                    return;
+                }
+                roundPlanHolder[0] = plan;
+                handleTurnPlan(plan, userText, turnId, planEndRequested);
+            }
+
             @Override
             public void onComplete(String fullText) {
                 if (stopped || (turnId > 0L && isTurnStale(turnId))) {
                     return;
                 }
                 consecutiveReplyErrors = 0;
-                String reply = fullText == null ? "" : fullText.trim();
+                String reply = TurnPlan.stripHeader(fullText == null ? "" : fullText.trim());
                 if (reply.isEmpty()) {
                     reply = pendingHangupReason != null
                             ? "行，那先不打扰您忙啦，再见！"
@@ -608,11 +621,18 @@ public class StageIntentOrchestrator {
                     Logger.w(TAG, "llm returned empty reply, speaking safe fallback");
                     engine.speakFixed(reply);
                 }
+                boolean endsWithQ = IntentRoutingHelper.endsWithQuestion(reply);
+                if (planEndRequested[0] && pendingHangupReason == null && !endsWithQ) {
+                    pendingHangupReason = "MODEL_END";
+                } else if ("MODEL_END".equals(pendingHangupReason) && endsWithQ && !turnAutoClosingArmed) {
+                    pendingHangupReason = null;
+                }
                 boolean farewellClosing;
                 boolean canEvaluateStageNow;
                 synchronized (turnLock) {
                     preRoundLastAiSentence = lastAiSentence;
                     lastAiSentence = reply;
+                    lastRoundPlan = roundPlanHolder[0];
                     history.add(BailianLlmClient.Message.assistant(reply));
                     activeRoundHistoryIdx = history.size() - 1;
                     customerProfile.onAiSentenceCompleted(reply);
@@ -621,7 +641,10 @@ public class StageIntentOrchestrator {
                     activeRoundTurnId = turnId;
                     activeRoundAutoAdvanced = false;
                     lastTurnInterrupted = false;
-                    if (turnId > 0L && turnId == turnSeq) turnMainlineCompleted = true;
+                    if (turnId > 0L && turnId == turnSeq) {
+                        turnMainlineCompleted = true;
+                        turnClassified = true;
+                    }
                     boolean isLastStage = !stages.isEmpty() && stageIndex >= stages.size() - 1;
                     farewellClosing = turnId > 0L && IntentRoutingHelper.isClosingFarewell(reply, isLastStage);
                     canEvaluateStageNow = turnId <= 0L || turnClassified || !isLastStage;
@@ -793,12 +816,96 @@ public class StageIntentOrchestrator {
         publishStage();
     }
 
+    private void handleTurnPlan(TurnPlan plan, String userText, long turnId, boolean[] planEndRequested) {
+        Logger.i(TAG, "TurnPlan turn=" + turnId + " stg=" + stageIndex + " " + plan.toLogString());
+        AgentGlobalIntentEntity matchedIntent = (!plan.intent.isEmpty() && !"无".equals(plan.intent))
+                ? IntentRoutingHelper.findIntent(intents, plan.intent) : null;
+        boolean handoff = "HANDOFF".equals(plan.act)
+                || (matchedIntent != null && ACTION_HUMAN_HANDOFF.equals(matchedIntent.actionType));
+        if (handoff) {
+            synchronized (turnLock) {
+                if (turnId == turnSeq) {
+                    turnSuppressAdvance = true;
+                    turnClassified = true;
+                    disarmAutoClosingLocked();
+                }
+            }
+            notifyBanner("客户要求转人工 · 请点击「人工接管」");
+            if (callback != null) {
+                callback.onHumanHandoffRequested(userText);
+            }
+            return;
+        }
+        boolean wrongNumber = "WRONG_NUM".equals(plan.act)
+                || (matchedIntent != null && ACTION_WRONG_NUMBER.equals(matchedIntent.actionType));
+        boolean callbackAct = "CALLBACK".equals(plan.act)
+                || (matchedIntent != null && AgentGlobalIntentEntity.ACTION_CALLBACK_HANGUP.equals(matchedIntent.actionType));
+        boolean rejectAct = "REJECT".equals(plan.act)
+                || (matchedIntent != null && AgentGlobalIntentEntity.ACTION_REJECT_HANGUP.equals(matchedIntent.actionType));
+
+        if (pendingHangupReason == null) {
+            if (wrongNumber && (plan.end || matchedIntent != null)) {
+                pendingHangupReason = "WRONG_NUMBER";
+                turnAutoClosingArmed = false;
+                pendingCallbackTimeText = null;
+                notifyBanner("全局意图拦截：打错号码");
+            } else if (callbackAct && plan.end) {
+                pendingHangupReason = "CALLBACK";
+                turnAutoClosingArmed = false;
+                pendingCallbackTimeText = plan.cbTime.isEmpty() ? null : plan.cbTime;
+                notifyBanner("预约回拨后挂断");
+            } else if (rejectAct && plan.end) {
+                pendingHangupReason = "REJECT";
+                turnAutoClosingArmed = false;
+                notifyBanner("客户明确拒绝 · 收尾挂断");
+            } else if (plan.end || "END".equals(plan.act)) {
+                planEndRequested[0] = true;
+            }
+        }
+        if (matchedIntent != null && !IntentRoutingHelper.isHangupAction(matchedIntent.actionType)) {
+            notifyBanner("意图路由：" + matchedIntent.intentName);
+            if (AgentGlobalIntentEntity.ACTION_JUMP_STAGE.equals(matchedIntent.actionType)) {
+                jumpToStage(matchedIntent.targetStageId);
+            } else if (AgentGlobalIntentEntity.ACTION_RETURN_STAGE.equals(matchedIntent.actionType)) {
+                synchronized (turnLock) {
+                    if (turnId == turnSeq) {
+                        turnSuppressAdvance = true;
+                        disarmAutoClosingLocked();
+                    }
+                }
+            }
+        }
+        synchronized (turnLock) {
+            if (turnId > 0L && turnId == turnSeq) {
+                turnClassified = true;
+                customerProfile.updateMoodSignal(plan.sentiment, userText);
+                conversationBrain.onPlanUpdated(plan, userText);
+                activeRoundBrainBlock = conversationBrain.formatPromptBlock();
+                boolean blocked = plan.isFillerOrSmallTalk()
+                        || plan.blocksStageAdvance()
+                        || conversationBrain.hasUnresolvedQuestions();
+                if (blocked) {
+                    turnsInStage = activeRoundPreTurnsInStage;
+                    turnSuppressAdvance = true;
+                    disarmAutoClosingLocked();
+                } else if (plan.adv) {
+                    turnAdvanceHint = true;
+                }
+            }
+        }
+    }
+
     private void maybeAdvanceStage(long turnId) {
         IntentRoutingHelper.StageTransitionAction action;
         synchronized (turnLock) {
             AgentStageEntity stage = currentStageLocked();
             if (stopped || stages.isEmpty() || stage == null
                     || (turnId > 0L && turnId == turnSeq && (turnStageAdvanced || turnSuppressAdvance))) {
+                return;
+            }
+            TurnPlan roundPlan = lastRoundPlan;
+            if (conversationBrain.hasUnresolvedQuestions()
+                    || (roundPlan != null && roundPlan.parsed && roundPlan.blocksStageAdvance())) {
                 return;
             }
             boolean isLastStage = stageIndex >= stages.size() - 1;
@@ -850,7 +957,7 @@ public class StageIntentOrchestrator {
                     SlotExtractor.format(collectedSlots), new ArrayList<>(history),
                     userText, ragBlock, extraInstruction, closing, appendUserMessage,
                     lastTurnInterrupted, customerProfile, previousCallMemory, activeTtsModel,
-                    activeRoundBrainBlock);
+                    activeRoundBrainBlock, new ArrayList<>(intents), true);
         }
     }
 
@@ -877,6 +984,7 @@ public class StageIntentOrchestrator {
             collectedSlots.clear();
             activeRoundPreBrain = null;
             activeRoundBrainBlock = "";
+            lastRoundPlan = TurnPlan.empty();
             clearRoundPointersLocked(false);
         }
         WhisperQueue.get().clear();

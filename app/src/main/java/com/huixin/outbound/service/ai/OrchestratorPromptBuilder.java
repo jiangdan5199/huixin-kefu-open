@@ -3,6 +3,7 @@ package com.huixin.outbound.service.ai;
 import android.content.Context;
 
 import com.huixin.outbound.data.db.entity.AgentEntity;
+import com.huixin.outbound.data.db.entity.AgentGlobalIntentEntity;
 import com.huixin.outbound.data.db.entity.AgentStageEntity;
 
 import java.util.ArrayList;
@@ -149,6 +150,35 @@ final class OrchestratorPromptBuilder {
             String previousCallMemory,
             String ttsModel,
             String brainBlock) {
+        return assemble(appContext, aiConfig, agent, customerName, allStages, stage, stageIndex, stageTotal,
+                collectedSlotsText, historySnapshot, userText, ragBlock, extraInstruction,
+                closing, appendUserMessage, lastTurnInterrupted, customerProfile, previousCallMemory,
+                ttsModel, brainBlock, null, false);
+    }
+
+    static List<BailianLlmClient.Message> assemble(
+            Context appContext,
+            AiRuntimeConfig aiConfig,
+            AgentEntity agent,
+            String customerName,
+            List<AgentStageEntity> allStages,
+            AgentStageEntity stage,
+            int stageIndex,
+            int stageTotal,
+            String collectedSlotsText,
+            List<BailianLlmClient.Message> historySnapshot,
+            String userText,
+            String ragBlock,
+            String extraInstruction,
+            boolean closing,
+            boolean appendUserMessage,
+            boolean lastTurnInterrupted,
+            CustomerCallProfile customerProfile,
+            String previousCallMemory,
+            String ttsModel,
+            String brainBlock,
+            List<AgentGlobalIntentEntity> enabledIntents,
+            boolean thinkPlanEnabled) {
         String stagePrompt = stage == null ? "" : stage.stagePrompt;
         if (extraInstruction != null && !extraInstruction.trim().isEmpty()) {
             stagePrompt = stagePrompt + "\n"
@@ -191,13 +221,15 @@ final class OrchestratorPromptBuilder {
         } else {
             renderedMain = PromptTemplates.render(defaultTemplate, vars);
         }
+        renderedMain = stripRedundantDirectionSection(renderedMain);
+
         String voiceId = agent == null ? "" : agent.voiceId;
         TtsVoiceCatalog.VoiceProfile voiceProfile = TtsVoiceCatalog.resolveVoiceProfile(voiceId, ttsModel);
-        String voiceBlock = "\n\n" + voiceProfile.formatPromptBlock();
         String dialectHint = dialect.isEmpty() || "普通话".equals(dialect)
                 ? "" : "\n\n# 方言口吻要求\n请使用自然亲切的" + dialect + "口吻回复。";
-        String memoryBlock = previousCallMemory == null || previousCallMemory.trim().isEmpty()
-                ? "" : "\n\n" + previousCallMemory.trim();
+        String factLedgerBlock = "\n\n" + buildFactLedgerBlock(
+                agent, customerName, collectedSlotsText, previousCallMemory,
+                historySnapshot, ragBlock, voiceProfile);
         String userProfileBlock = customerProfile == null
                 ? "" : "\n\n" + customerProfile.formatUserProfileBlock().trim();
         String brainSection = brainBlock == null || brainBlock.trim().isEmpty()
@@ -205,16 +237,19 @@ final class OrchestratorPromptBuilder {
         String personaName = agent == null || agent.shortName == null || agent.shortName.trim().isEmpty()
                 ? "慧欣顾问" : agent.shortName.trim();
         String styleExample = StyleExampleSelector.selectForTurn(appContext, userText, personaName);
-        String exampleBlock = styleExample.isEmpty() ? "" : "\n\n# 语感示范\n" + styleExample;
+        String exampleBlock = styleExample.isEmpty() ? "" : "\n\n# 语感与逻辑示范\n" + styleExample;
+        String thinkBlock = thinkPlanEnabled
+                ? "\n\n" + buildThinkFirstProtocolBlock(enabledIntents, aiConfig)
+                : "";
         String systemPrompt = renderedMain
-                + voiceBlock
                 + dialectHint
-                + memoryBlock
+                + factLedgerBlock
                 + userProfileBlock
                 + brainSection
                 + exampleBlock
+                + thinkBlock
                 + buildHardGuardrailsBlock(stage, stageIndex, stageTotal, "",
-                        collectedSlotsText, closing, lastTurnInterrupted);
+                        collectedSlotsText, closing, lastTurnInterrupted, stagePrompt);
 
         List<BailianLlmClient.Message> messages = new ArrayList<>();
         messages.add(BailianLlmClient.Message.system(systemPrompt));
@@ -225,6 +260,136 @@ final class OrchestratorPromptBuilder {
             messages.add(BailianLlmClient.Message.user(userText));
         }
         return messages;
+    }
+
+    /** 构造显式「事实账本与缺失前提」区块：区分已核实客户事实与未接入的订单/资格信息。 */
+    static String buildFactLedgerBlock(
+            AgentEntity agent,
+            String customerName,
+            String collectedSlotsText,
+            String previousCallMemory,
+            List<BailianLlmClient.Message> historySnapshot,
+            String ragBlock,
+            TtsVoiceCatalog.VoiceProfile voiceProfile) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("# 事实账本与缺失前提（逻辑红线）\n");
+        sb.append("- [已确认基础] ");
+        String safeName = customerName == null || customerName.trim().isEmpty() ? "未登记" : customerName.trim();
+        sb.append("系统留资名=").append(safeName);
+        if (voiceProfile != null) {
+            sb.append(" | 顾问声线=").append(voiceProfile.genderLabel).append("（").append(voiceProfile.ageBand).append("）");
+        }
+        if (collectedSlotsText != null && !collectedSlotsText.trim().isEmpty() && !"无".equals(collectedSlotsText.trim())) {
+            sb.append(" | 已采槽位=").append(collectedSlotsText.trim());
+        } else {
+            sb.append(" | 已采槽位=无");
+        }
+        sb.append('\n');
+
+        if (previousCallMemory != null && !previousCallMemory.trim().isEmpty()) {
+            sb.append("- [历史通话记忆] ").append(previousCallMemory.trim().replace('\n', ' ')).append('\n');
+        }
+
+        StringBuilder confirmedRecord = new StringBuilder();
+        if (collectedSlotsText != null) confirmedRecord.append(collectedSlotsText).append(' ');
+        if (previousCallMemory != null) confirmedRecord.append(previousCallMemory).append(' ');
+        String confirmed = confirmedRecord.toString();
+        String scenarioAndRag = ((agent == null || agent.scenario == null) ? "" : agent.scenario)
+                + " " + (ragBlock == null ? "" : ragBlock);
+
+        boolean orderDomain = containsAny(scenarioAndRag, "产品", "设备", "型号", "订单", "下单", "回访", "续费", "巡检", "质保");
+        boolean hasKnownProduct = containsAny(confirmed, "购买型号", "设备型号", "产品型号", "购买产品", "已购产品", "已购设备", "套餐");
+        boolean joinDomain = containsAny(scenarioAndRag, "加盟", "招商", "开店", "门店");
+        boolean hasCityAndBudget = (collectedSlotsText != null
+                && (collectedSlotsText.contains("所在城市") || collectedSlotsText.contains("城市"))
+                && (collectedSlotsText.contains("预算")));
+        boolean missingRagEvidence = ragBlock == null || ragBlock.trim().isEmpty()
+                || ragBlock.startsWith("无") || ragBlock.contains("未召回到") || ragBlock.contains("边界警示");
+
+        boolean wroteGap = false;
+        if (orderDomain && !hasKnownProduct) {
+            sb.append("- [缺失前提·未接入订单明细] 系统未提供该客户具体购买的产品名称/设备型号、下单时间与个人投诉记录！")
+                    .append("【知识库参考】仅为通用公司政策条件，严禁说成“我这边查到您个人已满足”；")
+                    .append("一旦客户问自己买的是什么产品或为何上门，立刻承认需核对购买记录并中止推进“免费体检/上门巡检”。\n");
+            wroteGap = true;
+        }
+        if (joinDomain && !hasCityAndBudget) {
+            sb.append("- [缺失前提·区域与预算未明] 客户所在城市或预算规模尚未明确：严禁跳过前提直接承诺具体城市补贴数或回本周期，先聊清前提或提发城市测算表。\n");
+            wroteGap = true;
+        }
+        if (missingRagEvidence) {
+            sb.append("- [缺失前提·无直接资料依据] 本轮未命中直接政策依据：数字、优惠比例与未写明的维修保养细节严禁脑补编造，需如实告知待核实。\n");
+            wroteGap = true;
+        }
+        if (!wroteGap) {
+            sb.append("- [前提状态] 当前暂无显式系统资料缺失，仍须严格以客户原话与知识库为据。\n");
+        }
+        return sb.toString().trim();
+    }
+
+    /** Think-First 单脑先思后说输出格式协议（替代分裂的盲分类器跳阶段）。 */
+    static String buildThinkFirstProtocolBlock(List<AgentGlobalIntentEntity> enabledIntents, AiRuntimeConfig aiConfig) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("# 输出格式（先思后说，必须严格遵守）\n");
+        sb.append("每次先输出一行内部推理头，换行写 >>>，再输出自然口语（内部推理头绝不会读出声）：\n");
+        sb.append("@plan{act=动作,gap=缺失前提或无,adv=true或false,end=false或true,intent=意图名或无,cb_time=回拨时间或无,chk=一句因果自检}\n");
+        sb.append(">>>\n");
+        sb.append("这里写说给客户听的话\n");
+        sb.append("- act：ANSWER(直答疑问)|VERIFY(前提缺失需致歉核实或反问)|EMPATHY(共情降防)|EXPLAIN(讲清通用条件或价值)|ADVANCE(顺畅推进)|WAIT(对方极简嗯哦轻接)|SMALL_TALK(闲聊拉回)|CALLBACK(约回拨挂断)|REJECT(明确拒接挂断)|HANDOFF(要求转人工)|WRONG_NUM(打错号)|END(礼貌收尾)\n");
+        sb.append("- adv：仅当本轮先回答了客户疑问、没有阻断推进的 gap、且当前阶段目标真实达成时填 true；对方刚发问/质疑/拒绝或只回极简应声时必须为 false。\n");
+        sb.append("- end：仅当客户明确拒接、约改天/忙、打错号、或末尾阶段确认收尾道别时填 true。\n");
+        if ((enabledIntents != null && !enabledIntents.isEmpty())
+                || (aiConfig != null && !aiConfig.systemIntents().isEmpty())) {
+            sb.append("- 已开启全局意图（仅明确表达时填 intent，否则填无）：");
+            int added = 0;
+            java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+            if (enabledIntents != null) {
+                for (AgentGlobalIntentEntity item : enabledIntents) {
+                    if (item == null || !item.enabled) continue;
+                    seen.add(item.intentName);
+                    if (added > 0) sb.append("；");
+                    sb.append(item.intentName).append('(').append(item.actionType).append(')');
+                    added++;
+                }
+            }
+            if (aiConfig != null) {
+                for (AiRuntimeConfig.SystemIntent sys : aiConfig.systemIntents()) {
+                    if (sys == null || seen.contains(sys.name)) continue;
+                    if (added > 0) sb.append("；");
+                    sb.append(sys.name).append('(').append(sys.actionType).append(')');
+                    added++;
+                }
+            }
+            sb.append('\n');
+        }
+        return sb.toString().trim();
+    }
+
+    private static boolean containsAny(String haystack, String... needles) {
+        if (haystack == null || haystack.isEmpty()) {
+            return false;
+        }
+        for (String n : needles) {
+            if (haystack.contains(n)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String stripRedundantDirectionSection(String renderedMain) {
+        if (renderedMain == null || renderedMain.isEmpty()) {
+            return "";
+        }
+        int start = renderedMain.indexOf("# 本轮方向");
+        if (start < 0) {
+            return renderedMain;
+        }
+        int nextHeader = renderedMain.indexOf("\n# ", start + 5);
+        if (nextHeader < 0) {
+            return renderedMain.substring(0, start).trim();
+        }
+        return (renderedMain.substring(0, start).trim() + "\n\n" + renderedMain.substring(nextHeader + 1).trim()).trim();
     }
 
     static String buildHardGuardrailsBlock(AgentStageEntity stage, String collectedSlotsText, boolean closing) {
@@ -240,11 +405,18 @@ final class OrchestratorPromptBuilder {
     static String buildHardGuardrailsBlock(AgentStageEntity stage, int stageIndex, int stageTotal,
                                            String roadmap, String collectedSlotsText,
                                            boolean closing, boolean lastTurnInterrupted) {
+        String stageGoal = stage == null || stage.stagePrompt == null ? "" : stage.stagePrompt.trim();
+        return buildHardGuardrailsBlock(stage, stageIndex, stageTotal, roadmap,
+                collectedSlotsText, closing, lastTurnInterrupted, stageGoal);
+    }
+
+    static String buildHardGuardrailsBlock(AgentStageEntity stage, int stageIndex, int stageTotal,
+                                           String roadmap, String collectedSlotsText,
+                                           boolean closing, boolean lastTurnInterrupted,
+                                           String effectiveStageGoal) {
         String stageName = stage == null || stage.stageName == null || stage.stageName.isEmpty()
                 ? "开场" : stage.stageName;
-        String stageGoal = stage == null || stage.stagePrompt == null ? "" : stage.stagePrompt.trim();
-        String targetSlots = stage == null || stage.targetSlots == null || stage.targetSlots.isEmpty()
-                ? "无" : stage.targetSlots;
+        String stageGoal = effectiveStageGoal == null ? "" : effectiveStageGoal.trim();
         boolean hasFollowingStages = stageTotal > 1 && stageIndex < stageTotal - 1;
 
         StringBuilder sb = new StringBuilder();

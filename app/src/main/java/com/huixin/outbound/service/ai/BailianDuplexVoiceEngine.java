@@ -133,6 +133,8 @@ public class BailianDuplexVoiceEngine {
 
     /** 一轮回复回调。 */
     public interface ReplyCallback {
+        default void onPlan(TurnPlan plan) {}
+
         void onComplete(String fullText);
 
         void onError(Throwable error);
@@ -559,6 +561,14 @@ public class BailianDuplexVoiceEngine {
     /** 请求一轮 AI 回复，支持按场景进一步收窄本轮最大生成长度。 */
     public void requestReply(List<BailianLlmClient.Message> messages, int maxTokensOverride,
                              ReplyCallback callback) {
+        requestReply(messages, maxTokensOverride, false, callback);
+    }
+
+    /**
+     * 请求一轮 AI 回复（可选启用 Think-First `@plan{...}>>>` 流式思维头剥离与动作回调）。
+     */
+    public void requestReply(List<BailianLlmClient.Message> messages, int maxTokensOverride,
+                             boolean useThinkPlan, ReplyCallback callback) {
         cancelReply();
         final long gen = roundGenSeq.incrementAndGet();
         activeReplyRoundGen = gen;
@@ -576,7 +586,32 @@ public class BailianDuplexVoiceEngine {
         scheduler.postDelayed(fillerRunnable, FILLER_DELAY_MS);
 
         int cfgTokens = config.getLlmMaxTokens();
-        int effectiveMaxTokens = maxTokensOverride > 0 ? Math.min(cfgTokens, maxTokensOverride) : cfgTokens;
+        int baseTokens = maxTokensOverride > 0 ? Math.min(cfgTokens, maxTokensOverride) : cfgTokens;
+        int effectiveMaxTokens = useThinkPlan ? Math.max(baseTokens + 55, 150) : baseTokens;
+        final StringBuilder spokenBuffer = new StringBuilder();
+        final ThinkingStreamFilter thinkFilter = new ThinkingStreamFilter(useThinkPlan,
+                new ThinkingStreamFilter.Listener() {
+                    @Override
+                    public void onPlan(TurnPlan plan) {
+                        if (gen != activeReplyRoundGen || !speechGate.isReplyInFlight()
+                                || speechGate.isUngroundedTripped()) {
+                            return;
+                        }
+                        if (callback != null && plan != null) {
+                            callback.onPlan(plan);
+                        }
+                    }
+
+                    @Override
+                    public void onSpokenDelta(String spokenDelta) {
+                        if (gen != activeReplyRoundGen || !speechGate.isReplyInFlight()
+                                || speechGate.isUngroundedTripped()) {
+                            return;
+                        }
+                        spokenBuffer.append(spokenDelta);
+                        speechGate.consumeDelta(spokenDelta);
+                    }
+                });
         currentLlmCall = llmClient.stream(messages, config.getLlmTemperature(), effectiveMaxTokens,
                 new BailianLlmClient.Callback() {
                     @Override
@@ -593,11 +628,16 @@ public class BailianDuplexVoiceEngine {
                             llmFirstTokenMs = System.currentTimeMillis() - requestStartedAtMs;
                             publishMetrics();
                         }
-                        speechGate.consumeDelta(delta);
+                        thinkFilter.onDelta(delta);
                     }
 
                     @Override
                     public void onComplete(String fullText) {
+                        if (gen != activeReplyRoundGen || speechGate.isUngroundedTripped()
+                                || !speechGate.isReplyInFlight()) {
+                            return;
+                        }
+                        thinkFilter.finish();
                         if (gen != activeReplyRoundGen || speechGate.isUngroundedTripped()
                                 || !speechGate.isReplyInFlight()) {
                             return;
@@ -608,12 +648,16 @@ public class BailianDuplexVoiceEngine {
                         }
                         scheduler.removeCallbacks(fillerRunnable);
                         lastSynthesisActivityWallMs = TurnMetrics.elapsedNowMs();
-                        currentRoundFullReply = fullText == null ? "" : fullText.trim();
+                        String cleanFull = useThinkPlan
+                                ? (spokenBuffer.length() > 0 ? spokenBuffer.toString().trim()
+                                        : TurnPlan.stripHeader(fullText))
+                                : (fullText == null ? "" : fullText.trim());
+                        currentRoundFullReply = cleanFull;
                         speechGate.finishReplyStream();
                         ReplyCallback cb = activeReplyCallback;
                         activeReplyCallback = null;
                         if (cb != null) {
-                            cb.onComplete(fullText);
+                            cb.onComplete(cleanFull);
                         }
                     }
 

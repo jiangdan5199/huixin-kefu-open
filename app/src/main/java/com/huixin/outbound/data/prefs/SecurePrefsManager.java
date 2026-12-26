@@ -91,7 +91,7 @@ public final class SecurePrefsManager {
     private static final String K_REQUESTED_PERMISSIONS = "requested_permissions";
     private static final String K_DEMO_IDS = "demo_ids_json";
     private static final String K_PREFS_VERSION = "prefs_version";
-    private static final int CURRENT_PREFS_VERSION = 3;
+    private static final int CURRENT_PREFS_VERSION = 4;
 
     private static final String DEFAULT_REGION = "cn-beijing";
     private static final String DEFAULT_ASR_MODEL = "fun-asr-flash-8k-realtime";
@@ -99,7 +99,7 @@ public final class SecurePrefsManager {
     private static final String DEFAULT_TTS_MODEL = "qwen-audio-3.1-tts-flash";
     private static final int DEFAULT_TTS_SAMPLE_RATE = 8000;
     private static final String DEFAULT_TTS_VOICE = "longanhuan_v3.1";
-    private static final float DEFAULT_LLM_TEMPERATURE = 0.72f;
+    private static final float DEFAULT_LLM_TEMPERATURE = 0.55f;
     private static final int DEFAULT_LLM_MAX_TOKENS = 90;
     private static final String DEFAULT_LOCAL_NAME = "HuixinKefu";
     private static final int DEFAULT_DAILY_CALL_LIMIT = 200;
@@ -107,7 +107,7 @@ public final class SecurePrefsManager {
     private static final int DEFAULT_COOLDOWN_MAX_SEC = 30;
     private static final int DEFAULT_RING_TIMEOUT_SEC = 28;
     private static final int DEFAULT_MAX_RETRY = 1;
-    private static final int DEFAULT_DIALOG_HISTORY_ROUNDS = 6;
+    private static final int DEFAULT_DIALOG_HISTORY_ROUNDS = 8;
     private static final int DEFAULT_MAX_TURNS_PER_STAGE = 5;
     private static final int DEFAULT_ASR_SILENCE_HIGH_MS = 550;
     private static final int DEFAULT_ASR_SILENCE_MID_MS = 700;
@@ -181,10 +181,11 @@ public final class SecurePrefsManager {
         upgradeIfLegacyInt(ed, K_SILENCE_CHECK_SEC, DEFAULT_SILENCE_CHECK_SEC, 8, 7);
         if (prefs.contains(K_LLM_TEMPERATURE)) {
             float t = prefs.getFloat(K_LLM_TEMPERATURE, DEFAULT_LLM_TEMPERATURE);
-            if (Math.abs(t - 0.65f) < 0.005f) {
+            if (Math.abs(t - 0.65f) < 0.005f || Math.abs(t - 0.72f) < 0.005f) {
                 ed.putFloat(K_LLM_TEMPERATURE, DEFAULT_LLM_TEMPERATURE);
             }
         }
+        upgradeIfLegacyInt(ed, K_DIALOG_HISTORY_ROUNDS, DEFAULT_DIALOG_HISTORY_ROUNDS, 6);
         upgradeIfLegacyInt(ed, K_LLM_MAX_TOKENS, DEFAULT_LLM_MAX_TOKENS, 120, 180);
         ed.putInt(K_PREFS_VERSION, CURRENT_PREFS_VERSION).apply();
     }
