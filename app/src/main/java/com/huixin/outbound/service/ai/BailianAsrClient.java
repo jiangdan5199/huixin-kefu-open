@@ -247,6 +247,9 @@ public class BailianAsrClient {
 
         @Override
         public void onClosed(WebSocket socket, int code, String reason) {
+            if (socket != webSocket) {
+                return;
+            }
             taskStarted = false;
             webSocket = null;
             if (listener != null) {
@@ -259,6 +262,9 @@ public class BailianAsrClient {
 
         @Override
         public void onFailure(WebSocket socket, Throwable error, Response response) {
+            if (webSocket != null && socket != webSocket) {
+                return;
+            }
             taskStarted = false;
             webSocket = null;
             Logger.e(TAG, "asr socket failure: " + (error == null ? "unknown" : error.getMessage()));
@@ -270,6 +276,9 @@ public class BailianAsrClient {
     }
 
     private void handleTextEvent(WebSocket socket, String text) {
+        if (socket != webSocket) {
+            return;
+        }
         try {
             JSONObject root = new JSONObject(text);
             JSONObject header = root.optJSONObject("header");
@@ -277,6 +286,10 @@ public class BailianAsrClient {
                 return;
             }
             String event = header.optString("event");
+            String eventTaskId = header.optString("task_id", "");
+            if (!eventTaskId.isEmpty() && taskId != null && !eventTaskId.equals(taskId)) {
+                return;
+            }
             switch (event) {
                 case "task-started":
                     taskStarted = true;
@@ -293,7 +306,10 @@ public class BailianAsrClient {
                 case "task-failed":
                     String message = header.optString("error_message", "识别任务失败");
                     Logger.e(TAG, "asr task-failed: " + message);
-                    if (listener != null) {
+                    taskStarted = false;
+                    if (!closed) {
+                        socket.close(1000, "asr task-failed");
+                    } else if (listener != null) {
                         listener.onError(message);
                     }
                     break;

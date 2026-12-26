@@ -5,12 +5,26 @@
       "intentName": "结束通话",
       "triggerExamples": "别打了,别再打过来了,没兴趣别再联系,我要挂了,挂了吧,先挂了,就这样吧挂了,没有其他问题了,先这样吧不打扰了,再见,拜拜,已经换别家了",
       "actionType": "END_CALL"
+    },
+    {
+      "intentId": "sys_human_handoff",
+      "intentName": "转接人工",
+      "triggerExamples": "转人工,转接人工,找人工,人工客服,人工服务,真人来接,真人接听,叫专员来,找你们领导",
+      "actionType": "HUMAN_HANDOFF"
+    },
+    {
+      "intentId": "sys_wrong_number",
+      "intentName": "打错号码",
+      "triggerExamples": "打错了,打错电话,找错人了,不是本人,换号了,我不认识",
+      "actionType": "WRONG_NUMBER"
     }
   ],
   "turnInstructions": {
     "intentPrefix": "本轮优先执行：",
     "closing": "用一句简短实在的真人告别直接结束（例如“行，那不打扰您忙啦，再见！”），禁止再凑第二句、禁止客服套话。",
     "endCall": "用一句自然干脆的真人告别结束通话，禁止客服套话、禁止再发问。",
+    "humanHandoff": "如实说明正在呼叫人工专员接听，请对方稍等几秒不要挂机，绝不假装已经转接成功、也不继续推销。",
+    "wrongNumber": "确认打错或非本人后立刻简短致歉，说明会核实修改号码后一句道别挂断，绝不继续推销。",
     "fillerResume": "对方刚才只轻哼了一声表示在听，还没回答核心问题。禁止说“信号不好”“没听清”“我换个问法”，直接用一句自然大白话把当下正题问明白，绝不重背开场白。",
     "silenceFollowUp": "对方一直没声音，随口确认一下是不是还在听（如“喂？还在听吗？”），别说客套话。",
     "silenceFollowUp1": "对方几秒没回应，随口自然问一句（如“喂，能听清不？”），别重复上一句长话。",
@@ -22,6 +36,7 @@
     "smallTalkBanner": "闲聊承接 · 正在拉回主线",
     "callbackReasonPrefix": "通话中约定回拨（",
     "callbackReasonSuffix": "）",
-    "rejectFollowStatus": "无效号码"
+    "rejectFollowStatus": "无效号码",
+    "wrongNumberFollowStatus": "错号/非本人"
   }
 }

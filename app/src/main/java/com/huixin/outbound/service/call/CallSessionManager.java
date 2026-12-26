@@ -86,6 +86,12 @@ public class CallSessionManager {
     private volatile int silenceProbeCount;
     private volatile long lastSilenceCheckAtMs;
     private volatile long lastTranscriptMs;
+    private volatile boolean silenceFinalHangupArmed;
+    private volatile long silenceHangupDeadlineMs;
+    private volatile long silenceForceEndDeadlineMs;
+    private volatile long humanHandoffPendingAtMs;
+    private volatile boolean errorHangupTriggered;
+    private volatile int consecutiveEngineErrors;
     private volatile long activeRecordId;
     private volatile long activeAttemptId;
     private volatile long activeCustomerId;
@@ -184,8 +190,39 @@ public class CallSessionManager {
             return;
         }
         lastSilenceCheckAtMs = now;
+        if (silenceForceEndDeadlineMs > 0L && now >= silenceForceEndDeadlineMs) {
+            Logger.w(TAG, "force endCall after hangup watchdog timeout");
+            silenceForceEndDeadlineMs = 0L;
+            silenceFinalHangupArmed = false;
+            endCall(connectedAtMs > 0L, "静默或挂断超时自动结束");
+            return;
+        }
         if (CallSession.get().current().humanTakeover) {
+            humanHandoffPendingAtMs = 0L;
+            silenceFinalHangupArmed = false;
             lastCustomerSpeechAtMs = now;
+            return;
+        }
+        if (humanHandoffPendingAtMs > 0L) {
+            if (now - humanHandoffPendingAtMs < 15_000L) {
+                lastCustomerSpeechAtMs = now;
+                return;
+            }
+            humanHandoffPendingAtMs = 0L;
+            lastCustomerSpeechAtMs = now;
+            BailianDuplexVoiceEngine eng = voiceEngine;
+            if (eng != null) {
+                eng.speakFixed("不好意思让您久等了，这边人工专员暂时都在忙线，我先把您的问题记下，稍后回拨给您您看行吗？");
+            }
+            return;
+        }
+        if (silenceFinalHangupArmed) {
+            if (now >= silenceHangupDeadlineMs) {
+                Logger.w(TAG, "silence #3 hangup watchdog fired, force hangup");
+                silenceFinalHangupArmed = false;
+                silenceForceEndDeadlineMs = now + 5000L;
+                CallController.get().hangup(appContext);
+            }
             return;
         }
         int thresholdSec = prefs.getSilenceCheckSec();
@@ -193,6 +230,9 @@ public class CallSessionManager {
             return;
         }
         BailianDuplexVoiceEngine engine = voiceEngine;
+        if (engine != null) {
+            engine.recoverStalledSynthesisIfNeeded();
+        }
         if (engine != null && (engine.isSpeaking() || engine.hasPendingTurn())) {
             lastCustomerSpeechAtMs = now;
             return;
@@ -214,6 +254,10 @@ public class CallSessionManager {
             return;
         }
         int probeIndex = ++silenceProbeCount;
+        if (probeIndex >= StageIntentOrchestrator.MAX_SILENCE_PROBES) {
+            silenceFinalHangupArmed = true;
+            silenceHangupDeadlineMs = now + 12_000L;
+        }
         Logger.i(TAG, "customer silent " + (silentMs / 1000L) + "s, probe #" + probeIndex);
         orchestrator.onSilenceDetected((int) (silentMs / 1000L), probeIndex);
     }
@@ -443,6 +487,12 @@ public class CallSessionManager {
             lastCustomerSpeechAtMs = System.currentTimeMillis();
             lastSilenceCheckAtMs = 0L;
             silenceProbeCount = 0;
+            silenceFinalHangupArmed = false;
+            silenceHangupDeadlineMs = 0L;
+            silenceForceEndDeadlineMs = 0L;
+            humanHandoffPendingAtMs = 0L;
+            errorHangupTriggered = false;
+            consecutiveEngineErrors = 0;
             lastTranscriptMs = 0L;
             activeRecordId = 0L;
             activeAttemptId = 0L;
@@ -484,6 +534,12 @@ public class CallSessionManager {
             lastCustomerSpeechAtMs = now;
             lastSilenceCheckAtMs = now;
             silenceProbeCount = 0;
+            silenceFinalHangupArmed = false;
+            silenceHangupDeadlineMs = 0L;
+            silenceForceEndDeadlineMs = 0L;
+            humanHandoffPendingAtMs = 0L;
+            errorHangupTriggered = false;
+            consecutiveEngineErrors = 0;
             lastTranscriptMs = 0L;
         }
         Logger.i(TAG, "call connected, start audio + ai");
@@ -565,6 +621,10 @@ public class CallSessionManager {
     private void stopAudioAndEngine() {
         openingCoordinator.reset();
         deferredMidSpeechAnswer = "";
+        silenceFinalHangupArmed = false;
+        silenceHangupDeadlineMs = 0L;
+        silenceForceEndDeadlineMs = 0L;
+        humanHandoffPendingAtMs = 0L;
         mainHandler.removeCallbacksAndMessages(null);
         BailianDuplexVoiceEngine engine = voiceEngine;
         voiceEngine = null;
@@ -605,7 +665,11 @@ public class CallSessionManager {
                 Logger.i(TAG, "greet deadline reached while customer speaking, yield opening");
             }
             lastCustomerSpeechAtMs = System.currentTimeMillis();
-            silenceProbeCount = 0;
+            if (!silenceFinalHangupArmed || (text != null && text.trim().length() >= 2)) {
+                silenceProbeCount = 0;
+                silenceFinalHangupArmed = false;
+                humanHandoffPendingAtMs = 0L;
+            }
             CallSession.get().updateSpeaking(false, true);
             BailianDuplexVoiceEngine eng = voiceEngine;
             if (eng != null) eng.maybePlayListenerBackchannel(text, openingCoordinator.isPending());
@@ -616,6 +680,7 @@ public class CallSessionManager {
             if (!callActive) return;
             lastCustomerSpeechAtMs = System.currentTimeMillis();
             silenceProbeCount = 0;
+            silenceFinalHangupArmed = false;
             if (answerable && text != null && !text.trim().isEmpty()) {
                 deferredMidSpeechAnswer = text.trim();
             }
@@ -630,6 +695,9 @@ public class CallSessionManager {
             deferredMidSpeechAnswer = "";
             lastCustomerSpeechAtMs = System.currentTimeMillis();
             silenceProbeCount = 0;
+            silenceFinalHangupArmed = false;
+            humanHandoffPendingAtMs = 0L;
+            consecutiveEngineErrors = 0;
             CallSession.get().updateSpeaking(false, false);
             CallSession.get().appendTranscript(new TranscriptLine(
                     TranscriptLine.ROLE_CUSTOMER, text, relativeMs(beginMs), resolveMarker(text)));
@@ -702,7 +770,33 @@ public class CallSessionManager {
                     TranscriptLine.ROLE_SYSTEM, "客户插话，已停止播报", relativeMs(0L), TranscriptLine.MARKER_NONE));
         }
 
-        @Override public void onError(String message) { Logger.w(TAG, "engine error: " + message); }
+        @Override
+        public void onError(String message) {
+            Logger.w(TAG, "engine error: " + message);
+            if (!callActive) return;
+            notifyError(message);
+            if (CallSession.get().current().humanTakeover || errorHangupTriggered) {
+                return;
+            }
+            consecutiveEngineErrors++;
+            boolean fatalAsr = message != null && (message.contains("重连失败")
+                    || message.contains("API Key") || message.contains("未配置") || message.contains("非法字符"));
+            if (fatalAsr || consecutiveEngineErrors >= 2) {
+                triggerErrorFailSafeHangup();
+            }
+        }
+
+        private void triggerErrorFailSafeHangup() {
+            errorHangupTriggered = true;
+            Logger.w(TAG, "trigger error fail-safe apology & hangup");
+            BailianDuplexVoiceEngine eng = voiceEngine;
+            if (eng != null) {
+                eng.speakFixed("不好意思，这边通话信号突然有点异常，我一会儿再打给您，请见谅。");
+            }
+            mainHandler.removeCallbacks(hangupRunnable);
+            mainHandler.postDelayed(hangupRunnable, 4500L);
+            silenceForceEndDeadlineMs = System.currentTimeMillis() + 9500L;
+        }
 
         @Override
         public void onMetrics(BailianDuplexVoiceEngine.Metrics metrics) {
@@ -726,8 +820,10 @@ public class CallSessionManager {
             if (!callActive) return;
             long delayMs = Math.max(250L, Math.min(6000L, audioRouter.pendingUplinkMs() + 450L));
             Logger.i(TAG, "hangup after speech: " + reason + " delayMs=" + delayMs);
+            silenceFinalHangupArmed = false;
             mainHandler.removeCallbacks(hangupRunnable);
             mainHandler.postDelayed(hangupRunnable, delayMs);
+            silenceForceEndDeadlineMs = System.currentTimeMillis() + delayMs + 5000L;
         }
 
         @Override public void onMarkCustomerGrade(String grade) { Logger.i(TAG, "customer marked as " + grade); }
@@ -736,8 +832,35 @@ public class CallSessionManager {
             Logger.i(TAG, "callback reminder at " + remindAtMs + " reason=" + reason);
         }
 
+        @Override
+        public void onHumanHandoffRequested(String reason) {
+            if (!callActive) return;
+            humanHandoffPendingAtMs = System.currentTimeMillis();
+            lastCustomerSpeechAtMs = System.currentTimeMillis();
+            silenceProbeCount = 0;
+            silenceFinalHangupArmed = false;
+            notifyError("客户要求转人工，请立即点击「人工接管」");
+            vibrateHandoffAlert();
+        }
+
         @Override public void onError(String message) {
             if (callActive) notifyError(message);
+        }
+    }
+
+    private void vibrateHandoffAlert() {
+        try {
+            android.os.Vibrator vibrator = (android.os.Vibrator) appContext.getSystemService(Context.VIBRATOR_SERVICE);
+            if (vibrator != null) {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    vibrator.vibrate(android.os.VibrationEffect.createOneShot(350L,
+                            android.os.VibrationEffect.DEFAULT_AMPLITUDE));
+                } else {
+                    vibrator.vibrate(350L);
+                }
+            }
+        } catch (SecurityException error) {
+            Logger.w(TAG, "vibrate permission denied", error);
         }
     }
 

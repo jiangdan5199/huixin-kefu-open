@@ -153,26 +153,53 @@ final class IntentRoutingHelper {
     }
 
     static AgentGlobalIntentEntity prefilter(String userText, List<AgentGlobalIntentEntity> intents) {
-        if (userText == null || intents == null) {
+        return prefilter(userText, intents, null);
+    }
+
+    static AgentGlobalIntentEntity prefilter(String userText, List<AgentGlobalIntentEntity> intents,
+                                           AiRuntimeConfig aiConfig) {
+        if (userText == null) {
             return null;
         }
         String normalized = userText.replaceAll("\\s+", "");
         if (normalized.length() < 2) {
             return null;
         }
-        for (AgentGlobalIntentEntity intent : intents) {
-            if (intent == null || !intent.enabled) {
-                continue;
-            }
-            String examples = intent.triggerExamples == null ? "" : intent.triggerExamples;
-            for (String example : examples.split("[,，;；\\n]+")) {
-                String keyword = example.trim().replaceAll("\\s+", "");
-                if (keyword.length() >= 2 && normalized.contains(keyword)) {
+        if (intents != null) {
+            for (AgentGlobalIntentEntity intent : intents) {
+                if (intent == null || !intent.enabled) {
+                    continue;
+                }
+                if (matchesTriggerExamples(normalized, intent.triggerExamples)) {
                     return intent;
                 }
             }
         }
+        if (aiConfig != null) {
+            for (AiRuntimeConfig.SystemIntent sys : aiConfig.systemIntents()) {
+                if (sys != null && StageIntentOrchestrator.ACTION_HUMAN_HANDOFF.equals(sys.actionType)
+                        && matchesTriggerExamples(normalized, sys.triggerExamples)) {
+                    AgentGlobalIntentEntity hit = new AgentGlobalIntentEntity();
+                    hit.intentName = sys.name;
+                    hit.actionType = sys.actionType;
+                    hit.triggerExamples = sys.triggerExamples;
+                    hit.enabled = true;
+                    return hit;
+                }
+            }
+        }
         return null;
+    }
+
+    private static boolean matchesTriggerExamples(String normalizedText, String triggerExamples) {
+        String examples = triggerExamples == null ? "" : triggerExamples;
+        for (String example : examples.split("[,，;；\\n]+")) {
+            String keyword = example.trim().replaceAll("\\s+", "");
+            if (keyword.length() >= 2 && normalizedText.contains(keyword)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static boolean isSystemIntentId(AiRuntimeConfig aiConfig, String intentId) {
@@ -225,13 +252,34 @@ final class IntentRoutingHelper {
     static boolean isHangupAction(String actionType) {
         return AgentGlobalIntentEntity.ACTION_CALLBACK_HANGUP.equals(actionType)
                 || AgentGlobalIntentEntity.ACTION_REJECT_HANGUP.equals(actionType)
-                || StageIntentOrchestrator.ACTION_END_CALL.equals(actionType);
+                || StageIntentOrchestrator.ACTION_END_CALL.equals(actionType)
+                || StageIntentOrchestrator.ACTION_WRONG_NUMBER.equals(actionType);
+    }
+
+    static boolean isHumanHandoffClassification(IntentClassification classification) {
+        return classification != null
+                && (StageIntentOrchestrator.ACTION_HUMAN_HANDOFF.equals(classification.actionType)
+                || "sys_human_handoff".equals(classification.intentId));
+    }
+
+    static boolean isWrongNumberClassification(IntentClassification classification) {
+        return classification != null
+                && (StageIntentOrchestrator.ACTION_WRONG_NUMBER.equals(classification.actionType)
+                || "sys_wrong_number".equals(classification.intentId));
     }
 
     static boolean isEndCallClassification(AiRuntimeConfig aiConfig, IntentClassification classification) {
-        return classification != null
-                && (StageIntentOrchestrator.ACTION_END_CALL.equals(classification.actionType)
-                || isSystemIntentId(aiConfig, classification.intentId));
+        if (classification == null) {
+            return false;
+        }
+        if (StageIntentOrchestrator.ACTION_END_CALL.equals(classification.actionType)) {
+            return true;
+        }
+        if (classification.actionType != null && !classification.actionType.isEmpty()
+                && !"NONE".equals(classification.actionType)) {
+            return false;
+        }
+        return "sys_end_call".equals(classification.intentId);
     }
 
     /** 校验分类结果是否真正达到拦截门槛；挂断类动作使用更高置信度阈值。 */

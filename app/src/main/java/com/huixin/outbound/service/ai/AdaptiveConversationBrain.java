@@ -54,6 +54,9 @@ final class AdaptiveConversationBrain {
     private static final Pattern AI_PRICE_POLICY_ANSWER_CUE = Pattern.compile(
             "(?:折|元|万|补贴|回本|巡检|费用|价格|标准|政策|优惠|测算|文字明细|对照)");
 
+    private static final Pattern SEVERE_ABUSE_PATTERN = Pattern.compile(
+            "(?:滚蛋?|去死|神经病|有病|脑残|傻逼|智障|骗子|骚扰电话|报警|投诉到底)");
+
     private final ConversationState state = new ConversationState();
 
     synchronized void reset() {
@@ -77,12 +80,14 @@ final class AdaptiveConversationBrain {
         }
         String action = localHit.actionType;
         boolean rejectOrEnd = AgentGlobalIntentEntity.ACTION_REJECT_HANGUP.equals(action)
-                || StageIntentOrchestrator.ACTION_END_CALL.equals(action);
+                || StageIntentOrchestrator.ACTION_END_CALL.equals(action)
+                || StageIntentOrchestrator.ACTION_WRONG_NUMBER.equals(action);
         if (!rejectOrEnd) {
             return false;
         }
         String text = userText.trim();
-        return CustomerCallProfile.isHardRefusalOrGoodbye(text) && !REVERSAL_MARKER.matcher(text).find();
+        return (CustomerCallProfile.isHardRefusalOrGoodbye(text) || SEVERE_ABUSE_PATTERN.matcher(text).find())
+                && !REVERSAL_MARKER.matcher(text).find();
     }
 
     synchronized ConversationState.ConversationAction onCustomerTurn(
@@ -93,8 +98,10 @@ final class AdaptiveConversationBrain {
             boolean closing,
             boolean softDeclineRetention) {
         String text = userText == null ? "" : userText.trim();
+        state.repeatedTopic = "";
         extractUnresolvedQuestionsLocked(text);
         inferSignalsLocked(text, profile);
+        detectRepeatedTopicLocked(text);
 
         ConversationState.ConversationAction action;
         if (closing || state.willingness == ConversationState.Willingness.UNWILLING) {
@@ -189,6 +196,10 @@ final class AdaptiveConversationBrain {
                     .append(String.join("、", state.answeredTopics))
                     .append("（已说明的勿重复背诵）\n");
         }
+        if (!state.repeatedTopic.isEmpty()) {
+            sb.append("- [事实·客户重复追问] 客户再次问及「").append(state.repeatedTopic)
+                    .append("」，说明上次没听清或仍有疑虑；请务必换一种更通俗直观的说法举例讲清，严禁一字不差复读原话！\n");
+        }
         if (state.interruptionStatus != ConversationState.InterruptionStatus.NONE) {
             sb.append("- [事实·打断状态] ").append(state.interruptionStatus.label).append('\n');
         }
@@ -239,7 +250,9 @@ final class AdaptiveConversationBrain {
     }
 
     private void inferSignalsLocked(String userText, CustomerCallProfile profile) {
-        if (CustomerCallProfile.isHardRefusalOrGoodbye(userText) && !REVERSAL_MARKER.matcher(userText).find()) {
+        boolean severeAbuse = SEVERE_ABUSE_PATTERN.matcher(userText).find();
+        if ((severeAbuse || CustomerCallProfile.isHardRefusalOrGoodbye(userText))
+                && !REVERSAL_MARKER.matcher(userText).find()) {
             state.willingness = ConversationState.Willingness.UNWILLING;
         } else if (BUSY_PATTERN.matcher(userText).find() && !REVERSAL_MARKER.matcher(userText).find()) {
             state.willingness = ConversationState.Willingness.BUSY;
@@ -261,6 +274,19 @@ final class AdaptiveConversationBrain {
             state.mainConcern = "身份核实";
         } else if (USAGE_CONCERN_PATTERN.matcher(userText).find()) {
             state.mainConcern = "使用体验";
+        }
+    }
+
+    private void detectRepeatedTopicLocked(String userText) {
+        if (state.answeredTopics.isEmpty() || userText.isEmpty()) {
+            return;
+        }
+        if (state.answeredTopics.contains("政策与费用") && PRICE_CONCERN_PATTERN.matcher(userText).find()) {
+            state.repeatedTopic = "政策与费用";
+        } else if (state.answeredTopics.contains("公司身份") && IDENTITY_QUERY_PATTERN.matcher(userText).find()) {
+            state.repeatedTopic = "公司身份";
+        } else if (state.answeredTopics.contains("使用体验") && USAGE_CONCERN_PATTERN.matcher(userText).find()) {
+            state.repeatedTopic = "使用体验";
         }
     }
 

@@ -20,6 +20,8 @@ public class StageIntentOrchestrator {
 
     private static final String TAG = "StageOrchestrator";
     public static final String ACTION_END_CALL = "END_CALL";
+    public static final String ACTION_HUMAN_HANDOFF = "HUMAN_HANDOFF";
+    public static final String ACTION_WRONG_NUMBER = "WRONG_NUMBER";
     private static final long GATE_OPEN_TIMEOUT_MS = 750L;
     private static final long HANGUP_FALLBACK_TIMEOUT_MS = 8000L;
     public static final int MAX_SILENCE_PROBES = 3;
@@ -34,6 +36,7 @@ public class StageIntentOrchestrator {
         void onHangupAfterSpeech(String reason);
         void onMarkCustomerGrade(String grade);
         void onCallbackReminderCreated(long remindAtMs, String reason);
+        default void onHumanHandoffRequested(String reason) {}
         void onError(String message);
     }
 
@@ -83,6 +86,7 @@ public class StageIntentOrchestrator {
     private String lastAiSentence = "";
     private String pendingHangupReason;
     private String pendingCallbackTimeText;
+    private int consecutiveReplyErrors;
     private volatile boolean hangupCommitted;
     private volatile boolean prepared;
     private volatile boolean openingRequested;
@@ -209,7 +213,7 @@ public class StageIntentOrchestrator {
             mainlineTurn(userText, resumeInstr, turnId, false);
             return;
         }
-        AgentGlobalIntentEntity localHit = IntentRoutingHelper.prefilter(userText, intents);
+        AgentGlobalIntentEntity localHit = IntentRoutingHelper.prefilter(userText, intents, aiConfig);
         if (localHit != null && (!IntentRoutingHelper.isHangupAction(localHit.actionType)
                 || AdaptiveConversationBrain.isUnambiguousHardRefusal(userText, localHit))) {
             if (IntentRoutingHelper.isHangupAction(localHit.actionType)) {
@@ -263,6 +267,8 @@ public class StageIntentOrchestrator {
         if (probeIndex >= MAX_SILENCE_PROBES && pendingHangupReason == null) {
             pendingHangupReason = "MODEL_END";
             turnAutoClosingArmed = false;
+            mainHandler.removeCallbacks(hangupFallbackRunnable);
+            mainHandler.postDelayed(hangupFallbackRunnable, HANGUP_FALLBACK_TIMEOUT_MS);
         }
         requestReply(messages, 0L);
     }
@@ -336,12 +342,15 @@ public class StageIntentOrchestrator {
                 }
                 boolean isHangup = IntentRoutingHelper.isHangupAction(classification.actionType);
                 boolean isEndCall = IntentRoutingHelper.isEndCallClassification(aiConfig, classification);
+                boolean isHumanHandoff = IntentRoutingHelper.isHumanHandoffClassification(classification);
+                boolean isWrongNumber = IntentRoutingHelper.isWrongNumberClassification(classification);
                 boolean isRejectOrEnd = isEndCall
                         || AgentGlobalIntentEntity.ACTION_REJECT_HANGUP.equals(classification.actionType);
-                if (!silenceProbe && isRejectOrEnd && tryHandleSoftDeclineRetention(expectedTurnSeq, userText)) {
+                if (!silenceProbe && !isHumanHandoff && !isWrongNumber
+                        && isRejectOrEnd && tryHandleSoftDeclineRetention(expectedTurnSeq, userText)) {
                     return;
                 }
-                if (mainlineDone && !gatedUnplayed && !isHangup) {
+                if (mainlineDone && !gatedUnplayed && !isHangup && !isHumanHandoff) {
                     // 主线已完成播报，仅静默执行阶段跳转，不再打断或重播一次非挂断回复
                     engine.setSpeechGate(true);
                     AgentGlobalIntentEntity intent = IntentRoutingHelper.findIntent(intents, classification.intentId);
@@ -360,6 +369,8 @@ public class StageIntentOrchestrator {
                 rollbackUnplayedMainline(expectedTurnSeq);
                 engine.cancelAndFlushReply();
                 engine.setSpeechGate(true);
+                if (isHumanHandoff) { applyHumanHandoff(userText, expectedTurnSeq); return; }
+                if (isWrongNumber) { applyWrongNumber(userText, expectedTurnSeq); return; }
                 if (isEndCall) { applyEndCall(userText, expectedTurnSeq); return; }
                 AgentGlobalIntentEntity intent = IntentRoutingHelper.findIntent(intents, classification.intentId);
                 if (intent == null) {
@@ -423,6 +434,12 @@ public class StageIntentOrchestrator {
                 turnAutoClosingArmed = false;
                 runRagReply(userText, intent.responsePrompt, true, true, false, turnId);
                 break;
+            case ACTION_HUMAN_HANDOFF:
+                applyHumanHandoff(userText, turnId);
+                break;
+            case ACTION_WRONG_NUMBER:
+                applyWrongNumber(userText, turnId);
+                break;
             case ACTION_END_CALL:
                 applyEndCall(userText, turnId);
                 break;
@@ -439,6 +456,34 @@ public class StageIntentOrchestrator {
                 runRagReply(userText, intent.responsePrompt, false, true, false, turnId);
                 break;
         }
+    }
+
+    /** 客户要求转人工：如实告知正在呼叫专员接听，并立即震动与高亮通知操作员点击人工接管，不挂断也不假装已接通。 */
+    private void applyHumanHandoff(String userText, long turnId) {
+        synchronized (turnLock) {
+            turnSuppressAdvance = true;
+            disarmAutoClosingLocked();
+        }
+        notifyBanner("客户要求转人工 · 请点击「人工接管」");
+        Logger.i(TAG, "human handoff requested");
+        if (callback != null) {
+            callback.onHumanHandoffRequested(userText);
+        }
+        runRagReply(userText, aiConfig.instruction("humanHandoff",
+                "如实说明正在呼叫人工专员接听，请对方稍等几秒不要挂机，绝不假装已经转接成功、也不继续推销。"),
+                false, false, false, turnId);
+    }
+
+    /** 客户反馈打错号码/非本人：核实致歉并一句道别挂断，同时标记为错号而非继续推销。 */
+    private void applyWrongNumber(String userText, long turnId) {
+        notifyBanner("全局意图拦截：打错号码");
+        Logger.i(TAG, "wrong number detected, apologizing and ending call");
+        pendingHangupReason = "WRONG_NUMBER";
+        turnAutoClosingArmed = false;
+        pendingCallbackTimeText = null;
+        runRagReply(userText, aiConfig.instruction("wrongNumber",
+                "确认打错或非本人后立刻简短致歉，说明会核实修改号码后一句道别挂断，绝不继续推销。"),
+                true, false, false, turnId);
     }
 
     /** 模型判定应当结束通话：生成礼貌收尾话术，播报完毕后挂断。 */
@@ -521,6 +566,7 @@ public class StageIntentOrchestrator {
                 if (stopped || (turnId > 0L && isTurnStale(turnId))) {
                     return;
                 }
+                consecutiveReplyErrors = 0;
                 String reply = fullText == null ? "" : fullText.trim();
                 boolean farewellClosing;
                 boolean canEvaluateStageNow;
@@ -553,7 +599,14 @@ public class StageIntentOrchestrator {
             @Override
             public void onError(Throwable error) {
                 Logger.w(TAG, "reply failed", error);
-                if (pendingHangupReason != null) performHangupActions();
+                consecutiveReplyErrors++;
+                if (pendingHangupReason != null) {
+                    performHangupActions();
+                } else if (consecutiveReplyErrors >= 2 && !stopped) {
+                    Logger.w(TAG, "consecutive reply errors reached threshold, ending call gracefully");
+                    pendingHangupReason = "MODEL_END";
+                    performHangupActions();
+                }
                 if (callback != null) callback.onError("AI 回复失败：" + messageOf(error));
             }
         });

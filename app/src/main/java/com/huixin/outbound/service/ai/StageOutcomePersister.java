@@ -24,6 +24,9 @@ final class StageOutcomePersister {
                                       String callbackTimeText, StageIntentOrchestrator.Callback callback) {
         if ("CALLBACK".equals(reason)) {
             recordCallbackReminder(appContext, aiConfig, customerId, customerName, phone, callbackTimeText, callback);
+        } else if ("WRONG_NUMBER".equals(reason)) {
+            String wrongStatus = aiConfig.instruction("wrongNumberFollowStatus", "错号/非本人");
+            markCustomerGrade(appContext, customerId, "D", wrongStatus, callback);
         } else if ("REJECT".equals(reason)) {
             markCustomerGrade(appContext, aiConfig, customerId, "D", callback);
         }
@@ -65,6 +68,11 @@ final class StageOutcomePersister {
                                   long customerId, String grade,
                                   StageIntentOrchestrator.Callback callback) {
         String followStatus = aiConfig.instruction("rejectFollowStatus", "无效号码");
+        markCustomerGrade(appContext, customerId, grade, followStatus, callback);
+    }
+
+    static void markCustomerGrade(Context appContext, long customerId, String grade,
+                                  String followStatus, StageIntentOrchestrator.Callback callback) {
         CustomerRepository.get(appContext).updateIntentGradeAndFollowStatus(customerId, grade, followStatus,
                 new RepositoryCallback<Boolean>() {
                     @Override

@@ -30,6 +30,8 @@ public class BailianDuplexVoiceEngine {
     private static final long WINDOW_LOW_MS = 850L;
     /** 低灵敏度超时但声音仍持续时的最大滞后容错间隔（毫秒）。 */
     private static final long ACTIVE_VAD_FALLBACK_GAP_MS = 350L;
+    /** 合成/推理卡死无进展超过该阈值（且未在放音）则自动解锁，避免饿死静默探测。 */
+    private static final long SYNTHESIS_STALL_TIMEOUT_MS = 12_000L;
     /** 判定为实质内容的最小字数（不含标点）。 */
     private static final int SUBSTANTIVE_MIN_CHARS = 3;
     /** 附和词豁免后的冷却时间：连续附和不再反复开窗。 */
@@ -182,6 +184,7 @@ public class BailianDuplexVoiceEngine {
     private volatile boolean ipuActive;
     private volatile long currentRoundStartWallMs;
     private volatile long currentRoundFirstAudibleWallMs;
+    private volatile long lastSynthesisActivityWallMs;
     private final AtomicLong roundGenSeq = new AtomicLong(0L);
     private volatile long activeReplyRoundGen;
     private int fillerIndex;
@@ -383,6 +386,29 @@ public class BailianDuplexVoiceEngine {
         return speechGate.isReplyInFlight() || ttsClient.isRoundActive() || hasBufferedGatedSpeech();
     }
 
+    /** 若合成/门控链路在无放音情况下长时间卡死，主动取消并解卡，防止静默计时永不触发。 */
+    public boolean recoverStalledSynthesisIfNeeded() {
+        return recoverStalledSynthesisIfNeeded(SYNTHESIS_STALL_TIMEOUT_MS);
+    }
+
+    boolean recoverStalledSynthesisIfNeeded(long stallTimeoutMs) {
+        if (!isSynthesisPending()) {
+            return false;
+        }
+        AudioFlushControl control = audioFlushControl;
+        if (control != null && control.isAiPlaybackActive()) {
+            return false;
+        }
+        long lastAct = lastSynthesisActivityWallMs;
+        if (lastAct <= 0L || (TurnMetrics.elapsedNowMs() - lastAct) < stallTimeoutMs) {
+            return false;
+        }
+        Logger.w(TAG, "synthesis stalled for " + (TurnMetrics.elapsedNowMs() - lastAct) + "ms, reset round");
+        cancelReply();
+        speechGate.setSpeechGate(true);
+        return true;
+    }
+
     /** AI 当前是否在播报（含底层 SCO 队列仍在放音的尾音窗口，供 VAD 持续检测打断）。 */
     public boolean isSpeaking() {
         return isSynthesisPending() || (audioFlushControl != null && audioFlushControl.isAiPlaybackActive());
@@ -519,6 +545,7 @@ public class BailianDuplexVoiceEngine {
         speechGate.startReplyRound(gen);
         currentRoundFullReply = "";
         currentRoundStartWallMs = TurnMetrics.elapsedNowMs();
+        lastSynthesisActivityWallMs = currentRoundStartWallMs;
         currentRoundFirstAudibleWallMs = 0L;
         activeReplyCallback = callback;
         audioReceived = false;
@@ -535,6 +562,7 @@ public class BailianDuplexVoiceEngine {
                                 || speechGate.isUngroundedTripped()) {
                             return;
                         }
+                        lastSynthesisActivityWallMs = TurnMetrics.elapsedNowMs();
                         if (llmFirstTokenMs <= 0L) {
                             llmFirstTokenMs = System.currentTimeMillis() - requestStartedAtMs;
                             publishMetrics();
@@ -553,6 +581,7 @@ public class BailianDuplexVoiceEngine {
                             return;
                         }
                         scheduler.removeCallbacks(fillerRunnable);
+                        lastSynthesisActivityWallMs = TurnMetrics.elapsedNowMs();
                         currentRoundFullReply = fullText == null ? "" : fullText.trim();
                         speechGate.finishReplyStream();
                         ReplyCallback cb = activeReplyCallback;
@@ -595,6 +624,7 @@ public class BailianDuplexVoiceEngine {
     /** 取消当前回复与播报（打断 / 挂断）。 */
     public void cancelReply() {
         activeReplyRoundGen = 0L;
+        lastSynthesisActivityWallMs = 0L;
         activeReplyCallback = null;
         scheduler.removeCallbacks(fillerRunnable);
         closeBargeInWindow(false);
@@ -790,6 +820,7 @@ public class BailianDuplexVoiceEngine {
                 return;
             }
             audioReceived = true;
+            lastSynthesisActivityWallMs = TurnMetrics.elapsedNowMs();
             if (currentRoundFirstAudibleWallMs <= 0L) {
                 currentRoundFirstAudibleWallMs = TurnMetrics.elapsedNowMs();
             }
@@ -860,6 +891,7 @@ public class BailianDuplexVoiceEngine {
         AudioFlushControl control = audioFlushControl;
         if (control != null) control.beginReplyRound(gen);
         currentRoundStartWallMs = TurnMetrics.elapsedNowMs();
+        lastSynthesisActivityWallMs = currentRoundStartWallMs;
         currentRoundFirstAudibleWallMs = 0L;
         currentRoundFullReply = TtsTextSanitizer.sanitize(text);
         speechGate.speakFixed(text, gen);
