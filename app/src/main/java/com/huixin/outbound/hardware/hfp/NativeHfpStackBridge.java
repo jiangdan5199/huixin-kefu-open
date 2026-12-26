@@ -27,6 +27,13 @@ public class NativeHfpStackBridge {
         return toList(nativeOnUsbTransportReady(nativeHandle, fileDescriptor, vendorId, productId));
     }
 
+    public synchronized void onUsbTransportDisconnected() {
+        if (nativeHandle == 0L) {
+            return;
+        }
+        nativeOnUsbTransportDisconnected(nativeHandle);
+    }
+
     public synchronized List<HfpNativeEvent> updateNativeScoTransport(
             int fileDescriptor,
             int interfaceNumber,
@@ -88,6 +95,13 @@ public class NativeHfpStackBridge {
                 nativeHandle,
                 mac == null ? "" : mac,
                 pinCode == null ? "" : pinCode));
+    }
+
+    public synchronized List<HfpNativeEvent> clearPeerConfig() {
+        if (nativeHandle == 0L) {
+            return Collections.emptyList();
+        }
+        return toList(nativeClearPeerConfig(nativeHandle));
     }
 
     public synchronized List<HfpNativeEvent> setLocalName(String localName) {
@@ -173,6 +187,8 @@ public class NativeHfpStackBridge {
     private native HfpNativeEvent[] nativeOnUsbTransportReady(
             long handle, int fileDescriptor, int vendorId, int productId);
 
+    private native void nativeOnUsbTransportDisconnected(long handle);
+
     private native HfpNativeEvent[] nativeUpdateNativeScoTransport(
             long handle,
             int fileDescriptor,
@@ -193,6 +209,8 @@ public class NativeHfpStackBridge {
     private native HfpNativeEvent[] nativeStartDiscovery(long handle);
 
     private native HfpNativeEvent[] nativeSetPeerConfig(long handle, String mac, String pinCode);
+
+    private native HfpNativeEvent[] nativeClearPeerConfig(long handle);
 
     private native HfpNativeEvent[] nativeSetLocalName(long handle, String localName);
 

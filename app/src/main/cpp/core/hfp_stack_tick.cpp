@@ -332,11 +332,9 @@ std::vector<NativeEvent> HfpStackEngine::tick(int64_t nowMs) {
     }
 
     // 持续搜索：一轮 inquiry 结束（discoverStarted_ 归零）后自动起下一轮；
-    // 若固件迟迟不回报 Inquiry Complete，静默超过 70s（> 单轮 61.44s）也重起一轮。
-    // 阈值必须大于单轮时长，否则会在上一轮还在跑时重发，命令被固件以 0x0C 拒绝，
-    // 并且每轮永远跑不满——这正是「搜索一直转、却一条设备都没有」的历史原因。
+    // 单轮 Inquiry_Length = 0x0C (15.36s)，静默超过 28s 说明固件未回报 Inquiry Complete，此时重起一轮。
     if (discoveryWanted_ && stage_ == STAGE_INQUIRY && nowMs - inquiryAttemptMs_ > 1'200
-            && (!discoverStarted_ || (lastProgressMs_ > 0 && nowMs - lastProgressMs_ > 70'000))) {
+            && (!discoverStarted_ || (lastProgressMs_ > 0 && nowMs - lastProgressMs_ > 28'000))) {
         auto inquiry = startDiscovery();
         out.insert(out.end(), inquiry.begin(), inquiry.end());
         inquiryAttemptMs_ = nowMs;

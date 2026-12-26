@@ -75,13 +75,29 @@ std::vector<NativeEvent> HfpStackEngine::handleHciInquiryComplete(const std::vec
     if (!hasTargetAddress_ || !connectRequestPending_) {
         discoverStarted_ = false;
         if (discoveryWanted_ && stage_ == STAGE_INQUIRY) {
-            // 该轮结束但仍在「搜索模式」：保持 INQUIRY 阶段，由 tick 立刻起下一轮，
-            // 避免界面每隔十几秒在「搜索手机 / 适配器就绪」之间跳动。
+            // 该轮结束但仍在「搜索模式」：保持 INQUIRY 阶段，由 tick 在 1.2s 后起下一轮；
+            // 若本轮 0 结果，则自动轮换 Inquiry Mode（0x02 EIR -> 0x01 RSSI -> 0x00 标准）兼容不同固件。
             emitStatus(
                 out,
                 STAGE_INQUIRY,
                 "inquiry round complete, found=" + std::to_string(inquiryFoundCount_) + " keep scanning"
             );
+            if (inquiryFoundCount_ == 0) {
+                inquiryMode_ = (inquiryMode_ == 0x02) ? 0x01 : ((inquiryMode_ == 0x01) ? 0x00 : 0x02);
+                emitStatus(
+                    out,
+                    STAGE_INQUIRY,
+                    "inquiry found=0, rotate inquiryMode=" + std::to_string(inquiryMode_) + " for next round"
+                );
+                emitOutbound(
+                    out,
+                    EVENT_OUTBOUND_HCI,
+                    STAGE_INQUIRY,
+                    OPCODE_WRITE_INQUIRY_MODE,
+                    hciCommand(OPCODE_WRITE_INQUIRY_MODE, {inquiryMode_}),
+                    "Write Inquiry Mode (" + std::to_string(inquiryMode_) + ")"
+                );
+            }
         } else {
             stage_ = STAGE_USB_READY;
             emitStatus(

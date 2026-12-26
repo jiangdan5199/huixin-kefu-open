@@ -19,6 +19,10 @@ std::vector<NativeEvent> HfpStackEngine::queueStackInit() {
     stage_ = STAGE_STACK_INIT;
     stackInitialized_ = true;
     discoverStarted_ = false;
+    discoveryWanted_ = false;
+    inquiryRestartPending_ = false;
+    inquiryMode_ = 0x02;
+    eventMaskFallbackTried_ = false;
     scoRequested_ = false;
     scoActive_ = false;
     scoHandle_ = 0;
@@ -165,16 +169,18 @@ void HfpStackEngine::queueNextInitCommand(std::vector<NativeEvent>& out) {
             message = "HCI Reset";
             break;
         case OPCODE_SET_EVENT_MASK:
-            params = {0xFF, 0xFF, 0xFB, 0xFF, 0x07, 0xF8, 0xBF, 0x3D};
-            message = "Set Event Mask";
+            params = eventMaskFallbackTried_
+                    ? std::vector<uint8_t>{0xFF, 0xFF, 0xFB, 0xFF, 0x07, 0xF8, 0xBF, 0x00}
+                    : std::vector<uint8_t>{0xFF, 0xFF, 0xFB, 0xFF, 0x07, 0xF8, 0xBF, 0x3D};
+            message = eventMaskFallbackTried_ ? "Set Event Mask (BR/EDR fallback)" : "Set Event Mask";
             break;
         case OPCODE_WRITE_PAGE_TIMEOUT:
             params = {0x00, 0x60};
             message = "Write Page Timeout";
             break;
         case OPCODE_WRITE_INQUIRY_MODE:
-            params = {0x02};
-            message = "Write Inquiry Mode with RSSI";
+            params = {inquiryMode_};
+            message = "Write Inquiry Mode (" + std::to_string(inquiryMode_) + ")";
             break;
         case OPCODE_WRITE_SIMPLE_PAIRING_MODE:
             params = {0x01};

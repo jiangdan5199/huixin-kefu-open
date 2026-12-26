@@ -98,6 +98,17 @@ std::vector<NativeEvent> HfpStackEngine::handleHciEvent(const std::vector<uint8_
         return handleHciDisconnectionComplete(bytes);
     }
 
+    if ((stage_ == STAGE_STACK_INIT || stage_ == STAGE_INQUIRY || stage_ == STAGE_PAIRING)
+        && eventCode != 0x13 && eventCode != 0x1B && eventCode != 0x1D
+        && eventCode != 0x0E && eventCode != 0x0F) {
+        emitStatus(
+            out,
+            stage_,
+            "unhandled HCI event code=0x" + std::to_string(eventCode) +
+                " len=" + std::to_string(bytes.size())
+        );
+    }
+
     return out;
 }
 

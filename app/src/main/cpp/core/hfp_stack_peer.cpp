@@ -25,7 +25,7 @@ std::vector<NativeEvent> HfpStackEngine::setLocalName(const std::string& localNa
         normalized.resize(247);
     }
 
-    if (transportFd_ < 0 || !stackInitialized_) {
+    if (transportFd_ < 0 || !stackInitialized_ || !initSequenceComplete_) {
         if (normalized == localName_) {
             return out;
         }
@@ -80,28 +80,37 @@ std::vector<NativeEvent> HfpStackEngine::startDiscovery() {
 
     if (discoverStarted_ && stage_ == STAGE_INQUIRY) {
         discoveryWanted_ = true;
-        emitStatus(out, STAGE_INQUIRY, "start HCI inquiry for nearby bluetooth devices");
-        emitStatus(out, STAGE_INQUIRY, "inquiry command accepted, device discovery active");
+        if (!inquiryCancelPending_) {
+            inquiryCancelPending_ = true;
+            inquiryRestartPending_ = true;
+            emitStatus(out, STAGE_INQUIRY, "restart HCI inquiry: cancel current scan first");
+            emitOutbound(
+                out,
+                EVENT_OUTBOUND_HCI,
+                STAGE_INQUIRY,
+                OPCODE_INQUIRY_CANCEL,
+                hciCommand(OPCODE_INQUIRY_CANCEL, {}),
+                "HCI Inquiry Cancel (restart discovery)"
+            );
+        }
         return out;
     }
 
     stage_ = STAGE_INQUIRY;
     discoverStarted_ = true;
     discoveryWanted_ = true;
+    inquiryRestartPending_ = false;
     inquiryFoundCount_ = 0;
 
     emitStatus(out, STAGE_INQUIRY, "start HCI inquiry for nearby bluetooth devices");
 
-    // Inquiry_Length 0x30 = 61.44s，与参考实现（已跑通的 12344 旧工程）完全一致。
-    // 曾尝试缩短到 0x0A(12.8s) 以求快速出结果，但实测每轮 12.8s 内 0 个设备响应：
-    // 目标手机的 inquiry scan 窗口/间隔在息屏、省电策略下会被拉长，短轮询极易整轮
-    // 错过；一轮 61s 能覆盖多个 scan 周期。结束后的自动续扫由 tick 负责。
+    // 0x0C = 15.36s：兼顾可被发现手机的 scan window 覆盖率与无结果时自动切换 Inquiry Mode 速度。
     emitOutbound(
         out,
         EVENT_OUTBOUND_HCI,
         STAGE_INQUIRY,
         OPCODE_INQUIRY,
-        hciCommand(OPCODE_INQUIRY, {0x33, 0x8B, 0x9E, 0x30, 0x00}),
+        hciCommand(OPCODE_INQUIRY, {0x33, 0x8B, 0x9E, 0x0C, 0x00}),
         "HCI Inquiry (GIAC)"
     );
 
@@ -163,6 +172,44 @@ std::vector<NativeEvent> HfpStackEngine::setPeerConfig(const std::string& mac, c
     auto acl = queueCreateAclConnection();
     out.insert(out.end(), acl.begin(), acl.end());
 
+    return out;
+}
+
+std::vector<NativeEvent> HfpStackEngine::clearPeerConfig() {
+    std::vector<NativeEvent> out;
+    hasTargetAddress_ = false;
+    targetMac_.clear();
+    targetAddressLe_.fill(0);
+    pinCode_ = "0000";
+    connectRequestPending_ = false;
+    aclConnectRetryCount_ = 0;
+    rfcommAclRefreshPending_ = false;
+    rfcommConnectPendingAfterAuth_ = false;
+
+    if (aclHandle_ != 0) {
+        emitStatus(out, STAGE_PAIRING, "disconnect ACL on peer unbind");
+        emitOutbound(
+            out,
+            EVENT_OUTBOUND_HCI,
+            STAGE_PAIRING,
+            OPCODE_DISCONNECT,
+            hciCommand(OPCODE_DISCONNECT, hciDisconnectPayload(aclHandle_, 0x13)),
+            "HCI Disconnect (peer unbound)"
+        );
+    }
+
+    if (initSequenceComplete_) {
+        stage_ = STAGE_USB_READY;
+        emitOutbound(
+            out,
+            EVENT_OUTBOUND_HCI,
+            STAGE_USB_READY,
+            OPCODE_WRITE_SCAN_ENABLE,
+            hciCommand(OPCODE_WRITE_SCAN_ENABLE, {0x03}),
+            "Enable Inquiry/Page Scan after unbind"
+        );
+        emitStatus(out, STAGE_USB_READY, "peer config cleared, ready for pairing");
+    }
     return out;
 }
 

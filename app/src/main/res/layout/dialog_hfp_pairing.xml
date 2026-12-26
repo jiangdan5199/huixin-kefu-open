@@ -148,7 +148,57 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- 条件操作引导条（待授权 / 未插适配器 / 无设备） -->
+        <!-- 本机蓝牙开关检查条：未开启/缺权限时高亮警示并一键跳转开启 -->
+        <LinearLayout
+            android:id="@+id/hfpBtStatusRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_chip_amber"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="8dp">
+
+            <View
+                android:id="@+id/hfpBtDot"
+                android:layout_width="7dp"
+                android:layout_height="7dp"
+                android:background="@drawable/bg_dot_solid" />
+
+            <TextView
+                android:id="@+id/hfpBtStatus"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="7dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="本机蓝牙：检查中"
+                android:textColor="@color/ink_secondary"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/hfpBtAction"
+                android:layout_width="wrap_content"
+                android:layout_height="26dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_btn_white_pill"
+                android:gravity="center"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:text="去开启"
+                android:textColor="@color/brand_primary"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- 条件操作引导条（蓝牙未开 / 待授权 / 未插适配器 / 无设备） -->
         <LinearLayout
             android:id="@+id/hfpGuideRow"
             android:layout_width="match_parent"

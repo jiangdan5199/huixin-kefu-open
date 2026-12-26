@@ -1,5 +1,6 @@
 package com.huixin.outbound.ui.settings;
 
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
@@ -17,11 +18,14 @@ import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.huixin.outbound.R;
 import com.huixin.outbound.data.prefs.SecurePrefsManager;
 import com.huixin.outbound.hardware.hfp.BluetoothDiscoverableActivity;
+import com.huixin.outbound.hardware.hfp.BluetoothStateHelper;
 import com.huixin.outbound.hardware.hfp.DiscoveredDevice;
 import com.huixin.outbound.hardware.hfp.HfpBridgeController;
 import com.huixin.outbound.hardware.hfp.HfpNativeEvent;
 import com.huixin.outbound.hardware.hfp.UsbBtDongleManager;
+import com.huixin.outbound.ui.common.ConfirmDialog;
 import com.huixin.outbound.ui.common.HuixinBottomSheetDialog;
+import com.huixin.outbound.util.PermissionHelper;
 
 import java.util.List;
 import java.util.Locale;
@@ -34,8 +38,8 @@ import java.util.Locale;
  */
 public final class HfpPairingDialog {
 
-    /** 一次 Inquiry 最长约 61 秒，超时后停止「搜索中」提示，避免界面永久卡住。 */
-    private static final long SEARCH_TIMEOUT_MS = 75_000L;
+    /** 单轮 Inquiry 约 15 秒（两轮切换 EIR/RSSI 约 30 秒），超时后转入可操作提示而非永久转圈。 */
+    private static final long SEARCH_TIMEOUT_MS = 32_000L;
 
     private HfpPairingDialog() {
     }
@@ -60,6 +64,10 @@ public final class HfpPairingDialog {
         View linkPill = content.findViewById(R.id.hfpLinkPill);
         View linkDot = content.findViewById(R.id.hfpLinkDot);
         TextView linkPillText = content.findViewById(R.id.hfpLinkPillText);
+        View btStatusRow = content.findViewById(R.id.hfpBtStatusRow);
+        View btDot = content.findViewById(R.id.hfpBtDot);
+        TextView btStatus = content.findViewById(R.id.hfpBtStatus);
+        TextView btAction = content.findViewById(R.id.hfpBtAction);
         TextView linkStatus = content.findViewById(R.id.hfpLinkStatus);
         TextView targetMacValue = content.findViewById(R.id.hfpTargetMac);
         TextView searchState = content.findViewById(R.id.hfpSearchState);
@@ -81,12 +89,14 @@ public final class HfpPairingDialog {
         dongle.refreshState();
         renderUsbPill(usbPill, usbDot, usbStatus, dongle.getState());
         renderLinkState(linkPill, linkDot, linkPillText, linkStatus, controller.currentState());
+        renderBluetoothRow(context, btStatusRow, btDot, btStatus, btAction);
         syncUnbindVisibility(unbindButton, prefs);
 
         final BottomSheetDialog dialogRef = dialog;
         final boolean autoSearch = dongle.getState() == UsbBtDongleManager.STATE_CONNECTED
                 && prefs.getBoundMac().isEmpty();
         final boolean[] searching = {autoSearch};
+        final boolean[] lastBtEnabled = {BluetoothStateHelper.isBluetoothEnabled(context)};
         final Handler uiHandler = new Handler(Looper.getMainLooper());
         final Runnable[] renderDevicesRef = {null};
         final Runnable[] triggerDiscoveryRef = {null};
@@ -95,13 +105,14 @@ public final class HfpPairingDialog {
                 return;
             }
             searching[0] = false;
-            searchState.setText("暂未发现设备");
+            searchState.setText("暂未发现可被发现的设备");
             deviceEmpty.setVisibility(View.VISIBLE);
-            deviceEmpty.setText("目标手机需停留在蓝牙设置页（可被发现），或在手机蓝牙列表中选择适配器配对");
+            deviceEmpty.setText(buildEmptyHint(controller.getLocalName(), false));
             updateGuide(context, dongle, guideRow, guideText, guideAction, deviceEmpty,
                     controller.observeDiscovered().getValue(), false, triggerDiscoveryRef[0]);
         };
         triggerDiscoveryRef[0] = () -> {
+            renderBluetoothRow(context, btStatusRow, btDot, btStatus, btAction);
             if (dongle.getState() != UsbBtDongleManager.STATE_CONNECTED) {
                 if (dongle.getState() == UsbBtDongleManager.STATE_PERMISSION_REQUIRED
                         || dongle.getState() == UsbBtDongleManager.STATE_PERMISSION_DENIED) {
@@ -118,10 +129,11 @@ public final class HfpPairingDialog {
             searching[0] = true;
             uiHandler.removeCallbacks(searchTimeout);
             uiHandler.postDelayed(searchTimeout, SEARCH_TIMEOUT_MS);
-            guideRow.setVisibility(View.GONE);
             searchState.setText("搜索中…");
             deviceEmpty.setVisibility(View.VISIBLE);
-            deviceEmpty.setText("正在搜索附近蓝牙设备…");
+            deviceEmpty.setText(buildEmptyHint(controller.getLocalName(), true));
+            updateGuide(context, dongle, guideRow, guideText, guideAction, deviceEmpty,
+                    controller.observeDiscovered().getValue(), true, triggerDiscoveryRef[0]);
             controller.startDiscovery((success, message) -> {
                 if (!dialogRef.isShowing()) {
                     return;
@@ -210,14 +222,14 @@ public final class HfpPairingDialog {
             deviceEmpty.setVisibility(empty ? View.VISIBLE : View.GONE);
             if (empty) {
                 searchState.setText(searching[0] ? "搜索中…" : "未发现设备");
-                deviceEmpty.setText(searching[0]
-                        ? "正在搜索附近蓝牙设备…" : "暂无设备，可点「重新搜索」");
+                deviceEmpty.setText(buildEmptyHint(controller.getLocalName(), searching[0]));
                 updateGuide(context, dongle, guideRow, guideText, guideAction, deviceEmpty,
                         devices, searching[0], triggerDiscoveryRef[0]);
                 return;
             }
-            guideRow.setVisibility(View.GONE);
             uiHandler.removeCallbacks(searchTimeout);
+            updateGuide(context, dongle, guideRow, guideText, guideAction, deviceEmpty,
+                    devices, searching[0], triggerDiscoveryRef[0]);
             searchState.setText("已发现 " + devices.size() + " 台");
             String boundMac = prefs.getBoundMac();
             for (DiscoveredDevice device : devices) {
@@ -241,6 +253,25 @@ public final class HfpPairingDialog {
                     }
                 }));
 
+        final BroadcastReceiver btReceiver = BluetoothStateHelper.registerStateReceiver(
+                context,
+                () -> uiHandler.post(() -> {
+                    if (!dialogRef.isShowing()) {
+                        return;
+                    }
+                    renderBluetoothRow(context, btStatusRow, btDot, btStatus, btAction);
+                    boolean nowBtEnabled = BluetoothStateHelper.isBluetoothEnabled(context);
+                    boolean justTurnedOn = !lastBtEnabled[0] && nowBtEnabled;
+                    lastBtEnabled[0] = nowBtEnabled;
+                    if (justTurnedOn && dongle.getState() == UsbBtDongleManager.STATE_CONNECTED
+                            && prefs.getBoundMac().isEmpty()) {
+                        triggerDiscoveryRef[0].run();
+                        return;
+                    }
+                    updateGuide(context, dongle, guideRow, guideText, guideAction, deviceEmpty,
+                            controller.observeDiscovered().getValue(), searching[0], triggerDiscoveryRef[0]);
+                }));
+
         unbindButton.setOnClickListener(v -> controller.unbindPeer((success, message) -> {
             if (!dialogRef.isShowing()) {
                 return;
@@ -248,31 +279,61 @@ public final class HfpPairingDialog {
             linkStatus.setText(message);
             renderTargetMac(targetMacValue, "");
             syncUnbindVisibility(unbindButton, prefs);
+            if (dongle.getState() == UsbBtDongleManager.STATE_CONNECTED) {
+                searching[0] = true;
+                uiHandler.removeCallbacks(searchTimeout);
+                uiHandler.postDelayed(searchTimeout, SEARCH_TIMEOUT_MS);
+                searchState.setText("搜索中…");
+                deviceEmpty.setText(buildEmptyHint(controller.getLocalName(), true));
+            }
             if (renderDevicesRef[0] != null) {
                 renderDevicesRef[0].run();
             }
         }));
 
         discoverableButton.setOnClickListener(v -> {
+            BluetoothStateHelper.Status btState = BluetoothStateHelper.getStatus(context);
+            if (btState == BluetoothStateHelper.Status.DISABLED) {
+                BluetoothStateHelper.requestEnableOrOpenSettings(context);
+                linkStatus.setText("请先开启本机蓝牙，再在系统蓝牙列表中点击「" + controller.getLocalName() + "」");
+                return;
+            }
+            if (btState == BluetoothStateHelper.Status.PERMISSION_MISSING) {
+                PermissionHelper.openAppSettings(context);
+                linkStatus.setText("请先授予蓝牙权限后再进行配对");
+                return;
+            }
             Intent intent = new Intent(context, BluetoothDiscoverableActivity.class);
             if (!(context instanceof android.app.Activity)) {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             }
             try {
                 context.startActivity(intent);
-                linkStatus.setText("适配器已可被搜索，请在目标手机的蓝牙列表中选择「"
-                        + controller.getLocalName() + "」配对");
+                linkStatus.setText("请在蓝牙列表中选择「" + controller.getLocalName()
+                        + "」配对，或保持蓝牙页可见以被适配器搜到");
             } catch (Exception error) {
-                linkStatus.setText("无法打开配对引导页，请在目标手机蓝牙列表中选择「"
-                        + controller.getLocalName() + "」");
+                BluetoothStateHelper.openBluetoothSettings(context);
+                linkStatus.setText("已打开系统蓝牙，请选择「" + controller.getLocalName() + "」");
             }
         });
 
-        searchButton.setOnClickListener(v -> triggerDiscoveryRef[0].run());
+        searchButton.setOnClickListener(v -> {
+            renderBluetoothRow(context, btStatusRow, btDot, btStatus, btAction);
+            if (BluetoothStateHelper.getStatus(context) == BluetoothStateHelper.Status.DISABLED) {
+                ConfirmDialog.show(context,
+                        "检测到手机蓝牙未开启",
+                        "若需要将本机连接到适配器或互相发现，请先开启手机蓝牙（若仅连接另一台手机，也可点「继续搜索」）。",
+                        "去开启蓝牙",
+                        false,
+                        () -> BluetoothStateHelper.requestEnableOrOpenSettings(context));
+            }
+            triggerDiscoveryRef[0].run();
+        });
 
         closeButton.setOnClickListener(v -> dialogRef.dismiss());
         doneButton.setOnClickListener(v -> dialogRef.dismiss());
         dialog.setOnDismissListener(d -> {
+            BluetoothStateHelper.unregisterStateReceiver(context, btReceiver);
             controller.removeStatusListener(statusEventListener);
             controller.observeState().removeObserver(stateObserver);
             controller.observeDiscovered().removeObserver(discoveredObserver);
@@ -286,6 +347,25 @@ public final class HfpPairingDialog {
         } else {
             updateGuide(context, dongle, guideRow, guideText, guideAction, deviceEmpty,
                     controller.observeDiscovered().getValue(), false, triggerDiscoveryRef[0]);
+        }
+
+        // 首次打开配对弹窗时自动做蓝牙开启检查：未开启或缺少蓝牙权限时直接提示并支持一键跳转
+        BluetoothStateHelper.Status initialBt = BluetoothStateHelper.getStatus(context);
+        if (initialBt == BluetoothStateHelper.Status.DISABLED) {
+            ConfirmDialog.show(context,
+                    "手机蓝牙未开启",
+                    "请先开启手机蓝牙，才能发现附近设备并让手机蓝牙列表中的「"
+                            + controller.getLocalName() + "」顺利连入；是否立即前往开启？",
+                    "去开启蓝牙",
+                    false,
+                    () -> BluetoothStateHelper.requestEnableOrOpenSettings(context));
+        } else if (initialBt == BluetoothStateHelper.Status.PERMISSION_MISSING) {
+            ConfirmDialog.show(context,
+                    "缺少蓝牙权限",
+                    "需要授予「蓝牙连接 / 蓝牙扫描」权限，才能检测蓝牙开关并辅助配对，是否前往开启？",
+                    "去授权",
+                    false,
+                    () -> PermissionHelper.openAppSettings(context));
         }
     }
 
@@ -431,15 +511,103 @@ public final class HfpPairingDialog {
                 valid ? R.color.semantic_green : R.color.ink_muted));
     }
 
+    private static void renderBluetoothRow(Context context, View row, View dot,
+                                           TextView statusView, TextView actionView) {
+        BluetoothStateHelper.Status btStatus = BluetoothStateHelper.getStatus(context);
+        int bg;
+        int tintColor;
+        String label;
+        String actionLabel = null;
+        View.OnClickListener actionClick = null;
+
+        switch (btStatus) {
+            case READY_DISCOVERABLE:
+                bg = R.drawable.bg_chip_green;
+                tintColor = context.getColor(R.color.semantic_green);
+                label = "本机蓝牙：已开启 · 可被发现";
+                actionLabel = "系统蓝牙";
+                actionClick = v -> BluetoothStateHelper.openBluetoothSettings(context);
+                break;
+            case ENABLED_NOT_DISCOVERABLE:
+                bg = R.drawable.bg_chip_green;
+                tintColor = context.getColor(R.color.semantic_green);
+                label = "本机蓝牙：已开启（可去蓝牙列表连接适配器）";
+                actionLabel = "设可见/列表";
+                actionClick = v -> BluetoothStateHelper.requestDiscoverableOrOpenSettings(
+                        context, BluetoothStateHelper.DEFAULT_DISCOVERABLE_SECONDS);
+                break;
+            case PERMISSION_MISSING:
+                bg = R.drawable.bg_chip_danger;
+                tintColor = context.getColor(R.color.semantic_danger);
+                label = "本机蓝牙：未授予蓝牙权限";
+                actionLabel = "去授权";
+                actionClick = v -> PermissionHelper.openAppSettings(context);
+                break;
+            case DISABLED:
+                bg = R.drawable.bg_chip_amber;
+                tintColor = context.getColor(R.color.semantic_amber);
+                label = "本机蓝牙：未开启（请先开启蓝牙）";
+                actionLabel = "去开启";
+                actionClick = v -> BluetoothStateHelper.requestEnableOrOpenSettings(context);
+                break;
+            case NO_ADAPTER:
+            default:
+                bg = R.drawable.bg_chip_neutral;
+                tintColor = context.getColor(R.color.ink_muted);
+                label = "本机蓝牙：当前设备无蓝牙模块";
+                break;
+        }
+
+        row.setBackgroundResource(bg);
+        dot.setBackgroundTintList(ColorStateList.valueOf(tintColor));
+        statusView.setTextColor(tintColor);
+        statusView.setText(label);
+        if (actionLabel != null && actionClick != null) {
+            actionView.setVisibility(View.VISIBLE);
+            actionView.setText(actionLabel);
+            actionView.setOnClickListener(actionClick);
+            final View.OnClickListener clickTarget = actionClick;
+            row.setOnClickListener(clickTarget);
+        } else {
+            actionView.setVisibility(View.GONE);
+            actionView.setOnClickListener(null);
+            row.setOnClickListener(null);
+        }
+    }
+
+    private static String buildEmptyHint(String localName, boolean searching) {
+        if (searching) {
+            return "正在扫描附近可被发现的手机蓝牙…\n"
+                    + "提示：① 待配对手机需停留在「设置 → 蓝牙」保持亮屏；② 或直接在手机蓝牙列表点击「"
+                    + localName + "」，连入后这里会立即显示并可绑定。";
+        }
+        return "暂未搜到开启可见性的手机。\n"
+                + "请尝试：① 打开手机「设置 → 蓝牙」保持可见并点「重新搜索」；"
+                + "② 或在手机蓝牙列表中直接点击「" + localName + "」主动连入，此处会自动显示并供一键绑定。";
+    }
+
     private static void updateGuide(Context context, UsbBtDongleManager dongle, View guideRow,
                                     TextView guideText, TextView guideAction, TextView deviceEmpty,
                                     List<DiscoveredDevice> devices, boolean searching,
                                     Runnable onRetrySearch) {
-        if (devices != null && !devices.isEmpty()) {
-            guideRow.setVisibility(View.GONE);
+        BluetoothStateHelper.Status btStatus = BluetoothStateHelper.getStatus(context);
+        if (btStatus == BluetoothStateHelper.Status.PERMISSION_MISSING) {
+            guideText.setText("未授予蓝牙连接/扫描权限，请先授权后再检蓝牙与配对");
+            guideAction.setVisibility(View.VISIBLE);
+            guideAction.setText("去授权");
+            guideAction.setOnClickListener(v -> PermissionHelper.openAppSettings(context));
+            guideRow.setVisibility(View.VISIBLE);
             return;
         }
-        if (searching) {
+        if (btStatus == BluetoothStateHelper.Status.DISABLED) {
+            guideText.setText("检测到本机蓝牙未开启：请先点击「去开启蓝牙」，开启后即可互相发现或从列表直连");
+            guideAction.setVisibility(View.VISIBLE);
+            guideAction.setText("去开启蓝牙");
+            guideAction.setOnClickListener(v -> BluetoothStateHelper.requestEnableOrOpenSettings(context));
+            guideRow.setVisibility(View.VISIBLE);
+            return;
+        }
+        if (devices != null && !devices.isEmpty()) {
             guideRow.setVisibility(View.GONE);
             return;
         }
@@ -465,8 +633,16 @@ public final class HfpPairingDialog {
             guideRow.setVisibility(View.VISIBLE);
             return;
         }
-        guideText.setText("适配器「" + HfpBridgeController.get(context).getLocalName()
-                + "」已可被搜索：请到目标手机的蓝牙列表中选择它配对");
+        String localName = HfpBridgeController.get(context).getLocalName();
+        if (searching) {
+            guideText.setText("若目标手机已看见「" + localName + "」但列表未显示，可直接去手机蓝牙点它连入");
+            guideAction.setVisibility(View.VISIBLE);
+            guideAction.setText("去系统蓝牙");
+            guideAction.setOnClickListener(v -> BluetoothStateHelper.openBluetoothSettings(context));
+            guideRow.setVisibility(View.VISIBLE);
+            return;
+        }
+        guideText.setText("请确认待配对手机已停留在「设置 → 蓝牙」保持可见，或点去系统蓝牙点击「" + localName + "」");
         guideAction.setVisibility(View.VISIBLE);
         guideAction.setText("重新搜索");
         guideAction.setOnClickListener(v -> {

@@ -282,6 +282,10 @@ public class HfpBridgeController {
             scoLinkOpen = false;
             cancelDiscoveryRetry("transport_closed:" + reason);
         }
+        NativeHfpStackBridge bridge = bridge();
+        if (bridge != null) {
+            bridge.onUsbTransportDisconnected();
+        }
         clearDiscovered();
         publishState(HfpNativeEvent.Stage.IDLE, "USB 适配器已断开（" + reason + "）");
     }
@@ -381,15 +385,20 @@ public class HfpBridgeController {
 
     public void unbindPeer(ResultCallback callback) {
         prefs.setBoundMac("");
-        // 原生 setPeerConfig("") 会解析失败并抛「invalid peer mac」，且旧目标不会真正清除，
-        // 因此与参考实现一致：只清持久化绑定，原生侧目标保持到下次传输就绪时按新配置重建。
+        NativeHfpStackBridge bridge = bridge();
+        if (bridge != null) {
+            dispatch(bridge.clearPeerConfig());
+        }
         cancelDiscoveryRetry("unbound");
         discoveryDesired = usbTransportReady;
         discoveryRunning = false;
         pairingRetryHelper.onUnbound();
         clearDiscovered();
         publishState(HfpNativeEvent.Stage.IDLE, "已解绑目标手机，等待新的配对指令");
-        notify(callback, true, "已解绑（下次插入适配器后按新配置重建链路）");
+        if (usbTransportReady) {
+            startDiscovery(null);
+        }
+        notify(callback, true, "已解绑并重启附近搜索，可在列表中重选或直接从手机蓝牙连入");
     }
 
     /**

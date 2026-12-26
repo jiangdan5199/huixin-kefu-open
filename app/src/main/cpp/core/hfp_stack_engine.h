@@ -49,6 +49,7 @@ public:
     HfpStackEngine();
 
     std::vector<NativeEvent> onUsbTransportReady(int fileDescriptor, int vendorId, int productId);
+    void onUsbTransportDisconnected();
     std::vector<NativeEvent> updateNativeScoTransport(
         int fileDescriptor,
         int interfaceNumber,
@@ -66,6 +67,7 @@ public:
     );
     std::vector<NativeEvent> startDiscovery();
     std::vector<NativeEvent> setPeerConfig(const std::string& mac, const std::string& pinCode);
+    std::vector<NativeEvent> clearPeerConfig();
     std::vector<NativeEvent> setLocalName(const std::string& localName);
     std::vector<NativeEvent> feedIncoming(const std::vector<uint8_t>& bytes, int64_t nowMs);
     std::vector<NativeEvent> tick(int64_t nowMs);

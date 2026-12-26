@@ -233,22 +233,10 @@ public class SettingsFragment extends BaseFragment {
                 : "MAC " + mac + " · 广播名「" + prefs.getLocalName() + "」");
         updateHfpChip(HfpBridgeController.get(context).currentState());
 
-        String[] permissions = PermissionHelper.requiredPermissions();
-        int granted = 0;
-        for (String permission : permissions) {
-            if (ContextCompat.checkSelfPermission(context, permission)
-                    == PackageManager.PERMISSION_GRANTED) {
-                granted++;
-            }
-        }
-        if (PermissionHelper.isIgnoringBatteryOptimizations(context)) {
-            granted++;
-        }
-        if (PermissionHelper.canDrawOverlays(context)) {
-            granted++;
-        }
-        int totalChecks = permissions.length + 2;
-        binding.setAndroidValue.setText("本机直拨无线路 · " + granted + "/" + totalChecks + " 项就绪");
+        int[] checkup = PermissionHelper.checkupCounts(context);
+        boolean btEnabled = com.huixin.outbound.hardware.hfp.BluetoothStateHelper.isBluetoothEnabled(context);
+        String prefix = btEnabled ? "本机蓝牙已开启" : "本机蓝牙未开启";
+        binding.setAndroidValue.setText(prefix + " · " + checkup[0] + "/" + checkup[1] + " 项就绪");
         binding.setQaValue.setText(qaSummary(prefs));
 
         String name = prefs.getProfileName();

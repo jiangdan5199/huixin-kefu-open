@@ -53,10 +53,10 @@ public final class OnboardingDialog {
                         break;
                     case 1:
                         title.setText("第 2 步：连接 USB 蓝牙适配器");
-                        description.setText("插入 USB 蓝牙适配器（OTG），系统会自动加载 Realtek 固件；随后在「硬件连接与蓝牙配对」中绑定目标手机，适配器会主动连上它。");
+                        description.setText("请先开启本机蓝牙并插入 USB 蓝牙适配器（OTG）；随后在「硬件连接与蓝牙配对」中搜索或直接从手机蓝牙列表点击连接适配器。");
                         // 这里只代表适配器可用（USB 已打开），手机链路是否连上要看 HFP 状态，不能写「已连接」
                         primary.setText(UsbBtDongleManager.getInstance(context).getState()
-                                == UsbBtDongleManager.STATE_CONNECTED ? "适配器已就绪，下一步" : "我已插入适配器");
+                                == UsbBtDongleManager.STATE_CONNECTED ? "适配器已就绪，下一步" : "开启蓝牙并配对");
                         break;
                     default:
                         title.setText("第 3 步：配置阿里云百炼");

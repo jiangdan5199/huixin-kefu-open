@@ -300,4 +300,21 @@ std::vector<NativeEvent> HfpStackEngine::feedIncoming(const std::vector<uint8_t>
     return out;
 }
 
+void HfpStackEngine::onUsbTransportDisconnected() {
+    transportFd_ = -1;
+    stackInitialized_ = false;
+    initSequenceComplete_ = false;
+    initCommandPending_ = false;
+    discoverStarted_ = false;
+    discoveryWanted_ = false;
+    inquiryRestartPending_ = false;
+    connectRequestPending_ = false;
+    aclConnectRetryCount_ = 0;
+    aclHandle_ = 0;
+    scoRequested_ = false;
+    scoActive_ = false;
+    scoHandle_ = 0;
+    stage_ = STAGE_IDLE;
+}
+
 }  // namespace hfp

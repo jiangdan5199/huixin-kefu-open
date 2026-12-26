@@ -20,6 +20,12 @@
     int inquiryFoundCount_;
     /** 上一次下发 Inquiry 的时间，用于续扫节流（避免 tick 每 50ms 重复下发）。 */
     int64_t inquiryAttemptMs_;
+    /** 当前 Inquiry 模式（0x02 EIR / 0x01 RSSI / 0x00 标准），无果时自动降级轮换。 */
+    uint8_t inquiryMode_ = 0x02;
+    /** 正在取消旧一轮 Inquiry 并等待完成后立即重开新一轮。 */
+    bool inquiryRestartPending_ = false;
+    /** 初始化阶段若写入事件掩码失败，记录是否已尝试精简兼容掩码。 */
+    bool eventMaskFallbackTried_ = false;
     bool scoRequested_;
     bool scoActive_;
     uint16_t scoHandle_;

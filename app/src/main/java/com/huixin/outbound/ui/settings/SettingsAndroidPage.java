@@ -20,6 +20,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.huixin.outbound.R;
 import com.huixin.outbound.data.prefs.SecurePrefsManager;
+import com.huixin.outbound.hardware.hfp.BluetoothStateHelper;
 import com.huixin.outbound.util.Logger;
 import com.huixin.outbound.util.PermissionHelper;
 
@@ -37,6 +38,7 @@ final class SettingsAndroidPage implements SettingsSubPageFragment.Page {
     private static final int KIND_PERMISSION = 0;
     private static final int KIND_BATTERY = 1;
     private static final int KIND_OVERLAY = 2;
+    private static final int KIND_BLUETOOTH = 3;
 
     private final SettingsSubPageFragment host;
     private final Set<String> requested = new HashSet<>();
@@ -162,6 +164,16 @@ final class SettingsAndroidPage implements SettingsSubPageFragment.Page {
         } else {
             todo.add("悬浮耳语窗权限（去设置）");
         }
+        BluetoothStateHelper.Status btStatus = BluetoothStateHelper.getStatus(context);
+        total++;
+        if (btStatus == BluetoothStateHelper.Status.ENABLED_NOT_DISCOVERABLE
+                || btStatus == BluetoothStateHelper.Status.READY_DISCOVERABLE) {
+            granted++;
+        } else if (btStatus == BluetoothStateHelper.Status.PERMISSION_MISSING) {
+            todo.add("蓝牙权限（去设置）");
+        } else if (btStatus == BluetoothStateHelper.Status.DISABLED) {
+            todo.add("手机蓝牙未开启（去开启）");
+        }
         summary.append(granted).append('/').append(total).append(" 项已就绪");
         if (!todo.isEmpty()) {
             summary.append("；待处理：").append(TextUtils.join("、", todo));
@@ -191,6 +203,22 @@ final class SettingsAndroidPage implements SettingsSubPageFragment.Page {
         boolean overlay = PermissionHelper.canDrawOverlays(context);
         rows.add(new Row("悬浮耳语窗权限", "通话界面实时显示耳语指令", overlay,
                 overlay ? "已开启" : "去设置", KIND_OVERLAY, null));
+        BluetoothStateHelper.Status btStatus = BluetoothStateHelper.getStatus(context);
+        boolean btEnabled = btStatus == BluetoothStateHelper.Status.ENABLED_NOT_DISCOVERABLE
+                || btStatus == BluetoothStateHelper.Status.READY_DISCOVERABLE;
+        String btDesc;
+        String btAction;
+        if (btStatus == BluetoothStateHelper.Status.NO_ADAPTER) {
+            btDesc = "当前设备无内置蓝牙模块（需使用另一台手机与适配器配对）";
+            btAction = "无模块";
+        } else if (btStatus == BluetoothStateHelper.Status.PERMISSION_MISSING) {
+            btDesc = "需先授予蓝牙权限，才能检查本机蓝牙状态并完成配对";
+            btAction = "去设置";
+        } else {
+            btDesc = "搜索与连接蓝牙适配器前，需先保持本机蓝牙开启";
+            btAction = btEnabled ? "已开启" : "去开启";
+        }
+        rows.add(new Row("手机蓝牙开关", btDesc, btEnabled, btAction, KIND_BLUETOOTH, null));
 
         adapter.submit(rows);
         int grantedCount = 0;
@@ -228,6 +256,13 @@ final class SettingsAndroidPage implements SettingsSubPageFragment.Page {
                 break;
             case KIND_OVERLAY:
                 openOverlaySettings(context);
+                break;
+            case KIND_BLUETOOTH:
+                if (BluetoothStateHelper.getStatus(context) == BluetoothStateHelper.Status.PERMISSION_MISSING) {
+                    PermissionHelper.openAppSettings(context);
+                } else {
+                    BluetoothStateHelper.requestEnableOrOpenSettings(context);
+                }
                 break;
             default:
                 Logger.w(TAG, "unknown permission row kind: " + row.kind);

@@ -246,7 +246,13 @@ std::vector<NativeEvent> HfpStackEngine::handleHciDisconnectionComplete(const st
     rfcommTimeoutRecoveryCount_ = 0;
     rfcommConnectPendingAfterAuth_ = false;
     stage_ = STAGE_USB_READY;
-    emitStatus(out, STAGE_ERROR, "ACL disconnected");
+    emitStatus(
+        out,
+        STAGE_ERROR,
+        "ACL disconnected handle=" + std::to_string(disconnectedHandle) +
+            " reason=" + std::to_string(reason) + "(" + hciStatusReason(reason) + ")",
+        reason
+    );
 
     if (rfcommAclRefreshPending_ && hasTargetAddress_) {
         rfcommAclRefreshPending_ = false;

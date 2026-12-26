@@ -131,6 +131,20 @@ bool HfpStackEngine::handleHciCommandCompleteInit(
         return true;
     }
     if (status != 0x00) {
+        if (opcode == OPCODE_SET_EVENT_MASK && !eventMaskFallbackTried_ && initCommandCursor_ > 0) {
+            eventMaskFallbackTried_ = true;
+            initCommandCursor_--;
+            initCommandPending_ = false;
+            initWaitingOpcode_ = 0;
+            emitStatus(
+                out,
+                STAGE_STACK_INIT,
+                "HCI Set Event Mask failed status=" + std::to_string(status) +
+                    ", retry BR/EDR fallback mask"
+            );
+            queueNextInitCommand(out);
+            return false;
+        }
         emitStatus(
             out,
             STAGE_STACK_INIT,
@@ -201,6 +215,14 @@ void HfpStackEngine::handleHciCommandCompleteInquiryCancel(std::vector<NativeEve
 
     discoverStarted_ = false;
     inquiryCancelPending_ = false;
+
+    if (inquiryRestartPending_ && discoveryWanted_ && !hasTargetAddress_) {
+        inquiryRestartPending_ = false;
+        auto restarted = startDiscovery();
+        out.insert(out.end(), restarted.begin(), restarted.end());
+        return;
+    }
+    inquiryRestartPending_ = false;
 
     if (connectRequestPending_ && hasTargetAddress_) {
         auto acl = queueCreateAclConnection();

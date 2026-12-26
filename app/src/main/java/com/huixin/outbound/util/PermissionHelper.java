@@ -12,6 +12,8 @@ import android.provider.Settings;
 
 import androidx.core.content.ContextCompat;
 
+import com.huixin.outbound.hardware.hfp.BluetoothStateHelper;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -129,6 +131,32 @@ public final class PermissionHelper {
             return false;
         }
         return manager.isIgnoringBatteryOptimizations(context.getPackageName());
+    }
+
+    /**
+     * 统计「权限与环境体检」已就绪数与总项数（含蓝牙开启检查），供设置页与二级页共享。
+     */
+    public static int[] checkupCounts(Context context) {
+        String[] required = requiredPermissions();
+        int granted = 0;
+        if (context != null) {
+            for (String permission : required) {
+                if (ContextCompat.checkSelfPermission(context, permission)
+                        == PackageManager.PERMISSION_GRANTED) {
+                    granted++;
+                }
+            }
+            if (isIgnoringBatteryOptimizations(context)) {
+                granted++;
+            }
+            if (canDrawOverlays(context)) {
+                granted++;
+            }
+            if (BluetoothStateHelper.isBluetoothEnabled(context)) {
+                granted++;
+            }
+        }
+        return new int[]{granted, required.length + 3};
     }
 
     /**

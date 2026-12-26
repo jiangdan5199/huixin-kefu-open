@@ -51,6 +51,18 @@ Java_com_huixin_outbound_hardware_hfp_NativeHfpStackBridge_nativeOnUsbTransportR
     return toNativeEventArray(env, events);
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_com_huixin_outbound_hardware_hfp_NativeHfpStackBridge_nativeOnUsbTransportDisconnected(
+    JNIEnv* /* env */,
+    jobject /* thiz */,
+    jlong handle
+) {
+    auto* engine = reinterpret_cast<hfp::HfpStackEngine*>(handle);
+    if (engine != nullptr) {
+        engine->onUsbTransportDisconnected();
+    }
+}
+
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_com_huixin_outbound_hardware_hfp_NativeHfpStackBridge_nativeUpdateNativeScoTransport(
     JNIEnv* env,
@@ -185,6 +197,22 @@ Java_com_huixin_outbound_hardware_hfp_NativeHfpStackBridge_nativeSetPeerConfig(
         env->ReleaseStringUTFChars(pinCode, pinChars);
     }
 
+    return toNativeEventArray(env, events);
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_com_huixin_outbound_hardware_hfp_NativeHfpStackBridge_nativeClearPeerConfig(
+    JNIEnv* env,
+    jobject /* thiz */,
+    jlong handle
+) {
+    auto* engine = reinterpret_cast<hfp::HfpStackEngine*>(handle);
+    if (engine == nullptr) {
+        jclass clazz = env->FindClass("com/huixin/outbound/hardware/hfp/HfpNativeEvent");
+        return env->NewObjectArray(0, clazz, nullptr);
+    }
+
+    std::vector<hfp::NativeEvent> events = engine->clearPeerConfig();
     return toNativeEventArray(env, events);
 }
 

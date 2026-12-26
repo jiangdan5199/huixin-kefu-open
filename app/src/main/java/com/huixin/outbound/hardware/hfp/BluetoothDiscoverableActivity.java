@@ -9,56 +9,126 @@ import android.os.Looper;
 import android.widget.Toast;
 
 import com.huixin.outbound.util.Logger;
+import com.huixin.outbound.util.PermissionHelper;
 
 /**
- * 「让目标手机找到适配器」配对中转页。
- *
- * <p>关键修正：可发现的是 **USB 蓝牙适配器**，不是这台手机。
- * 原生初始化序列已经下发 {@code Enable Inquiry/Page Scan (discoverable/connectable)}，
- * 适配器本身就一直处于可被搜索/可被连接状态。此前这里对「本机蓝牙」调用
- * {@code ACTION_REQUEST_DISCOVERABLE}，结果是把**这台手机**变成可被发现，
- * 适配器 Inquiry 时反而把自己这台手机搜出来（界面上出现“本机 MAC”），
- * 且目标手机并不需要本机蓝牙可见才能连适配器。
- *
- * <p>因此本页只做三件事：确认适配器就绪 → 告知广播名与操作步骤 → 触发一次链路准备
- * （已绑定则直连，未绑定则适配器侧继续等待/搜索）。
+ * 蓝牙开启检查与配对引导中转页：
+ * <ol>
+ *   <li>先检查本机蓝牙权限与开关状态，未开启则拉起系统「开启蓝牙」授权/设置页；</li>
+ *   <li>蓝牙开启后再确认 USB 适配器就绪，必要时拉起系统蓝牙可被发现/列表页，让本机或目标手机快速完成连接。</li>
+ * </ol>
  */
 public class BluetoothDiscoverableActivity extends Activity {
 
     private static final String TAG = "BtDiscoverable";
+    private static final int REQ_ENABLE_BT = 301;
+    private static final int REQ_DISCOVERABLE_BT = 302;
     private static final long FINISH_DELAY_MS = 2200L;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private boolean openedSystemStep;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        HfpBridgeController controller = HfpBridgeController.get(this);
+        runStep(false);
+    }
 
-        boolean adapterReady = controller.currentState().adapterReady();
+    private void runStep(boolean afterEnableAttempt) {
+        BluetoothStateHelper.Status btStatus = BluetoothStateHelper.getStatus(this);
+        if (btStatus == BluetoothStateHelper.Status.NO_ADAPTER) {
+            Toast.makeText(this, "当前设备不支持本机蓝牙，请用另一台手机搜索适配器配对", Toast.LENGTH_LONG).show();
+            proceedAdapterReady(true);
+            return;
+        }
+        if (btStatus == BluetoothStateHelper.Status.PERMISSION_MISSING) {
+            Toast.makeText(this, "请先授予「蓝牙连接 / 扫描 / 可被发现」权限后再配对", Toast.LENGTH_LONG).show();
+            PermissionHelper.openAppSettings(this);
+            finish();
+            return;
+        }
+        if (btStatus == BluetoothStateHelper.Status.DISABLED) {
+            if (!afterEnableAttempt && !openedSystemStep) {
+                openedSystemStep = true;
+                Toast.makeText(this, "检测到本机蓝牙未开启，正在跳转开启…", Toast.LENGTH_SHORT).show();
+                try {
+                    startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), REQ_ENABLE_BT);
+                    return;
+                } catch (Throwable error) {
+                    Logger.w(TAG, "ACTION_REQUEST_ENABLE failed, open BT settings", error);
+                }
+            }
+            Toast.makeText(this, "请在系统设置中开启手机蓝牙后再返回配对", Toast.LENGTH_LONG).show();
+            BluetoothStateHelper.openBluetoothSettings(this);
+            finish();
+            return;
+        }
+
+        proceedAdapterReady(afterEnableAttempt);
+    }
+
+    private void proceedAdapterReady(boolean fromEnableResult) {
+        HfpBridgeController controller = HfpBridgeController.get(this);
+        controller.autoConnectOrSearch();
         String localName = controller.getLocalName();
+        boolean adapterReady = controller.currentState().adapterReady();
         if (!adapterReady) {
-            Toast.makeText(this, "USB 蓝牙适配器未就绪：请先插入适配器，插入后会自动开始", Toast.LENGTH_LONG).show();
+            Toast.makeText(this,
+                    fromEnableResult
+                            ? "本机蓝牙已开启，请再插入 USB 蓝牙适配器即可自动搜索"
+                            : "USB 蓝牙适配器未就绪：请先插入适配器，插入后会自动开始",
+                    Toast.LENGTH_LONG).show();
             Logger.w(TAG, "discoverable requested but adapter not ready");
             finishAfterDelay();
             return;
         }
 
-        // 适配器已由原生置为可发现/可连接：这里只负责把链路准备好（绑定过则直连，未绑定则等着连）
-        controller.autoConnectOrSearch();
-        BluetoothAdapter phoneAdapter = BluetoothAdapter.getDefaultAdapter();
-        boolean phoneBtDisabled = false;
-        try {
-            phoneBtDisabled = phoneAdapter != null && !phoneAdapter.isEnabled();
-        } catch (SecurityException ignored) {
-            // 部分 Android 12+ ROM 对默认适配器访问受限，忽略即可
+        // 本机蓝牙已开启且适配器就绪：触发可发现/打开系统蓝牙页，既能让附近搜索发现，也方便用户在蓝牙列表中点选适配器
+        if (!openedSystemStep || fromEnableResult) {
+            if (BluetoothStateHelper.hasBluetoothAdvertisePermission(this)) {
+                try {
+                    Intent discoverable = new Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE);
+                    discoverable.putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION,
+                            BluetoothStateHelper.DEFAULT_DISCOVERABLE_SECONDS);
+                    startActivityForResult(discoverable, REQ_DISCOVERABLE_BT);
+                    Toast.makeText(this,
+                            "请允许本机短暂可被发现，或直接在蓝牙列表点击「" + localName + "」连接",
+                            Toast.LENGTH_LONG).show();
+                    return;
+                } catch (Throwable error) {
+                    Logger.w(TAG, "ACTION_REQUEST_DISCOVERABLE unavailable, fallback to BT settings", error);
+                }
+            }
+            BluetoothStateHelper.openBluetoothSettings(this);
         }
-        String hint = "适配器「" + localName + "」已可被搜索，请在目标手机蓝牙列表中选择它配对"
-                + (phoneBtDisabled ? "（本机蓝牙无需开启）" : "");
-        Toast.makeText(this, hint, Toast.LENGTH_LONG).show();
-        Logger.i(TAG, "adapter passive-discoverable hint shown name=" + localName
+        Toast.makeText(this,
+                "适配器「" + localName + "」已就绪，请在蓝牙列表点击它连接或保持该页面可见",
+                Toast.LENGTH_LONG).show();
+        Logger.i(TAG, "bt check & discoverable hint shown name=" + localName
                 + " bound=" + controller.getBoundMac());
         finishAfterDelay();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_ENABLE_BT) {
+            if (BluetoothStateHelper.isBluetoothEnabled(this) || resultCode == RESULT_OK) {
+                runStep(true);
+            } else {
+                Toast.makeText(this, "未开启蓝牙，请在系统蓝牙设置中手动打开", Toast.LENGTH_LONG).show();
+                BluetoothStateHelper.openBluetoothSettings(this);
+                finish();
+            }
+            return;
+        }
+        if (requestCode == REQ_DISCOVERABLE_BT) {
+            HfpBridgeController controller = HfpBridgeController.get(this);
+            Toast.makeText(this,
+                    "请保持手机可见并等待扫描，或打开系统蓝牙点选「" + controller.getLocalName() + "」",
+                    Toast.LENGTH_LONG).show();
+            finish();
+        }
     }
 
     private void finishAfterDelay() {

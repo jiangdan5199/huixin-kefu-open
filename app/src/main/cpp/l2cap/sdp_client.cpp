@@ -61,7 +61,8 @@ std::string HfpStackEngine::parseInquiryNameFromEir(const std::vector<uint8_t>& 
                     name.end(),
                     [](char c) {
                         const unsigned char uc = static_cast<unsigned char>(c);
-                        return uc == 0 || (!std::isprint(uc) && c != ' ');
+                        // 保留 UTF-8 多字节字符（如中文设备名），仅过滤 ASCII 控制字符。
+                        return uc < 0x20 || uc == 0x7F;
                     }
                 ),
                 name.end()
