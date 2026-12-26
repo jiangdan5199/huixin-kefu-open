@@ -156,6 +156,10 @@ public class StageIntentOrchestrator {
             customerProfile.onOpeningSpoken();
             trimHistoryLocked();
         }
+        TtsVoiceCatalog.VoiceProfile vp = TtsVoiceCatalog.resolveVoiceProfile(
+                agent == null ? "" : agent.voiceId, activeTtsModel);
+        NaturalSpeechController.ProsodyPlan openingPlan = NaturalSpeechController.planForOpening(vp);
+        engine.setRoundProsody(openingPlan.rate, openingPlan.pitch, openingPlan.sceneCue);
         engine.speakFixed(opening);
     }
 
@@ -571,10 +575,10 @@ public class StageIntentOrchestrator {
         AgentStageEntity stg = currentStage();
         String stgName = stg == null ? "" : stg.stageName;
         String voiceId = agent == null ? "" : agent.voiceId;
-        int mood = customerProfile.getMoodLevel();
         TtsVoiceCatalog.VoiceProfile vp = TtsVoiceCatalog.resolveVoiceProfile(voiceId, activeTtsModel);
-        float[] prosody = TtsVoiceCatalog.prosodyFor(pendingHangupReason, stgName, mood, vp.baseRate);
-        engine.setRoundProsody(prosody[0], prosody[1], TtsVoiceCatalog.sceneCueFor(pendingHangupReason, stgName, mood));
+        NaturalSpeechController.ProsodyPlan prosodyPlan = NaturalSpeechController.planForTurn(
+                pendingHangupReason, stgName, customerProfile, conversationBrain, vp);
+        engine.setRoundProsody(prosodyPlan.rate, prosodyPlan.pitch, prosodyPlan.sceneCue);
         engine.requestReply(messages, new BailianDuplexVoiceEngine.ReplyCallback() {
             @Override
             public void onComplete(String fullText) {

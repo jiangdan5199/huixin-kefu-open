@@ -37,6 +37,7 @@ public final class ListenerBackchannelController {
     private volatile BailianTtsClient warmClient;
     private volatile String activeVoice = "";
     private volatile String activeInstruction = "";
+    private volatile int callSeed;
     private volatile boolean stopped;
 
     private volatile long utteranceStartWallMs;
@@ -49,6 +50,10 @@ public final class ListenerBackchannelController {
     ListenerBackchannelController(BailianConfig config, OkHttpClient httpClient) {
         this.config = config;
         this.httpClient = httpClient;
+    }
+
+    void updateCallSeed(int seed) {
+        this.callSeed = Math.max(0, Math.min(65535, seed));
     }
 
     void updateVoiceProfile(String voice, String instruction) {
@@ -129,8 +134,11 @@ public final class ListenerBackchannelController {
             }
         });
         stepClient.setStandbyEnabled(false);
+        if (callSeed > 0) {
+            stepClient.setCallSeed(callSeed);
+        }
         stepClient.setVoiceProfile(activeVoice, activeInstruction);
-        stepClient.setRoundProsody(1.04f, 1.00f, "简短轻声应一句，自然不要拖长。");
+        stepClient.setRoundProsody(0.98f, 0.98f, "轻声简短自然应一句。");
         warmClient = stepClient;
         stepClient.speak(java.util.Collections.singletonList(phrase));
     }
@@ -153,6 +161,11 @@ public final class ListenerBackchannelController {
         lastClipAtMs = 0L;
         lastAckAtMs = 0L;
         totalClipsPlayed = 0;
+    }
+
+    void resetCall(int seed) {
+        updateCallSeed(seed);
+        resetCall();
     }
 
     void setClipForTest(String key, byte[] pcm) {

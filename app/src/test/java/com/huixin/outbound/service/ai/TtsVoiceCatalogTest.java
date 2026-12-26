@@ -62,11 +62,13 @@ public class TtsVoiceCatalogTest {
         Assert.assertEquals(0.97f, billing[0], 0.001f);
 
         float[] impatient = TtsVoiceCatalog.prosodyFor(null, "需求摸底", 2, 1.0f);
-        Assert.assertEquals(1.06f, impatient[0], 0.001f);
+        Assert.assertEquals(0.99f, impatient[0], 0.001f);
+        Assert.assertTrue("客户急躁时稳住语速不跟着加速", impatient[0] <= 1.00f);
 
         String combined = BailianTtsClient.combineInstructions("请用自然亲切的东北话口吻沟通。", "放轻放缓语速。");
         Assert.assertTrue(combined.contains("东北话"));
         Assert.assertTrue(combined.contains("放轻放缓语速"));
+        Assert.assertTrue(BailianTtsClient.weightedInstructionUnits(combined) <= BailianTtsClient.MAX_INSTRUCTION_UNITS);
         Assert.assertEquals("仅场景提示", BailianTtsClient.combineInstructions("", "仅场景提示"));
     }
 }

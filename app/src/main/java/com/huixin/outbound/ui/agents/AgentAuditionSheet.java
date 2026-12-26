@@ -2,8 +2,11 @@ package com.huixin.outbound.ui.agents;
 
 import android.content.Context;
 import android.content.res.AssetFileDescriptor;
+import android.graphics.Typeface;
 import android.media.MediaPlayer;
 import android.view.LayoutInflater;
+import android.view.View;
+import android.widget.TextView;
 
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.huixin.outbound.R;
@@ -11,6 +14,7 @@ import com.huixin.outbound.data.db.entity.AgentEntity;
 import com.huixin.outbound.data.prefs.SecurePrefsManager;
 import com.huixin.outbound.databinding.AgentSheetAuditionBinding;
 import com.huixin.outbound.service.ai.BailianConfig;
+import com.huixin.outbound.service.ai.NaturalSpeechController;
 import com.huixin.outbound.ui.common.HuixinBottomSheetDialog;
 import com.huixin.outbound.util.FormatUtil;
 import com.huixin.outbound.util.Logger;
@@ -61,8 +65,11 @@ public final class AgentAuditionSheet {
         } else {
             BailianConfig bailian = BailianConfig.from(SecurePrefsManager.get(context));
             if (bailian.isConfigured()) {
+                binding.auditionCompareBar.setVisibility(View.VISIBLE);
                 binding.auditionNote.setTextColor(context.getColor(R.color.ink_secondary));
-                binding.auditionNote.setText("使用百炼实时语音合成试听（" + bailian.getTtsModel() + "）");
+                binding.auditionNote.setText("百炼合成（" + bailian.getTtsModel() + " · "
+                        + bailian.getTtsSampleRate() + "Hz）· "
+                        + NaturalSpeechController.AuditionPreset.DEFAULT_V2.desc);
                 binding.auditionPlay.setText("在线试听");
                 OnlineTtsAuditionPlayer onlinePlayer = new OnlineTtsAuditionPlayer(
                         context, agent, bailian, (isPlaying, status) -> {
@@ -74,6 +81,49 @@ public final class AgentAuditionSheet {
                         binding.auditionNote.setText(status);
                     }
                 });
+                final NaturalSpeechController.AuditionPreset[] selectedPreset = {
+                        NaturalSpeechController.AuditionPreset.DEFAULT_V2
+                };
+                final boolean[] fiveScene = {false};
+                TextView[] tabs = new TextView[]{
+                        binding.auditionPresetDefault,
+                        binding.auditionPresetWarm,
+                        binding.auditionPresetClear,
+                        binding.auditionPresetRaw
+                };
+                NaturalSpeechController.AuditionPreset[] presets = new NaturalSpeechController.AuditionPreset[]{
+                        NaturalSpeechController.AuditionPreset.DEFAULT_V2,
+                        NaturalSpeechController.AuditionPreset.WARM_STEADY,
+                        NaturalSpeechController.AuditionPreset.CLEAR_RELAXED,
+                        NaturalSpeechController.AuditionPreset.RAW_BASELINE
+                };
+                Runnable syncCompareUi = () -> {
+                    for (int i = 0; i < tabs.length; i++) {
+                        boolean active = presets[i] == selectedPreset[0];
+                        tabs[i].setBackgroundResource(active ? R.drawable.bg_segmented_active : 0);
+                        tabs[i].setTextColor(context.getColor(active ? R.color.ink_primary : R.color.ink_secondary));
+                        tabs[i].setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
+                    }
+                    binding.auditionScriptToggle.setText(fiveScene[0]
+                            ? "样本：五场景连测（开场/答疑/权益/婉拒/道别）"
+                            : "样本：开场单句（点此切换五场景连测）");
+                    onlinePlayer.setAuditionMode(selectedPreset[0], fiveScene[0]);
+                };
+                for (int i = 0; i < tabs.length; i++) {
+                    final int idx = i;
+                    tabs[i].setOnClickListener(v -> {
+                        selectedPreset[0] = presets[idx];
+                        onlinePlayer.stop();
+                        syncCompareUi.run();
+                        binding.auditionNote.setText("已切换「" + presets[idx].label + "」· " + presets[idx].desc);
+                    });
+                }
+                binding.auditionScriptToggle.setOnClickListener(v -> {
+                    fiveScene[0] = !fiveScene[0];
+                    onlinePlayer.stop();
+                    syncCompareUi.run();
+                });
+                syncCompareUi.run();
                 binding.auditionPlay.setOnClickListener(v -> onlinePlayer.toggle());
                 dialog.setOnDismissListener(d -> onlinePlayer.stop());
             } else {

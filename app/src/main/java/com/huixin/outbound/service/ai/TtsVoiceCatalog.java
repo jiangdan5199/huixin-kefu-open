@@ -88,9 +88,9 @@ public final class TtsVoiceCatalog {
                     "longwan",
                     "女声",
                     "青年（26岁左右）",
-                    "语速平稳自然",
+                    "温暖松弛自然",
                     0.99f,
-                    "熟人打电话的松弛随和口吻，语音柔和带轻重起伏与自然换气停顿。",
+                    "声音温暖饱满，语调平稳放松，像日常电话聊聊。",
                     true),
             new Entry(
                     "沉稳男声·陈安",
@@ -98,39 +98,39 @@ public final class TtsVoiceCatalog {
                     "longanyang",
                     "男声",
                     "中青年（32岁左右）",
-                    "语速沉稳实在",
+                    "低稳实在自然",
                     0.96f,
-                    "自然平和的真人男声顾问，语气松弛实在、像平时朋友聊天。",
+                    "温暖平稳男声顾问，中低音饱满，像日常聊生意。",
                     false),
             new Entry(
                     "亲切客服·周晴",
                     "longanlingxin_v3.1",
                     "longxiaochun",
                     "女声",
-                    "青年（25岁左右）",
-                    "语速温和亲切",
+                    "轻熟顾问（27岁左右）",
+                    "温暖圆润平稳",
                     0.98f,
-                    "邻家熟人聊家常般的松弛说话口吻，语调轻重有起伏、自然停顿、平稳柔和。",
+                    "声音温暖圆润有呼吸感，松弛日常口吻，不播音腔。",
                     false),
             new Entry(
                     "活力女声·小欣",
                     "yuxiaoyun_v3.1",
                     "longhua",
                     "女声",
-                    "青年（23岁左右）",
-                    "语速偏快利落",
-                    1.03f,
-                    "轻快接地气的电话日常沟通口吻，口语停顿自然，像熟人聊天。",
+                    "青年（24岁左右）",
+                    "自然利落不急",
+                    1.00f,
+                    "自然轻快不尖细，吐字放松，像熟人电话沟通。",
                     false),
             new Entry(
                     "播音女声·标准",
                     "longanfengyue_v3.1",
                     "longxiaochun",
                     "女声",
-                    "青年（29岁左右）",
-                    "发音清晰平稳",
-                    0.99f,
-                    "咬字清晰但松弛自然的电话聊天口吻，语气温和实在。",
+                    "轻熟（29岁左右）",
+                    "清晰柔和实在",
+                    0.98f,
+                    "温润清晰女声，发音放松有呼吸感，不生硬朗读。",
                     false),
             new Entry(
                     "磁性男声·商务",
@@ -138,9 +138,9 @@ public final class TtsVoiceCatalog {
                     "longcheng",
                     "男声",
                     "成熟商务（35岁左右）",
-                    "语速偏沉稳干脆",
+                    "厚实平稳干脆",
                     0.95f,
-                    "稳重接地气的熟人商务通话口吻，干脆实在、语调沉稳。",
+                    "中低音厚实平稳，话风实在克制，像资深顾问。",
                     false)
     ));
 
@@ -212,18 +212,18 @@ public final class TtsVoiceCatalog {
         return entry.genderLabel + " · " + entry.ageBand + " · 声线 " + voiceId;
     }
 
-    /** 基于智能体人设与方言生成通话级 TTS {@code instruction}。 */
+    /** 基于智能体人设与方言生成通话级简短 TTS 声音基准指令（留足空间给场景微调以控制在百炼百单位上限内）。 */
     public static String buildPersonaInstruction(String voiceId, String dialect) {
         StringBuilder builder = new StringBuilder();
         String trimmedDialect = dialect == null ? "" : dialect.trim();
         if (!trimmedDialect.isEmpty() && !"普通话".equals(trimmedDialect)) {
-            builder.append("请用自然亲切的").append(trimmedDialect).append("口吻像真人聊天一样沟通。");
+            builder.append("自然").append(trimmedDialect).append("口吻聊天。");
         }
         Entry preset = findPreset(voiceId);
         if (preset != null) {
             builder.append(preset.personaTone);
         }
-        return builder.toString().trim();
+        return BailianTtsClient.trimToUnitBudget(builder.toString().trim(), 70);
     }
 
     static float[] prosodyFor(String hangupReason, String stageName) {
@@ -231,26 +231,9 @@ public final class TtsVoiceCatalog {
     }
 
     static float[] prosodyFor(String hangupReason, String stageName, int moodLevel, float baseRate) {
-        float rate;
-        float pitch;
-        if ("CALLBACK".equals(hangupReason) || "REJECT".equals(hangupReason)) {
-            rate = 0.90f;
-            pitch = 0.95f;
-        } else if ("MODEL_END".equals(hangupReason) || (stageName != null && stageName.contains("收口"))) {
-            rate = 0.95f;
-            pitch = 0.98f;
-        } else if (moodLevel >= 2) {
-            rate = 1.06f;
-            pitch = 0.99f;
-        } else if (stageName != null && (stageName.contains("算账") || stageName.contains("权益") || stageName.contains("政策"))) {
-            rate = 0.97f;
-            pitch = 0.99f;
-        } else {
-            rate = 1.00f;
-            pitch = 0.98f;
-        }
-        float adjustedRate = Math.max(0.5f, Math.min(2.0f, rate * (baseRate > 0f ? baseRate : 1.0f)));
-        return new float[]{adjustedRate, Math.max(0.5f, Math.min(2.0f, pitch))};
+        NaturalSpeechController.ProsodyPlan plan =
+                NaturalSpeechController.planBasic(hangupReason, stageName, moodLevel, baseRate);
+        return new float[]{plan.rate, plan.pitch};
     }
 
     static String sceneCueFor(String hangupReason, String stageName) {
@@ -258,22 +241,7 @@ public final class TtsVoiceCatalog {
     }
 
     static String sceneCueFor(String hangupReason, String stageName, int moodLevel) {
-        if ("CALLBACK".equals(hangupReason) || "REJECT".equals(hangupReason)) {
-            return "声音放轻放缓，温和致歉干脆结束。";
-        }
-        if ("MODEL_END".equals(hangupReason)) {
-            return "自然干脆地礼貌道别。";
-        }
-        if (moodLevel >= 2) {
-            return "对方语气略急，说得更短平干脆不啰嗦。";
-        }
-        if (stageName != null && (stageName.contains("算账") || stageName.contains("权益") || stageName.contains("政策"))) {
-            return "语气笃定实在，像熟人帮对方算清楚省钱账。";
-        }
-        if (stageName != null && stageName.contains("确认")) {
-            return "语调柔和随口一问，尾音略轻。";
-        }
-        return "日常熟人通话的松弛语气，断句间留轻微换气感。";
+        return NaturalSpeechController.planBasic(hangupReason, stageName, moodLevel, 1.0f).sceneCue;
     }
 
     private static boolean containsNonAscii(String value) {

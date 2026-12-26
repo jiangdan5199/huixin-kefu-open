@@ -178,9 +178,9 @@ final class SpeechOutputGate {
                 sentenceBuffer.delete(0, index + 1);
                 firstClauseFlushed = true;
             }
-            if (!firstClauseFlushed && sentenceBuffer.length() >= 10) {
-                int earlyCut = TtsTextSanitizer.lastCommaBefore(sentenceBuffer, 26, 5);
-                if (earlyCut >= 5) {
+            if (!firstClauseFlushed && sentenceBuffer.length() >= 12) {
+                int earlyCut = TtsTextSanitizer.lastCommaBefore(sentenceBuffer, 26, 6);
+                if (earlyCut >= 6) {
                     toEmit.add(sentenceBuffer.substring(0, earlyCut + 1));
                     sentenceBuffer.delete(0, earlyCut + 1);
                     firstClauseFlushed = true;

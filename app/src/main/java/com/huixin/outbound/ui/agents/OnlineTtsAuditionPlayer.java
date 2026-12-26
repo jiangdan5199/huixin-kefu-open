@@ -11,11 +11,16 @@ import com.huixin.outbound.data.db.entity.AgentEntity;
 import com.huixin.outbound.service.ai.BailianAsrClient;
 import com.huixin.outbound.service.ai.BailianConfig;
 import com.huixin.outbound.service.ai.BailianTtsClient;
+import com.huixin.outbound.service.ai.NaturalSpeechController;
+import com.huixin.outbound.service.ai.TtsTextSanitizer;
 import com.huixin.outbound.service.ai.TtsVoiceCatalog;
 import com.huixin.outbound.util.FormatUtil;
 import com.huixin.outbound.util.Logger;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -44,11 +49,24 @@ final class OnlineTtsAuditionPlayer {
     private BlockingQueue<byte[]> audioQueue;
     private ExecutorService audioExecutor;
     private volatile boolean playing;
+    private volatile NaturalSpeechController.AuditionPreset activePreset =
+            NaturalSpeechController.AuditionPreset.DEFAULT_V2;
+    private volatile boolean fiveSceneMode;
+    private final int fixedAuditionSeed = 20261;
 
     OnlineTtsAuditionPlayer(Context context, AgentEntity agent, BailianConfig config, Listener listener) {
         this.agent = agent;
         this.config = config;
         this.listener = listener;
+    }
+
+    void setAuditionMode(NaturalSpeechController.AuditionPreset preset, boolean fiveSceneMode) {
+        this.activePreset = preset == null ? NaturalSpeechController.AuditionPreset.DEFAULT_V2 : preset;
+        this.fiveSceneMode = fiveSceneMode;
+    }
+
+    boolean isFiveSceneMode() {
+        return fiveSceneMode;
     }
 
     boolean toggle() {
@@ -112,8 +130,15 @@ final class OnlineTtsAuditionPlayer {
         String apiVoice = voiceId.isEmpty()
                 ? config.getTtsVoice()
                 : TtsVoiceCatalog.resolveApiVoice(voiceId, config.getTtsModel());
-        String instruction = TtsVoiceCatalog.buildPersonaInstruction(voiceId, agent.dialect);
+        TtsVoiceCatalog.VoiceProfile vp = TtsVoiceCatalog.resolveVoiceProfile(voiceId, config.getTtsModel());
+        NaturalSpeechController.ProsodyPlan plan =
+                NaturalSpeechController.planForAuditionPreset(activePreset, vp);
+        String instruction = activePreset == NaturalSpeechController.AuditionPreset.RAW_BASELINE
+                ? ""
+                : TtsVoiceCatalog.buildPersonaInstruction(voiceId, agent.dialect);
+        client.setCallSeed(fixedAuditionSeed);
         client.setVoiceProfile(apiVoice, instruction);
+        client.setRoundProsody(plan.rate, plan.pitch, plan.sceneCue);
 
         synchronized (lock) {
             playing = true;
@@ -123,12 +148,30 @@ final class OnlineTtsAuditionPlayer {
         }
 
         executor.execute(() -> playLoop(sampleRate, queue));
-        notifyState(true, "正在连接百炼语音合成服务…");
+        notifyState(true, String.format(Locale.US,
+                "正在合成 [%s]（rate=%.2f · pitch=%.2f · %dHz · seed=%d）…",
+                activePreset.label, plan.rate, plan.pitch, sampleRate, fixedAuditionSeed));
 
         String name = agent.shortName == null || agent.shortName.trim().isEmpty()
                 ? FormatUtil.orDash(agent.name) : agent.shortName.trim();
-        String sampleText = "您好，我是" + name + "，很高兴为您服务，请问您现在方便接听吗？";
-        client.speak(Collections.singletonList(sampleText));
+        List<String> lines = new ArrayList<>();
+        if (fiveSceneMode) {
+            lines.add("喂，您好，我这边是慧欣的" + name + "。");
+            lines.add("这个具体是按门店规模来配的，普通单店的话成本并不高。");
+            lines.add("老客这边刚好有个八折和免费上门巡检，发您对照看一眼？");
+            lines.add("没事，暂时不用也不着急，我就不占用您时间了。");
+            lines.add("好的，那先不打扰您忙，回头有需要随时找我们。");
+        } else {
+            String sample = agent.openingText == null || agent.openingText.trim().isEmpty()
+                    ? ("喂，您好，我这边是慧欣的" + name + "。近期使用还顺手吗？")
+                    : (agent.openingText.trim() + " 这月老客回访一下最近使用顺不顺手。");
+            lines.addAll(TtsTextSanitizer.splitForStreaming(
+                    TtsTextSanitizer.normalizeForSpeech(TtsTextSanitizer.sanitize(sample))));
+            if (lines.isEmpty()) {
+                lines.add(sample);
+            }
+        }
+        client.speak(lines);
     }
 
     private void playLoop(int sampleRate, BlockingQueue<byte[]> queue) {

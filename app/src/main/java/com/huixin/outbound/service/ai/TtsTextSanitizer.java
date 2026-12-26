@@ -66,10 +66,12 @@ public final class TtsTextSanitizer {
     /** 纯标点或空白片段。 */
     private static final Pattern PUNCTUATION_ONLY = Pattern.compile("^[\\p{Punct}\\s，。！？、；：,.!?;:…—]+$");
 
-    /** 首句优先切分点：8～15 字处的逗号。 */
-    private static final int FIRST_CHUNK_MIN = 8;
-    private static final int FIRST_CHUNK_MAX = 15;
-    /** 单次下发上限，超过则在逗号处强制拆分。 */
+    /** 首句优先切分点：超过 16 字时可在 6～22 字逗号处切分；34 字以内无逗号整句保持不断词。 */
+    private static final int FIRST_CHUNK_MIN = 6;
+    private static final int FIRST_CHUNK_WHOLE_THRESHOLD = 16;
+    private static final int FIRST_CHUNK_PAUSE_MAX = 22;
+    private static final int WHOLE_SENTENCE_KEEP_MAX = 34;
+    /** 单次下发上限，超过则在逗号或安全词界处拆分。 */
     private static final int MAX_CHUNK_CHARS = 55;
 
     private TtsTextSanitizer() {
@@ -168,21 +170,29 @@ public final class TtsTextSanitizer {
         return result;
     }
 
-    /** 取首句的 8～15 字片段（在逗号处优先），不截断方括号标签。 */
+    /**
+     * 取首句的 8～22 字自然停顿片段（仅在真实标点停顿或超长句安全边界处切分）。
+     *
+     * <p>34 字以内若无逗号停顿，则整句完整送入 TTS，避免按固定字数硬截断词语引发发音断层。
+     */
     private static String takeHeadChunk(String sentence) {
-        if (sentence.length() <= FIRST_CHUNK_MAX) {
+        if (sentence.length() <= FIRST_CHUNK_WHOLE_THRESHOLD) {
             return sentence;
         }
         int best = -1;
-        for (int i = FIRST_CHUNK_MIN; i <= Math.min(FIRST_CHUNK_MAX, sentence.length() - 1); i++) {
+        int pauseLimit = Math.min(FIRST_CHUNK_PAUSE_MAX, sentence.length() - 1);
+        for (int i = FIRST_CHUNK_MIN; i <= pauseLimit; i++) {
             char ch = sentence.charAt(i);
-            if (ch == '，' || ch == ',' || ch == '、') {
+            if (ch == '，' || ch == ',' || ch == '、' || ch == '：' || ch == ':') {
                 best = i + 1;
                 break;
             }
         }
         if (best < 0) {
-            best = FIRST_CHUNK_MAX;
+            if (sentence.length() <= WHOLE_SENTENCE_KEEP_MAX) {
+                return sentence;
+            }
+            best = findSafeBreak(sentence, FIRST_CHUNK_MIN, Math.min(FIRST_CHUNK_PAUSE_MAX, sentence.length() - 1));
         }
         best = adjustForBracketTag(sentence, best);
         return sentence.substring(0, best);
@@ -195,13 +205,13 @@ public final class TtsTextSanitizer {
             int cut = -1;
             for (int i = MAX_CHUNK_CHARS; i >= FIRST_CHUNK_MIN; i--) {
                 char ch = remaining.charAt(i);
-                if (ch == '，' || ch == ',' || ch == '、') {
+                if (ch == '，' || ch == ',' || ch == '、' || ch == '：' || ch == ':') {
                     cut = i + 1;
                     break;
                 }
             }
             if (cut < 0) {
-                cut = MAX_CHUNK_CHARS;
+                cut = findSafeBreak(remaining, FIRST_CHUNK_MIN, MAX_CHUNK_CHARS);
             }
             cut = adjustForBracketTag(remaining, cut);
             String chunk = remaining.substring(0, cut).trim();
@@ -214,6 +224,20 @@ public final class TtsTextSanitizer {
             result.add(remaining);
         }
         return result;
+    }
+
+    /** 找不到标点时优先在空白或虚词/助词之后断开，尽量避免拆碎完整词组。 */
+    private static int findSafeBreak(String text, int minIdx, int maxIdx) {
+        int end = Math.min(maxIdx, text.length() - 1);
+        for (int i = end; i >= minIdx; i--) {
+            char ch = text.charAt(i);
+            if (Character.isWhitespace(ch)
+                    || ch == '的' || ch == '了' || ch == '吗' || ch == '呢'
+                    || ch == '吧' || ch == '啊' || ch == '呀' || ch == '着' || ch == '过') {
+                return Math.min(text.length(), i + 1);
+            }
+        }
+        return end;
     }
 
     /** 若切点落在方括号标签内部，则把切点移到标签结束之后。 */

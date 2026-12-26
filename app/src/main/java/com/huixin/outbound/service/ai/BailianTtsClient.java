@@ -29,6 +29,8 @@ import okio.ByteString;
 public class BailianTtsClient {
 
     private static final String TAG = "BailianTts";
+    /** 阿里云百炼 instruction 硬上限（汉字按 2 计、其余按 1 计，最多 100）。 */
+    public static final int MAX_INSTRUCTION_UNITS = 100;
     /** 队列内的「结束本轮」标记。 */
     private static final String END_ROUND_MARKER = "__END_ROUND__";
 
@@ -102,7 +104,8 @@ public class BailianTtsClient {
     private volatile float roundRate = 1.0f;
     private volatile float roundPitch = 1.0f;
     private volatile String roundInstruction = "";
-    private volatile int roundSeed = 0;
+    private volatile int callSeed = generateRandomSeed();
+    private volatile int roundSeed = callSeed;
     private volatile List<String> pendingChunks = new ArrayList<>();
     private final List<String> roundChunksReplay = new ArrayList<>();
     private volatile boolean roundEnded;
@@ -129,12 +132,35 @@ public class BailianTtsClient {
         this.instructionOverride = personaInstruction == null ? "" : personaInstruction.trim();
     }
 
-    /** 设置本轮韵律策略（rate / pitch / 语气附加提示），每轮合成自动带入随机 seed。 */
+    private static int generateRandomSeed() {
+        return java.util.concurrent.ThreadLocalRandom.current().nextInt(1, 65536);
+    }
+
+    /** 为新的一通电话生成并锁定固定合成 seed，避免每轮音色与韵律随机漂移。 */
+    public int resetCallSeed() {
+        int next = generateRandomSeed();
+        this.callSeed = next;
+        this.roundSeed = next;
+        return next;
+    }
+
+    /** 显式同步通话级固定 seed（用于同音色听众短音或单测固定对照）。 */
+    public void setCallSeed(int seed) {
+        int clamped = Math.max(0, Math.min(65535, seed));
+        this.callSeed = clamped;
+        this.roundSeed = clamped;
+    }
+
+    public int getCallSeed() {
+        return callSeed;
+    }
+
+    /** 设置本轮韵律策略（rate / pitch / 场景微调），整通电话沿用固定 callSeed。 */
     public void setRoundProsody(float rate, float pitch, String sceneInstruction) {
         this.roundRate = Math.max(0.5f, Math.min(2.0f, rate));
         this.roundPitch = Math.max(0.5f, Math.min(2.0f, pitch));
         this.roundInstruction = sceneInstruction == null ? "" : sceneInstruction.trim();
-        this.roundSeed = java.util.concurrent.ThreadLocalRandom.current().nextInt(0, 65536);
+        this.roundSeed = this.callSeed;
     }
 
     /** 是否启用双连接热备（默认开启；单测可关闭以便精确断言单连接生命周期）。 */
@@ -587,6 +613,10 @@ public class BailianTtsClient {
         handleTextEvent(json);
     }
 
+    String buildRunTaskJsonForTest() {
+        return buildRunTask();
+    }
+
     private final class TtsWebSocketListener extends WebSocketListener {
 
         private final boolean isStandbyRole;
@@ -859,12 +889,80 @@ public class BailianTtsClient {
         return true;
     }
 
+    /** 计算百炼 instruction 加权长度：汉字按 2 单位计算，其余字符按 1 单位计算。 */
+    static int weightedInstructionUnits(String text) {
+        if (text == null || text.isEmpty()) {
+            return 0;
+        }
+        int units = 0;
+        for (int i = 0; i < text.length(); ) {
+            int cp = text.codePointAt(i);
+            units += Character.isIdeographic(cp) ? 2 : 1;
+            i += Character.charCount(cp);
+        }
+        return units;
+    }
+
+    /** 将字符串按优雅停顿标点裁剪到百炼加权预算以内，避免被服务端硬截断后丢失尾部控制提示。 */
+    static String trimToUnitBudget(String text, int maxUnits) {
+        if (text == null) {
+            return "";
+        }
+        String trimmed = text.trim();
+        if (trimmed.isEmpty() || maxUnits <= 0) {
+            return "";
+        }
+        if (weightedInstructionUnits(trimmed) <= maxUnits) {
+            return trimmed;
+        }
+        int units = 0;
+        int endIdx = 0;
+        int lastPunctEnd = -1;
+        for (int i = 0; i < trimmed.length(); ) {
+            int cp = trimmed.codePointAt(i);
+            int nextUnits = units + (Character.isIdeographic(cp) ? 2 : 1);
+            if (nextUnits > maxUnits) {
+                break;
+            }
+            units = nextUnits;
+            int charLen = Character.charCount(cp);
+            endIdx = i + charLen;
+            if (cp == '。' || cp == '，' || cp == '；' || cp == '.' || cp == ',' || cp == ';') {
+                lastPunctEnd = endIdx;
+            }
+            i = endIdx;
+        }
+        if (lastPunctEnd >= Math.max(4, endIdx / 2)) {
+            return trimmed.substring(0, lastPunctEnd).trim();
+        }
+        return trimmed.substring(0, endIdx).trim();
+    }
+
+    /** 合并声线人设与场景指令，并严格控制在百炼 100 单位上限内，优先保全本轮场景语气指令。 */
     static String combineInstructions(String baseInstr, String sceneInstr) {
         String base = baseInstr == null ? "" : baseInstr.trim();
         String scene = sceneInstr == null ? "" : sceneInstr.trim();
-        if (base.isEmpty()) return scene;
-        if (scene.isEmpty()) return base;
-        return base + " " + scene;
+        if (base.isEmpty()) {
+            return trimToUnitBudget(scene, MAX_INSTRUCTION_UNITS);
+        }
+        if (scene.isEmpty()) {
+            return trimToUnitBudget(base, MAX_INSTRUCTION_UNITS);
+        }
+        String merged = base + " " + scene;
+        if (weightedInstructionUnits(merged) <= MAX_INSTRUCTION_UNITS) {
+            return merged;
+        }
+        String boundedScene = trimToUnitBudget(scene, 42);
+        int sceneUnits = weightedInstructionUnits(boundedScene);
+        int remainingForBase = Math.max(0, MAX_INSTRUCTION_UNITS - sceneUnits - 1);
+        String boundedBase = trimToUnitBudget(base, remainingForBase);
+        if (boundedBase.isEmpty()) {
+            return boundedScene;
+        }
+        if (boundedScene.isEmpty()) {
+            return boundedBase;
+        }
+        return boundedBase + " " + boundedScene;
     }
 
     private long currentAudioOffsetMs() {

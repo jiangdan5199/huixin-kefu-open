@@ -230,8 +230,8 @@ public final class CustomerCallProfile {
 
     synchronized String buildPostOpeningInstruction() {
         return "开场白与姓名公司刚刚已经播报过了！对方这句只是接通信号，绝对禁止再重念一遍“您好”或“我是……”，"
-                + "不要用“这次主要想跟您聊聊……顺便……说一声”这种书面念稿腔；"
-                + "直接用熟人打电话的一句大白话自然接上（如“哎没打扰您吧？就是回访下最近用得顺不顺，这会儿方便听两句不？”）。";
+                + "不要用“这次主要想跟您聊聊……顺便……说一声”这种书面念稿腔，也不要每句开头都加“好嘞/嗯/哦”；"
+                + "用温和家常的一句话直接说明来意并确认是否方便（如“没打扰您吧？就是回访下最近用得顺不顺手，这会儿方便聊一分钟吗？”）。";
     }
 
     /** 判断客户发言是否具有礼貌婉拒意图（可在首轮先做一次权益挽留）。 */
@@ -287,7 +287,7 @@ public final class CustomerCallProfile {
         } else if (!surname.isEmpty()) {
             sb.append("- 已知姓氏：姓").append(surname)
                     .append("（⚠️ 性别尚未确认！绝对禁止猜喊“").append(surname).append("先生”或“").append(surname).append("女士”，")
-                    .append("也严禁单字直呼“哦，").append(surname).append("，”或“").append(surname).append("，您好”！请直接用“您”说话；自然回应“哎好嘞，记下啦”即可）\n");
+                    .append("也严禁单字直呼“哦，").append(surname).append("，”或“").append(surname).append("，您好”！请直接用“您”说话；自然回应一句后直接说明来意，别急着连问下一项槽位）\n");
         } else if (!initialCustomerName.isEmpty()) {
             sb.append("- 系统留资姓名：").append(initialCustomerName)
                     .append("（未语音确认性别前严禁擅自加“先生/女士”，可用“您”或核实是不是本人；若对方主动自报姓氏，以对方口述为准）\n");

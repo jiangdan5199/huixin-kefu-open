@@ -1,5 +1,7 @@
 package com.huixin.outbound.service.ai;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.huixin.outbound.data.db.entity.AgentGlobalIntentEntity;
 import com.huixin.outbound.hardware.hfp.AmbientNoiseMixer;
 
@@ -39,12 +41,12 @@ public class CallNaturalnessFixesTest {
 
         try {
             gate.startReplyRound();
-            // 总长 >= 10 字且首逗号下标 >= 5（< 26）：应在逗号处立刻切首块送 TTS，降低首字等待
-            gate.consumeDelta("王哥您看我这边，老客");
+            // 总长 >= 12 字且首逗号下标 >= 6（< 26）：应在逗号处立刻切首块送 TTS，降低首字等待
+            gate.consumeDelta("王哥您看我这边，老客续费");
             Assert.assertEquals(Collections.singletonList("王哥您看我这边，"), spoken);
 
             // 首句之后，短逗号不再提前切片，直到完整句末
-            gate.consumeDelta("续费，");
+            gate.consumeDelta("，");
             Assert.assertEquals(1, spoken.size());
             gate.consumeDelta("有八折优惠。");
             Assert.assertEquals(2, spoken.size());
@@ -121,5 +123,62 @@ public class CallNaturalnessFixesTest {
         byte[] frame = mixer.nextFrame(320);
         Assert.assertNotNull(frame);
         Assert.assertEquals(320, frame.length);
+    }
+
+    @Test
+    public void ttsClientLocksCallSeedAndEnforcesBailianInstructionUnitLimit() {
+        BailianConfig config = BailianConfig.createForTest("", "cn-beijing",
+                "fun-asr-flash-8k-realtime", "deepseek-v4.1-flash-1017", "qwen-audio-3.1-tts-flash");
+        BailianTtsClient tts = new BailianTtsClient(config, new OkHttpClient(), null);
+        try {
+            tts.setVoiceProfile("longanlingxin_v3.1",
+                    TtsVoiceCatalog.buildPersonaInstruction("亲切客服·周晴", "四川话"));
+            int callSeed = tts.resetCallSeed();
+            Assert.assertTrue(callSeed >= 1 && callSeed <= 65535);
+
+            tts.setRoundProsody(0.98f, 0.98f, "日常温暖平稳通话。");
+            JsonObject firstParams = JsonParser.parseString(tts.buildRunTaskJsonForTest())
+                    .getAsJsonObject().getAsJsonObject("payload").getAsJsonObject("parameters");
+            Assert.assertEquals(callSeed, firstParams.get("seed").getAsInt());
+
+            // 同一通电话切到下一轮场景后 seed 保持一致
+            tts.setRoundProsody(0.96f, 0.98f, "语气笃定实在把账算清。");
+            JsonObject secondParams = JsonParser.parseString(tts.buildRunTaskJsonForTest())
+                    .getAsJsonObject().getAsJsonObject("payload").getAsJsonObject("parameters");
+            Assert.assertEquals(callSeed, secondParams.get("seed").getAsInt());
+
+            String longMerged = BailianTtsClient.combineInstructions(
+                    "请用非常自然温暖饱满而且接地气的四川话口吻日常通话聊天不要播音腔不要生硬念稿",
+                    "声音轻缓诚恳，干脆礼貌结束。");
+            Assert.assertTrue("combined=" + longMerged,
+                    BailianTtsClient.weightedInstructionUnits(longMerged) <= BailianTtsClient.MAX_INSTRUCTION_UNITS);
+            Assert.assertTrue("scene cue should survive budget trim: " + longMerged,
+                    longMerged.contains("干脆礼貌结束"));
+        } finally {
+            tts.close();
+        }
+    }
+
+    @Test
+    public void naturalSpeechControllerKeepsBoundedWarmProsodyAndSteadyImpatientRate() {
+        TtsVoiceCatalog.VoiceProfile zhouQing = TtsVoiceCatalog.resolveVoiceProfile(
+                "亲切客服·周晴", "qwen-audio-3.1-tts-flash");
+        NaturalSpeechController.ProsodyPlan opening = NaturalSpeechController.planForOpening(zhouQing);
+        Assert.assertEquals(NaturalSpeechController.SpeechMode.OPENING_GREET, opening.mode);
+        Assert.assertTrue(opening.rate >= 0.95f && opening.rate <= 0.99f);
+        Assert.assertEquals(0.98f, opening.pitch, 0.001f);
+
+        CustomerCallProfile impatientProfile = new CustomerCallProfile();
+        impatientProfile.updateMoodSignal("negative", "快点说吧我很忙");
+        AdaptiveConversationBrain brain = new AdaptiveConversationBrain();
+        NaturalSpeechController.ProsodyPlan impatient = NaturalSpeechController.planForTurn(
+                null, "需求摸底", impatientProfile, brain, zhouQing);
+        Assert.assertEquals(NaturalSpeechController.SpeechMode.IMPATIENT_CONCISE, impatient.mode);
+        Assert.assertTrue("客户急躁时不得加速", impatient.rate <= 1.00f);
+
+        NaturalSpeechController.ProsodyPlan warmCompare =
+                NaturalSpeechController.planForAuditionPreset(NaturalSpeechController.AuditionPreset.WARM_STEADY, zhouQing);
+        Assert.assertEquals(0.96f, warmCompare.rate, 0.001f);
+        Assert.assertEquals(0.97f, warmCompare.pitch, 0.001f);
     }
 }

@@ -316,6 +316,7 @@ public class BailianDuplexVoiceEngine {
                 : TtsVoiceCatalog.resolveApiVoice(trimmed, config.getTtsModel());
         String instruction = TtsVoiceCatalog.buildPersonaInstruction(trimmed, dialect);
         ttsClient.setVoiceProfile(resolvedVoice, instruction);
+        listenerBackchannel.updateCallSeed(ttsClient.getCallSeed());
         listenerBackchannel.updateVoiceProfile(resolvedVoice, instruction);
         Logger.i(TAG, "tts voice profile: selected=" + trimmed
                 + " resolved=" + resolvedVoice + " dialect=" + dialect);
@@ -361,7 +362,8 @@ public class BailianDuplexVoiceEngine {
         llmInputChars.set(0L);
         llmOutputChars.set(0L);
         ttsClient.resetUsageStats();
-        listenerBackchannel.resetCall();
+        int callSeed = ttsClient.resetCallSeed();
+        listenerBackchannel.resetCall(callSeed);
         asrClient.start();
         ttsClient.connect();
         listenerBackchannel.prewarmIfConfigured();

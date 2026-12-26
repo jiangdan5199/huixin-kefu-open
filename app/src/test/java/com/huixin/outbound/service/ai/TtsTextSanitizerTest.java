@@ -51,4 +51,16 @@ public class TtsTextSanitizerTest {
         Assert.assertEquals("九点", TtsTextSanitizer.normalizeForSpeech("9:00"));
         Assert.assertEquals("一千零五元", TtsTextSanitizer.normalizeForSpeech("¥1005"));
     }
+
+    @Test
+    public void streamingSplitPreservesUnpunctuatedCompoundWordsAndSplitsAtPauses() {
+        List<String> noComma = TtsTextSanitizer.splitForStreaming("您看老客续费这边这月刚好有个八折优惠。");
+        Assert.assertEquals(1, noComma.size());
+        Assert.assertEquals("您看老客续费这边这月刚好有个八折优惠。", noComma.get(0));
+
+        List<String> withComma = TtsTextSanitizer.splitForStreaming("王哥您看我这边，老客续费这月刚好有八折优惠。");
+        Assert.assertEquals(2, withComma.size());
+        Assert.assertEquals("王哥您看我这边，", withComma.get(0));
+        Assert.assertEquals("老客续费这月刚好有八折优惠。", withComma.get(1));
+    }
 }
