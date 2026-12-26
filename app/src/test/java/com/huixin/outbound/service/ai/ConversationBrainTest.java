@@ -167,4 +167,32 @@ public class ConversationBrainTest {
         Assert.assertFalse(AdaptiveConversationBrain.isUnambiguousHardRefusal("都不方便。", busyIntent));
         Assert.assertTrue(AdaptiveConversationBrain.isUnambiguousHardRefusal("我现在在开车", busyIntent));
     }
+
+    @Test
+    public void crossTurnLedgerTracksCommitmentsGapsAndCallerBusyMode() {
+        AdaptiveConversationBrain brain = new AdaptiveConversationBrain();
+        CustomerCallProfile profile = new CustomerCallProfile();
+        AgentStageEntity stage = new AgentStageEntity();
+        stage.stageName = "体验切入";
+
+        brain.onCustomerTurn("不方便。你要什么？", profile, stage, false, false, false);
+        Assert.assertTrue(brain.isCallerBusyMode());
+        Assert.assertTrue(brain.shouldHideSalesStage());
+
+        brain.onCustomerTurn("什么设备呀？", profile, stage, false, false, false);
+        TurnPlan verifyPlan = TurnPlan.parseHeader(
+                "@plan{act=VERIFY,gap=未接入购买记录,commit=先查清订单后再回电,adv=false,end=false}");
+        brain.onPlanUpdated(verifyPlan, "什么设备呀？");
+        brain.onAiTurnCompleted("不好意思我先核对购买记录，回头再给您回电。", true);
+
+        Assert.assertTrue(brain.isVerificationBlocked());
+        Assert.assertFalse(brain.getCommittedActionsSnapshot().isEmpty());
+        Assert.assertFalse(brain.getActiveGapsSnapshot().isEmpty());
+        String block = brain.formatPromptBlock();
+        Assert.assertTrue(block.contains("[跨轮账本·已确认阻塞]"));
+        Assert.assertTrue(block.contains("[跨轮账本·已承诺动作]"));
+
+        brain.onCustomerTurn("现在方便了你说吧", profile, stage, false, false, false);
+        Assert.assertFalse(brain.isCallerBusyMode());
+    }
 }

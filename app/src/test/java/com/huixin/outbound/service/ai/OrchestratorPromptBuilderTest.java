@@ -90,4 +90,31 @@ public class OrchestratorPromptBuilderTest {
                 "老客续费政策：连续 12 个月无投诉的老客户续费可享 8 折优惠。", vp);
         Assert.assertTrue(declinedTimeLedger.contains("[事实·时间偏好]"));
     }
+
+    @Test
+    public void goalSubsumptionHidesSalesStageOnVerificationBlockerAndBusyMode() {
+        AgentStageEntity stage = new AgentStageEntity();
+        stage.stageName = "权益促续费";
+        stage.stagePrompt = "亮出老客八折和免费上门巡检";
+
+        String blockedFooter = OrchestratorPromptBuilder.buildLeanExecutionFooter(
+                stage, 2, 4, "", false, false, stage.stagePrompt,
+                true, false, java.util.Collections.singletonList("已承诺核对购买记录后再回电"));
+        Assert.assertTrue(blockedFooter.contains("核实阻塞接管"));
+        Assert.assertTrue(blockedFooter.contains("已承诺核对购买记录后再回电"));
+        Assert.assertFalse("阻塞接管态必须隐藏原销售阶段剧本", blockedFooter.contains("亮出老客八折"));
+
+        String busyFooter = OrchestratorPromptBuilder.buildLeanExecutionFooter(
+                stage, 0, 4, "", false, false, stage.stagePrompt,
+                false, true, java.util.Collections.emptyList());
+        Assert.assertTrue(busyFooter.contains("客户忙碌克制模式"));
+        Assert.assertFalse(busyFooter.contains("亮出老客八折"));
+        Assert.assertFalse(busyFooter.contains("不说“您先忙"));
+
+        CustomerCallProfile profile = new CustomerCallProfile();
+        String suppressed = profile.formatCompactLedgerLine(true);
+        Assert.assertFalse(suppressed.contains("权益状态"));
+        String normal = profile.formatCompactLedgerLine(false);
+        Assert.assertTrue(normal.contains("权益状态"));
+    }
 }

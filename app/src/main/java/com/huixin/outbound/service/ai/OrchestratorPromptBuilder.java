@@ -153,7 +153,7 @@ final class OrchestratorPromptBuilder {
         return assemble(appContext, aiConfig, agent, customerName, allStages, stage, stageIndex, stageTotal,
                 collectedSlotsText, historySnapshot, userText, ragBlock, extraInstruction,
                 closing, appendUserMessage, lastTurnInterrupted, customerProfile, previousCallMemory,
-                ttsModel, brainBlock, null, false);
+                ttsModel, brainBlock, null, false, null);
     }
 
     static List<BailianLlmClient.Message> assemble(
@@ -179,6 +179,36 @@ final class OrchestratorPromptBuilder {
             String brainBlock,
             List<AgentGlobalIntentEntity> enabledIntents,
             boolean thinkPlanEnabled) {
+        return assemble(appContext, aiConfig, agent, customerName, allStages, stage, stageIndex, stageTotal,
+                collectedSlotsText, historySnapshot, userText, ragBlock, extraInstruction,
+                closing, appendUserMessage, lastTurnInterrupted, customerProfile, previousCallMemory,
+                ttsModel, brainBlock, enabledIntents, thinkPlanEnabled, null);
+    }
+
+    static List<BailianLlmClient.Message> assemble(
+            Context appContext,
+            AiRuntimeConfig aiConfig,
+            AgentEntity agent,
+            String customerName,
+            List<AgentStageEntity> allStages,
+            AgentStageEntity stage,
+            int stageIndex,
+            int stageTotal,
+            String collectedSlotsText,
+            List<BailianLlmClient.Message> historySnapshot,
+            String userText,
+            String ragBlock,
+            String extraInstruction,
+            boolean closing,
+            boolean appendUserMessage,
+            boolean lastTurnInterrupted,
+            CustomerCallProfile customerProfile,
+            String previousCallMemory,
+            String ttsModel,
+            String brainBlock,
+            List<AgentGlobalIntentEntity> enabledIntents,
+            boolean thinkPlanEnabled,
+            AdaptiveConversationBrain brain) {
         String stagePrompt = stage == null ? "" : stage.stagePrompt;
         if (extraInstruction != null && !extraInstruction.trim().isEmpty()) {
             stagePrompt = stagePrompt + "\n"
@@ -226,18 +256,23 @@ final class OrchestratorPromptBuilder {
         String voiceId = agent == null ? "" : agent.voiceId;
         TtsVoiceCatalog.VoiceProfile voiceProfile = TtsVoiceCatalog.resolveVoiceProfile(voiceId, ttsModel);
         String dialectHint = dialect.isEmpty() || "普通话".equals(dialect)
-                ? "" : "\n\n# 方言口吻要求\n请使用自然亲切的" + dialect + "口吻回复。";
+                ? "" : "\n\n# 方言口吻\n使用自然亲切的" + dialect + "口吻回复。";
+        boolean verificationBlocked = brain != null && brain.isVerificationBlocked();
+        boolean callerBusy = brain != null && brain.isCallerBusyMode();
+        boolean hideSalesPush = verificationBlocked || callerBusy || closing;
         String factLedgerBlock = "\n\n" + buildFactLedgerBlock(
                 agent, customerName, collectedSlotsText, previousCallMemory,
                 historySnapshot, ragBlock, voiceProfile);
         String userProfileBlock = customerProfile == null
-                ? "" : "\n\n" + customerProfile.formatUserProfileBlock().trim();
+                ? "" : "\n\n" + customerProfile.formatCompactLedgerLine(hideSalesPush).trim();
         String brainSection = brainBlock == null || brainBlock.trim().isEmpty()
                 ? "" : "\n\n" + brainBlock.trim();
-        String personaName = agent == null || agent.shortName == null || agent.shortName.trim().isEmpty()
-                ? "慧欣顾问" : agent.shortName.trim();
-        String styleExample = StyleExampleSelector.selectForTurn(appContext, userText, personaName);
-        String exampleBlock = styleExample.isEmpty() ? "" : "\n\n# 语感与逻辑示范\n" + styleExample;
+        String footer = thinkPlanEnabled
+                ? buildLeanExecutionFooter(stage, stageIndex, stageTotal, collectedSlotsText,
+                        closing, lastTurnInterrupted, stagePrompt, verificationBlocked, callerBusy,
+                        brain == null ? java.util.Collections.emptyList() : brain.getCommittedActionsSnapshot())
+                : buildHardGuardrailsBlock(stage, stageIndex, stageTotal, "",
+                        collectedSlotsText, closing, lastTurnInterrupted, stagePrompt);
         String thinkBlock = thinkPlanEnabled
                 ? "\n\n" + buildThinkFirstProtocolBlock(enabledIntents, aiConfig)
                 : "";
@@ -246,9 +281,7 @@ final class OrchestratorPromptBuilder {
                 + factLedgerBlock
                 + userProfileBlock
                 + brainSection
-                + exampleBlock
-                + buildHardGuardrailsBlock(stage, stageIndex, stageTotal, "",
-                        collectedSlotsText, closing, lastTurnInterrupted, stagePrompt)
+                + footer
                 + thinkBlock;
 
         List<BailianLlmClient.Message> messages = new ArrayList<>();
@@ -341,17 +374,63 @@ final class OrchestratorPromptBuilder {
         return sb.toString().trim();
     }
 
+    /**
+     * 高信噪比目标接管与底线尾注（Codex 风格：阻塞或忙碌时隐藏销售阶段剧本，消除规则念经与重说承诺）。
+     */
+    static String buildLeanExecutionFooter(AgentStageEntity stage, int stageIndex, int stageTotal,
+                                           String collectedSlotsText, boolean closing,
+                                           boolean lastTurnInterrupted, String effectiveStageGoal,
+                                           boolean verificationBlocked, boolean callerBusy,
+                                           List<String> committedActions) {
+        String stageName = stage == null || stage.stageName == null || stage.stageName.isEmpty()
+                ? "开场" : stage.stageName;
+        String stageGoal = effectiveStageGoal == null ? "" : effectiveStageGoal.trim();
+        StringBuilder sb = new StringBuilder();
+        if (lastTurnInterrupted) {
+            sb.append("\n\n# 被打断衔接\n")
+                    .append("上句在【在此处被客户打断】处停播，先半句接住对方新话，不重复已播内容。");
+        }
+        if (closing) {
+            sb.append("\n\n# 当前唯一焦点：礼貌收尾\n")
+                    .append("- >>> 后用 1 句自然人话道别结束即可，不再反问或抛新卖点；禁用客服套话与 Markdown。");
+        } else if (verificationBlocked) {
+            sb.append("\n\n# 当前唯一焦点：核实阻塞接管（已暂停常规销售阶段）\n")
+                    .append("- 因手头缺少对方订单/设备明细，严禁继续推“产品使用回访 / 上门巡检 / 省钱优惠”！\n");
+            if (committedActions != null && !committedActions.isEmpty()) {
+                sb.append("- 你之前已承诺过「").append(String.join("；", committedActions))
+                        .append("」，严禁重复道歉或重说一遍！只用 1 句短话确认回电安排或礼貌收尾（已说清或不强留时可直接设 end=true）。");
+            } else {
+                sb.append("- 优先如实致歉说明需先核对购买记录再回电，不硬推未核实的服务。");
+            }
+        } else if (callerBusy) {
+            sb.append("\n\n# 当前唯一焦点：客户忙碌克制模式（已暂停推销）\n")
+                    .append("- 对方已表态不方便/忙，只用 1 句极简人话说明核心来意或问清何时方便；严禁顺带推销“省钱/优惠/设备体验”，对方无兴致可直接礼貌收尾（设 end=true）。");
+        } else {
+            sb.append("\n\n# 当前沟通焦点（逻辑前提优先于阶段目标）\n");
+            if (!stageGoal.isEmpty()) {
+                sb.append("- ").append(stageName).append("：").append(stageGoal).append('\n');
+            }
+            if (collectedSlotsText != null && !collectedSlotsText.isEmpty() && !"无".equals(collectedSlotsText)) {
+                sb.append("- 已采槽位：").append(collectedSlotsText).append('\n');
+            }
+            if (stageTotal > 1 && stageIndex < stageTotal - 1) {
+                sb.append("- 客户未明确拒接且前提未阻塞前自然推进，不说“您先忙/不打扰了”。");
+            }
+        }
+        return sb.toString();
+    }
+
     /** Think-First 单脑先思后说输出格式协议（替代分裂的盲分类器跳阶段）。 */
     static String buildThinkFirstProtocolBlock(List<AgentGlobalIntentEntity> enabledIntents, AiRuntimeConfig aiConfig) {
         StringBuilder sb = new StringBuilder();
         sb.append("# 输出格式（先思后说，必须严格遵守）\n");
-        sb.append("每次先输出一行内部推理头，换行写 >>>，再输出自然口语（内部推理头绝不会读出声）：\n");
-        sb.append("@plan{act=动作,gap=缺失前提或无,adv=true或false,end=false或true,intent=意图名或无,cb_time=回拨时间或无,chk=一句因果自检}\n");
+        sb.append("每次先输出一行内部推理，换行写 >>>，再输出自然口语（内部推理绝不读出声）：\n");
+        sb.append("@plan{act=动作,tone=限制(忙碌克制/质疑直答/正常),gap=缺失前提或无,commit=本轮新承诺或无,adv=true或false,end=false或true,intent=意图名或无,cb_time=回拨时间或无,chk=不重说承诺不违前提的因果自检}\n");
         sb.append(">>>\n");
-        sb.append("这里写说给客户听的话\n");
-        sb.append("- act：ANSWER(直答疑问)|VERIFY(前提缺失需致歉核实或反问)|EMPATHY(共情降防)|EXPLAIN(讲清通用条件或价值)|ADVANCE(顺畅推进)|WAIT(对方极简嗯哦轻接)|SMALL_TALK(闲聊拉回)|CALLBACK(约回拨挂断)|REJECT(明确拒接挂断)|HANDOFF(要求转人工)|WRONG_NUM(打错号)|END(礼貌收尾)\n");
-        sb.append("- adv：仅当本轮先回答了客户疑问、没有阻断推进的 gap、且当前阶段目标真实达成时填 true；对方刚发问/质疑/拒绝或只回极简应声时必须为 false。\n");
-        sb.append("- end：仅当客户明确拒接、约改天/忙、打错号、或末尾阶段确认收尾道别时填 true。\n");
+        sb.append("正文（1~2句大白话，>>> 后只输出可直读口语）\n");
+        sb.append("- act：ANSWER(直答)|VERIFY(前提缺失核实)|EMPATHY(共情)|EXPLAIN(讲通用条件)|ADVANCE(推进)|WAIT(对方只嗯哦轻接)|SMALL_TALK(闲聊拉回)|CALLBACK(约回拨挂断)|REJECT(明确拒接挂断)|HANDOFF(转人工)|WRONG_NUM(错号)|END(礼貌收尾)\n");
+        sb.append("- adv：仅当回答了客户疑问、没有阻塞 gap、且本阶段达成时填 true；否则 false。\n");
+        sb.append("- end：仅当客户明确拒接/约改天/错号、或阻塞已说清可礼貌结束时填 true；若正文在发问则必须 false。\n");
         if ((enabledIntents != null && !enabledIntents.isEmpty())
                 || (aiConfig != null && !aiConfig.systemIntents().isEmpty())) {
             sb.append("- 已开启全局意图（仅明确表达时填 intent，否则填无）：");

@@ -129,6 +129,7 @@ final class AdaptiveConversationBrain {
         String text = userText == null ? "" : userText.trim();
         state.repeatedTopic = "";
         state.possibleContradiction = CONTRADICTION_CUE.matcher(text).find();
+        updateCallerBusyModeLocked(text);
         extractUnresolvedQuestionsLocked(text);
         inferSignalsLocked(text, profile);
         detectRepeatedTopicLocked(text);
@@ -179,6 +180,12 @@ final class AdaptiveConversationBrain {
         }
         if (AI_ADMITTED_UNKNOWN_DETAIL.matcher(reply).find()) {
             state.admittedProductUnknown = true;
+            state.verificationBlockerActive = true;
+        }
+        if ((reply.contains("核实") || reply.contains("核对") || reply.contains("对完"))
+                && (reply.contains("购买记录") || reply.contains("订单") || reply.contains("型号") || reply.contains("回电") || reply.contains("再打"))) {
+            appendUniqueBounded(state.committedActions, "已承诺先核对购买记录/订单后再回电说明", 3);
+            state.verificationBlockerActive = true;
         }
         if (fullCompletion) {
             state.interruptionStatus = ConversationState.InterruptionStatus.NONE;
@@ -214,6 +221,15 @@ final class AdaptiveConversationBrain {
                 && userText != null && userText.length() >= 4) {
             state.willingness = ConversationState.Willingness.PROACTIVE;
         }
+        if (plan.hasUnresolvedGap()) {
+            appendUniqueBounded(state.activeGaps, plan.gap, 3);
+        }
+        if (plan.hasCommitment()) {
+            appendUniqueBounded(state.committedActions, plan.commit, 3);
+        }
+        if (plan.isVerificationBlocker() || state.admittedProductUnknown) {
+            state.verificationBlockerActive = true;
+        }
         if (plan.hasUnresolvedGap() && state.nextAction != ConversationState.ConversationAction.POLITE_CLOSE) {
             state.nextAction = ConversationState.ConversationAction.DIRECT_ANSWER;
         }
@@ -221,6 +237,55 @@ final class AdaptiveConversationBrain {
 
     synchronized boolean hasUnresolvedQuestions() {
         return !state.unresolvedQuestions.isEmpty();
+    }
+
+    synchronized boolean isVerificationBlocked() {
+        return state.verificationBlockerActive || state.admittedProductUnknown;
+    }
+
+    synchronized boolean isCallerBusyMode() {
+        return state.callerBusyMode;
+    }
+
+    synchronized boolean shouldHideSalesStage() {
+        return isVerificationBlocked() || state.callerBusyMode;
+    }
+
+    synchronized List<String> getCommittedActionsSnapshot() {
+        return new ArrayList<>(state.committedActions);
+    }
+
+    synchronized List<String> getActiveGapsSnapshot() {
+        return new ArrayList<>(state.activeGaps);
+    }
+
+    private void updateCallerBusyModeLocked(String text) {
+        if (text.isEmpty()) {
+            return;
+        }
+        boolean explicitAvailable = REVERSAL_MARKER.matcher(text).find()
+                || "可以".equals(text) || "可以呀".equals(text) || "方便".equals(text);
+        if (explicitAvailable && !text.contains("不方便")) {
+            state.callerBusyMode = false;
+            return;
+        }
+        if (BUSY_PATTERN.matcher(text).find() || text.contains("不方便") || text.contains("没空")
+                || text.contains("别耽误") || text.contains("都不方便")) {
+            state.callerBusyMode = true;
+        }
+    }
+
+    private static void appendUniqueBounded(List<String> target, String item, int maxSize) {
+        if (item == null || item.trim().isEmpty()) {
+            return;
+        }
+        String clean = item.trim();
+        if (!target.contains(clean)) {
+            while (target.size() >= maxSize) {
+                target.remove(0);
+            }
+            target.add(clean);
+        }
     }
 
     synchronized void onClassifierUpdated(IntentClassification classification, String userText) {
@@ -256,6 +321,16 @@ final class AdaptiveConversationBrain {
             sb.append("- [事实·本通已讲过] ")
                     .append(String.join("、", state.answeredTopics))
                     .append("（已说明的勿重复背诵）\n");
+        }
+        if (!state.activeGaps.isEmpty()) {
+            sb.append("- [跨轮账本·已确认阻塞] ")
+                    .append(String.join(" / ", state.activeGaps))
+                    .append("（未补齐前勿推进依赖此信息的销售步骤）\n");
+        }
+        if (!state.committedActions.isEmpty()) {
+            sb.append("- [跨轮账本·已承诺动作] ")
+                    .append(String.join("；", state.committedActions))
+                    .append("（禁止反复道歉或原话重承诺，直接确认具体安排或礼貌收尾）\n");
         }
         if (!state.repeatedTopic.isEmpty()) {
             sb.append("- [事实·客户重复追问] 对方再次问及「").append(state.repeatedTopic)

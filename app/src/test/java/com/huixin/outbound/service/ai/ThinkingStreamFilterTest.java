@@ -91,4 +91,17 @@ public class ThinkingStreamFilterTest {
         Assert.assertEquals("正文",
                 TurnPlan.stripHeader("@plan{act=ANSWER\n正文"));
     }
+
+    @Test
+    public void parsesToneCommitAndVerificationBlockerState() {
+        TurnPlan p = TurnPlan.parseHeader(
+                "@plan{act=VERIFY,tone=忙碌克制,gap=缺购买设备型号,commit=先核对购买记录再回电,adv=false,end=false,chk=不推销不重复}");
+        Assert.assertTrue(p.parsed);
+        Assert.assertEquals("VERIFY", p.act);
+        Assert.assertEquals("忙碌克制", p.tone);
+        Assert.assertEquals("缺购买设备型号", p.gap);
+        Assert.assertEquals("先核对购买记录再回电", p.commit);
+        Assert.assertTrue(p.isVerificationBlocker());
+        Assert.assertTrue(p.blocksStageAdvance());
+    }
 }

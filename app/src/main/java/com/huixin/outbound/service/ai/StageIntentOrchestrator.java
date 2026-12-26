@@ -964,7 +964,7 @@ public class StageIntentOrchestrator {
                     SlotExtractor.format(collectedSlots), new ArrayList<>(history),
                     userText, ragBlock, extraInstruction, closing, appendUserMessage,
                     lastTurnInterrupted, customerProfile, previousCallMemory, activeTtsModel,
-                    activeRoundBrainBlock, new ArrayList<>(intents), true);
+                    activeRoundBrainBlock, new ArrayList<>(intents), true, conversationBrain);
         }
     }
 

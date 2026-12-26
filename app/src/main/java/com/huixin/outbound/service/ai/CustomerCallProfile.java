@@ -296,6 +296,34 @@ public final class CustomerCallProfile {
                 + "若【知识库参考】无实质依据或对方无兴致，严禁编造具体折扣数字，顺势礼貌收尾即可。";
     }
 
+    /** 构造瘦身版客户档案（高信噪比：避免三重重复警告稀释大模型逻辑注意力，阻塞态隐藏推销催促）。 */
+    synchronized String formatCompactLedgerLine(boolean suppressBenefitHint) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("# 客户档案\n");
+        if (!confirmedTitle.isEmpty()) {
+            sb.append("- 称呼：").append(confirmedTitle).append("（性别已确认）\n");
+        } else if (!surname.isEmpty()) {
+            sb.append("- 称呼：姓").append(surname).append("（性别未知：禁猜先生/女士或单字呼姓，一律用“您”）\n");
+        } else {
+            String ref = initialCustomerName.isEmpty() ? "未知" : initialCustomerName;
+            sb.append("- 称呼：").append(ref).append("（性别未知：一律用“您”，禁猜先生/女士）\n");
+        }
+        sb.append("- 开场状态：").append(introSpoken ? "已报过姓名来意，禁重复自我介绍" : "待开场").append('\n');
+        if (!suppressBenefitHint) {
+            sb.append("- 权益状态：").append(benefitPitched
+                    ? "已向客户亮明过政策优惠"
+                    : "尚未介绍具体政策优惠（前提清晰且客户愿聊时再自然提及）").append('\n');
+        }
+        if (!notedFacts.isEmpty()) {
+            sb.append("- 已确认反应：").append(String.join("；", notedFacts)).append('\n');
+        }
+        String moodHint = formatMoodHint();
+        if (!moodHint.isEmpty()) {
+            sb.append("- 情绪节奏：").append(moodHint).append('\n');
+        }
+        return sb.toString().trim();
+    }
+
     /** 构造动态 USER 档案，明确性别禁忌与已沟通实情，防止错喊女士/先生及重复盘问。 */
     synchronized String formatUserProfileBlock() {
         StringBuilder sb = new StringBuilder();

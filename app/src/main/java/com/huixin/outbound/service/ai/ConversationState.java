@@ -59,6 +59,8 @@ final class ConversationState {
     // 1. 已确认客观事实
     final List<String> unresolvedQuestions = new ArrayList<>();
     final Set<String> answeredTopics = new LinkedHashSet<>();
+    final List<String> activeGaps = new ArrayList<>();
+    final List<String> committedActions = new ArrayList<>();
     String lastAiSpokenText = "";
     InterruptionStatus interruptionStatus = InterruptionStatus.NONE;
 
@@ -70,6 +72,8 @@ final class ConversationState {
     String lastUngroundedFactualTopic = "";
     int repeatedUngroundedFactualCount = 0;
     boolean admittedProductUnknown = false;
+    boolean verificationBlockerActive = false;
+    boolean callerBusyMode = false;
 
     // 3. 当前轮沟通决策
     ConversationAction nextAction = ConversationAction.LIGHT_ADVANCE;
@@ -77,6 +81,8 @@ final class ConversationState {
     void reset() {
         unresolvedQuestions.clear();
         answeredTopics.clear();
+        activeGaps.clear();
+        committedActions.clear();
         lastAiSpokenText = "";
         interruptionStatus = InterruptionStatus.NONE;
         willingness = Willingness.NORMAL;
@@ -86,6 +92,8 @@ final class ConversationState {
         lastUngroundedFactualTopic = "";
         repeatedUngroundedFactualCount = 0;
         admittedProductUnknown = false;
+        verificationBlockerActive = false;
+        callerBusyMode = false;
         nextAction = ConversationAction.LIGHT_ADVANCE;
     }
 
@@ -93,6 +101,8 @@ final class ConversationState {
         return new Snapshot(
                 unresolvedQuestions,
                 answeredTopics,
+                activeGaps,
+                committedActions,
                 lastAiSpokenText,
                 interruptionStatus,
                 willingness,
@@ -102,6 +112,8 @@ final class ConversationState {
                 lastUngroundedFactualTopic,
                 repeatedUngroundedFactualCount,
                 admittedProductUnknown,
+                verificationBlockerActive,
+                callerBusyMode,
                 nextAction);
     }
 
@@ -113,6 +125,10 @@ final class ConversationState {
         unresolvedQuestions.addAll(snapshot.unresolvedQuestions);
         answeredTopics.clear();
         answeredTopics.addAll(snapshot.answeredTopics);
+        activeGaps.clear();
+        activeGaps.addAll(snapshot.activeGaps);
+        committedActions.clear();
+        committedActions.addAll(snapshot.committedActions);
         lastAiSpokenText = snapshot.lastAiSpokenText;
         interruptionStatus = snapshot.interruptionStatus;
         willingness = snapshot.willingness;
@@ -122,12 +138,16 @@ final class ConversationState {
         lastUngroundedFactualTopic = snapshot.lastUngroundedFactualTopic;
         repeatedUngroundedFactualCount = snapshot.repeatedUngroundedFactualCount;
         admittedProductUnknown = snapshot.admittedProductUnknown;
+        verificationBlockerActive = snapshot.verificationBlockerActive;
+        callerBusyMode = snapshot.callerBusyMode;
         nextAction = snapshot.nextAction;
     }
 
     static final class Snapshot {
         final List<String> unresolvedQuestions;
         final Set<String> answeredTopics;
+        final List<String> activeGaps;
+        final List<String> committedActions;
         final String lastAiSpokenText;
         final InterruptionStatus interruptionStatus;
         final Willingness willingness;
@@ -137,16 +157,22 @@ final class ConversationState {
         final String lastUngroundedFactualTopic;
         final int repeatedUngroundedFactualCount;
         final boolean admittedProductUnknown;
+        final boolean verificationBlockerActive;
+        final boolean callerBusyMode;
         final ConversationAction nextAction;
 
         Snapshot(List<String> unresolvedQuestions, Set<String> answeredTopics,
+                 List<String> activeGaps, List<String> committedActions,
                  String lastAiSpokenText, InterruptionStatus interruptionStatus,
                  Willingness willingness, String mainConcern, String repeatedTopic,
                  boolean possibleContradiction, String lastUngroundedFactualTopic,
                  int repeatedUngroundedFactualCount, boolean admittedProductUnknown,
+                 boolean verificationBlockerActive, boolean callerBusyMode,
                  ConversationAction nextAction) {
             this.unresolvedQuestions = new ArrayList<>(unresolvedQuestions);
             this.answeredTopics = new LinkedHashSet<>(answeredTopics);
+            this.activeGaps = new ArrayList<>(activeGaps);
+            this.committedActions = new ArrayList<>(committedActions);
             this.lastAiSpokenText = lastAiSpokenText;
             this.interruptionStatus = interruptionStatus;
             this.willingness = willingness;
@@ -156,6 +182,8 @@ final class ConversationState {
             this.lastUngroundedFactualTopic = lastUngroundedFactualTopic;
             this.repeatedUngroundedFactualCount = repeatedUngroundedFactualCount;
             this.admittedProductUnknown = admittedProductUnknown;
+            this.verificationBlockerActive = verificationBlockerActive;
+            this.callerBusyMode = callerBusyMode;
             this.nextAction = nextAction;
         }
     }

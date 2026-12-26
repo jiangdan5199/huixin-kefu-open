@@ -7,9 +7,9 @@ import java.util.regex.Pattern;
 /**
  * 主对话模型每轮输出的结构化前置推理头（Think-First `@plan{...}`）。
  *
- * <p>模型在吐出第一个送往 TTS 的汉字之前，先用极简键-值头自检当前缺失前提（{@code gap}）、
- * 应对策略（{@code act}）、是否允许推进阶段（{@code adv}）与是否收尾挂断（{@code end}），
- * 从根源上避免“边猜边开口导致前半句与后半句自相矛盾”。
+ * <p>模型在吐出第一个送往 TTS 的汉字之前，先用极简键-值头盘清：当前应对动作（{@code act}）、
+ * 对方状态限制（{@code tone}）、缺失前提（{@code gap}）、本轮新承诺（{@code commit}）、
+ * 是否允许推进阶段（{@code adv}）与是否收尾挂断（{@code end}），并与跨轮账本同步防止失忆重说。
  */
 public final class TurnPlan {
 
@@ -18,10 +18,12 @@ public final class TurnPlan {
             Pattern.DOTALL);
 
     private static final Pattern KEY_SPLIT_PATTERN = Pattern.compile(
-            "\\s*(?:[,，|;；]\\s*|\\s+)(?=(?:act|action|gap|adv|end|intent|cb_time|cbTime|sentiment|concern|chk|check)\\s*[=:])");
+            "\\s*(?:[,，|;；]\\s*|\\s+)(?=(?:act|action|tone|gap|commit|adv|end|intent|cb_time|cbTime|sentiment|concern|chk|check)\\s*[=:])");
 
     public final String act;
+    public final String tone;
     public final String gap;
+    public final String commit;
     public final boolean adv;
     public final boolean end;
     public final String intent;
@@ -33,8 +35,15 @@ public final class TurnPlan {
 
     public TurnPlan(String act, String gap, boolean adv, boolean end, String intent,
                     String cbTime, String sentiment, String concern, String chk, boolean parsed) {
+        this(act, "", gap, "", adv, end, intent, cbTime, sentiment, concern, chk, parsed);
+    }
+
+    public TurnPlan(String act, String tone, String gap, String commit, boolean adv, boolean end,
+                    String intent, String cbTime, String sentiment, String concern, String chk, boolean parsed) {
         this.act = safeUpper(act);
+        this.tone = cleanVal(tone);
         this.gap = cleanVal(gap);
+        this.commit = cleanVal(commit);
         this.adv = adv;
         this.end = end;
         this.intent = cleanVal(intent);
@@ -46,10 +55,10 @@ public final class TurnPlan {
     }
 
     public static TurnPlan empty() {
-        return new TurnPlan("", "", false, false, "", "", "", "", "", false);
+        return new TurnPlan("", "", "", "", false, false, "", "", "", "", "", false);
     }
 
-    /** 解析 `@plan{act=VERIFY,gap=缺购买记录,adv=false,end=false,chk=...}`。 */
+    /** 解析 `@plan{act=VERIFY,tone=质疑直答,gap=缺购买记录,commit=先核对购买记录再回电,adv=false,end=false,chk=...}`。 */
     public static TurnPlan parseHeader(String rawHeader) {
         if (rawHeader == null || rawHeader.trim().isEmpty()) {
             return empty();
@@ -67,7 +76,9 @@ public final class TurnPlan {
         }
 
         String act = "";
+        String tone = "";
         String gap = "";
+        String commit = "";
         boolean adv = false;
         boolean end = false;
         String intent = "";
@@ -89,8 +100,14 @@ public final class TurnPlan {
                 case "action":
                     act = val;
                     break;
+                case "tone":
+                    tone = val;
+                    break;
                 case "gap":
                     gap = val;
+                    break;
+                case "commit":
+                    commit = val;
                     break;
                 case "adv":
                     adv = parseBool(val);
@@ -119,7 +136,7 @@ public final class TurnPlan {
                     break;
             }
         }
-        return new TurnPlan(act, gap, adv, end, intent, cbTime, sentiment, concern, chk, true);
+        return new TurnPlan(act, tone, gap, commit, adv, end, intent, cbTime, sentiment, concern, chk, true);
     }
 
     /** 兜底剥离文本开头的 `@plan{...}>>>`，防止推理元数据污染对话历史或 TTS。 */
@@ -148,12 +165,17 @@ public final class TurnPlan {
 
     /** 是否存在显式缺失前提（非“无/none/null”）。 */
     public boolean hasUnresolvedGap() {
-        if (gap.isEmpty()) {
-            return false;
-        }
-        String lower = gap.toLowerCase(Locale.ROOT);
-        return !"无".equals(gap) && !"none".equals(lower) && !"null".equals(lower)
-                && !"false".equals(lower) && !"否".equals(gap) && !"无缺失".equals(gap);
+        return !isNoValue(gap);
+    }
+
+    /** 是否作出了明确新承诺（非“无/none/null”）。 */
+    public boolean hasCommitment() {
+        return !isNoValue(commit);
+    }
+
+    /** 当前是否进入事实核实阻塞态（依赖缺失信息时接管后续销售阶段）。 */
+    public boolean isVerificationBlocker() {
+        return "VERIFY".equals(act) || hasUnresolvedGap();
     }
 
     /** 该动作类型是否阻断推进到下一业务阶段。 */
@@ -184,12 +206,23 @@ public final class TurnPlan {
     public String toLogString() {
         return "parsed=" + parsed
                 + " act=" + act
+                + (tone.isEmpty() ? "" : " tone=" + tone)
                 + " gap=" + (gap.isEmpty() ? "无" : gap)
+                + (commit.isEmpty() ? "" : " commit=" + commit)
                 + " adv=" + adv
                 + " end=" + end
                 + (intent.isEmpty() ? "" : " intent=" + intent)
                 + (cbTime.isEmpty() ? "" : " cbTime=" + cbTime)
                 + (chk.isEmpty() ? "" : " chk=" + chk);
+    }
+
+    private static boolean isNoValue(String value) {
+        if (value == null || value.isEmpty()) {
+            return true;
+        }
+        String lower = value.toLowerCase(Locale.ROOT);
+        return "无".equals(value) || "none".equals(lower) || "null".equals(lower)
+                || "false".equals(lower) || "否".equals(value) || "无缺失".equals(value);
     }
 
     private static int findAssignIndex(String entry) {
