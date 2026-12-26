@@ -125,7 +125,19 @@ public final class CustomerRepository {
         }, cb);
     }
 
-    /** 挂断后把质检抽取的新槽位与 AI 承诺的待核实待办回写进 CRM 客户表，形成跨通记忆闭环。 */
+    private static final java.util.Set<String> TRANSIENT_CALL_SLOTS = new java.util.HashSet<>(
+            java.util.Arrays.asList("核心关切", "下一步动作", "续费意向", "使用体验", "是否方便通话", "真实顾虑"));
+
+    /** 判断是否属于可长期沉淀进客户 CRM 档案的持久性业务属性。 */
+    public static boolean isDurableProfileSlot(String slotKey) {
+        if (slotKey == null) {
+            return false;
+        }
+        String k = slotKey.trim();
+        return !k.isEmpty() && !TRANSIENT_CALL_SLOTS.contains(k);
+    }
+
+    /** 挂断后把质检抽取的新槽位与 AI 承诺的待核实待办回写进 CRM 客户表，形成跨通记忆闭环（绝不覆盖 DNC 状态）。 */
     public void mergePostCallCustomerInfo(long customerId, String grade, long calledAt,
                                           java.util.Map<String, String> newSlots,
                                           String pendingTodoNote, String pendingFollowStatus,
@@ -138,7 +150,9 @@ public final class CustomerRepository {
             if (entity == null) {
                 return;
             }
-            if (grade != null && !grade.trim().isEmpty()) {
+            boolean dncLocked = entity.doNotCall
+                    || com.huixin.outbound.service.call.CustomerDncPolicy.isDncStatus(entity.followStatus);
+            if (!dncLocked && grade != null && !grade.trim().isEmpty()) {
                 entity.intentGrade = grade.trim();
             }
             if (calledAt > 0L) {
@@ -151,7 +165,7 @@ public final class CustomerRepository {
                 for (java.util.Map.Entry<String, String> entry : newSlots.entrySet()) {
                     String k = entry.getKey() == null ? "" : entry.getKey().trim();
                     String v = entry.getValue() == null ? "" : entry.getValue().trim();
-                    if (!k.isEmpty() && !v.isEmpty() && !"无".equals(v)) {
+                    if (isDurableProfileSlot(k) && !v.isEmpty() && !"无".equals(v)) {
                         merged.put(k, v);
                         dirty = true;
                     }
@@ -160,7 +174,7 @@ public final class CustomerRepository {
                     entity.customVarsJson = com.huixin.outbound.util.JsonUtil.fromStringMap(merged);
                 }
             }
-            if (pendingTodoNote != null && !pendingTodoNote.trim().isEmpty()) {
+            if (!dncLocked && pendingTodoNote != null && !pendingTodoNote.trim().isEmpty()) {
                 String todo = pendingTodoNote.trim();
                 java.util.List<com.huixin.outbound.ui.crm.CustomerNote> notes =
                         com.huixin.outbound.ui.crm.CustomerNote.parse(entity.notesJson);
@@ -172,9 +186,7 @@ public final class CustomerRepository {
                     }
                     entity.notesJson = com.huixin.outbound.ui.crm.CustomerNote.serialize(notes);
                 }
-                if (!entity.doNotCall
-                        && !com.huixin.outbound.service.call.CustomerDncPolicy.isDncStatus(entity.followStatus)
-                        && pendingFollowStatus != null && !pendingFollowStatus.trim().isEmpty()) {
+                if (pendingFollowStatus != null && !pendingFollowStatus.trim().isEmpty()) {
                     entity.followStatus = pendingFollowStatus.trim();
                 }
             }

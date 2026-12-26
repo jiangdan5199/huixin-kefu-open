@@ -194,8 +194,11 @@ public class StageIntentOrchestrator {
             customerProfile.onCustomerSentence(userText, slotsSpec, collectedSlots);
             postOpeningGreeting = customerProfile.isPostOpeningGreetingOnly(userText);
             boolean isLast = !stages.isEmpty() && stageIndex >= stages.size() - 1;
-            softDeclinePreset = !postOpeningGreeting && CustomerCallProfile.looksLikeMildDecline(userText)
-                    && customerProfile.shouldRetainSoftDecline(userText, isLast, turnAutoClosingArmed);
+            softDeclinePreset = !postOpeningGreeting
+                    && !conversationBrain.isCallerBusyMode()
+                    && !conversationBrain.isVerificationBlocked()
+                    && CustomerCallProfile.looksLikeMildDecline(userText)
+                    && customerProfile.tryConsumeSoftDeclineRetention(userText, isLast, turnAutoClosingArmed);
             updateBrainTurnLocked(userText, turnAutoClosingArmed, softDeclinePreset);
             turnId = ++turnSeq;
             turnAdvanceHint = false;
@@ -988,8 +991,16 @@ public class StageIntentOrchestrator {
 
     /** 返回挂断后需回写进客户 CRM 跟进记录的待核实待办（无则返回空串）。 */
     public String buildPendingTodoNote() {
-        if (conversationBrain.isVerificationBlocked()) {
-            return "待人工核对购买记录/订单明细后跟进";
+        if (!conversationBrain.isVerificationBlocked()) {
+            return "";
+        }
+        List<String> commits = conversationBrain.getCommittedActionsSnapshot();
+        if (!commits.isEmpty()) {
+            return "待跟进核实：" + String.join("；", commits);
+        }
+        List<String> gaps = conversationBrain.getActiveGapsSnapshot();
+        if (!gaps.isEmpty()) {
+            return "待补齐资料后跟进：" + String.join("；", gaps);
         }
         return "";
     }

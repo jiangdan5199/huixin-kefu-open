@@ -132,5 +132,15 @@ public class CallReplayEvalTest {
         int prefixCut = turn1Prompt.indexOf("# 动态尾");
         Assert.assertTrue(prefixCut > 200);
         Assert.assertEquals(turn1Prompt.substring(0, prefixCut), turn2Prompt.substring(0, prefixCut));
+
+        // 精细规则验证：通用开场应声提示不得再泄漏单一场景的“最近用着还顺利吗”，且瞬态槽位不得污染持久 CRM 档案
+        CustomerCallProfile postOpenProfile = new CustomerCallProfile();
+        postOpenProfile.onOpeningSpoken();
+        String postInstr = postOpenProfile.buildPostOpeningInstruction();
+        Assert.assertFalse(postInstr.contains("最近用着还顺利吗"));
+        Assert.assertTrue(com.huixin.outbound.data.repository.CustomerRepository.isDurableProfileSlot("购买型号"));
+        Assert.assertTrue(com.huixin.outbound.data.repository.CustomerRepository.isDurableProfileSlot("所在城市"));
+        Assert.assertFalse(com.huixin.outbound.data.repository.CustomerRepository.isDurableProfileSlot("下一步动作"));
+        Assert.assertFalse(com.huixin.outbound.data.repository.CustomerRepository.isDurableProfileSlot("核心关切"));
     }
 }
