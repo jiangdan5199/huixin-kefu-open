@@ -75,6 +75,8 @@
         <item>待回访</item>
         <item>已触达</item>
         <item>无效号码</item>
+        <item>拒绝联系</item>
+        <item>错号/非本人</item>
     </string-array>
 
     <!-- 知识库 · 分类 -->

@@ -33,4 +33,22 @@ public class TtsTextSanitizerTest {
         Assert.assertTrue(cleaned.contains("不含耗材"));
         Assert.assertFalse(cleaned.contains("微笑"));
     }
+
+    @Test
+    public void normalizesDatesTimesCurrencyPercentagesAndPhonesForTts() {
+        String iso = TtsTextSanitizer.normalizeForSpeech("预约在2026-12-26下午14:30，优惠8.5折、补贴15%，费用¥1280，联系13812345678或400-123-4567。");
+        Assert.assertTrue(iso.contains("二零二六年十二月二十六日"));
+        Assert.assertTrue(iso.contains("十四点三十分"));
+        Assert.assertTrue(iso.contains("八点五折"));
+        Assert.assertTrue(iso.contains("百分之十五"));
+        Assert.assertTrue(iso.contains("一千二百八十元"));
+        Assert.assertTrue(iso.contains("幺三八 幺二三四 五六七八"));
+        Assert.assertTrue(iso.contains("四零零 一二三 四五六七"));
+        Assert.assertFalse(iso.contains("¥"));
+        Assert.assertFalse(iso.contains("13812345678"));
+
+        Assert.assertEquals("二十年", TtsTextSanitizer.normalizeForSpeech("20年"));
+        Assert.assertEquals("九点", TtsTextSanitizer.normalizeForSpeech("9:00"));
+        Assert.assertEquals("一千零五元", TtsTextSanitizer.normalizeForSpeech("¥1005"));
+    }
 }

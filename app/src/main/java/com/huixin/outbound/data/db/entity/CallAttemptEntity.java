@@ -89,6 +89,26 @@ public class CallAttemptEntity {
     @ColumnInfo(name = "note")
     public String note = "";
 
+    /** 本通客户有效打断 AI 次数 */
+    @ColumnInfo(name = "bargeInCount")
+    public int bargeInCount;
+
+    /** 本通触发静默探测次数 */
+    @ColumnInfo(name = "silenceProbeCount")
+    public int silenceProbeCount;
+
+    /** 静默探测后客户恢复开口次数 */
+    @ColumnInfo(name = "silenceRecoveredCount")
+    public int silenceRecoveredCount;
+
+    /** 本通客户有效完整发言轮数 */
+    @ColumnInfo(name = "customerTurnCount")
+    public int customerTurnCount;
+
+    /** 本通模型与语音估算费用（单位：毫元，即 0.001 元） */
+    @ColumnInfo(name = "estimatedCostMilliYuan")
+    public int estimatedCostMilliYuan;
+
     public static final String STATUS_CONNECTED = "CONNECTED";
     public static final String STATUS_MISSED = "MISSED";
 }

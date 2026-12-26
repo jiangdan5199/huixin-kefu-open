@@ -39,12 +39,16 @@ public final class CallPostProcessor {
     static void finishCall(Context appContext, SecurePrefsManager prefs, BailianDuplexVoiceEngine engineForAnalysis,
                            long recordId, long attemptId, long customerId, String customerName, String phone,
                            boolean wasConnected, int durationSec, String recordingPath, String missReason,
-                           List<TranscriptLine> lines) {
+                           List<TranscriptLine> lines,
+                           int bargeInCount, int silenceProbeCount, int silenceRecoveredCount,
+                           int customerTurnCount, int estimatedCostMilliYuan) {
         String transcriptJson = PostCallIntentAnalyzer.buildTranscriptJson(lines);
         String transcriptText = PostCallIntentAnalyzer.buildTranscriptText(lines);
         if (attemptId > 0L) {
             CallRepository.get(appContext).finishAttempt(recordId, attemptId, wasConnected, durationSec,
                     recordingPath, missReason == null ? "" : missReason, transcriptJson,
+                    bargeInCount, silenceProbeCount, silenceRecoveredCount, customerTurnCount,
+                    estimatedCostMilliYuan,
                     new RepositoryCallback<Boolean>() {
                         @Override
                         public void onSuccess(Boolean result) {

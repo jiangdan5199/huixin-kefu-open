@@ -187,6 +187,8 @@ public class BailianDuplexVoiceEngine {
     private volatile long lastSynthesisActivityWallMs;
     private final AtomicLong roundGenSeq = new AtomicLong(0L);
     private volatile long activeReplyRoundGen;
+    private final AtomicLong llmInputChars = new AtomicLong(0L);
+    private final AtomicLong llmOutputChars = new AtomicLong(0L);
     private int fillerIndex;
 
     private final Runnable fillerRunnable = this::playFiller;
@@ -355,6 +357,9 @@ public class BailianDuplexVoiceEngine {
             return;
         }
         started = true;
+        llmInputChars.set(0L);
+        llmOutputChars.set(0L);
+        ttsClient.resetUsageStats();
         listenerBackchannel.resetCall();
         asrClient.start();
         ttsClient.connect();
@@ -552,6 +557,7 @@ public class BailianDuplexVoiceEngine {
         requestStartedAtMs = System.currentTimeMillis();
         llmFirstTokenMs = 0L;
         ttsFirstAudioMs = 0L;
+        llmInputChars.addAndGet(countMessageChars(messages));
         scheduler.postDelayed(fillerRunnable, FILLER_DELAY_MS);
 
         currentLlmCall = llmClient.stream(messages, config.getLlmTemperature(), config.getLlmMaxTokens(),
@@ -561,6 +567,9 @@ public class BailianDuplexVoiceEngine {
                         if (gen != activeReplyRoundGen || !speechGate.isReplyInFlight()
                                 || speechGate.isUngroundedTripped()) {
                             return;
+                        }
+                        if (delta != null) {
+                            llmOutputChars.addAndGet(delta.length());
                         }
                         lastSynthesisActivityWallMs = TurnMetrics.elapsedNowMs();
                         if (llmFirstTokenMs <= 0L) {
@@ -880,7 +889,40 @@ public class BailianDuplexVoiceEngine {
     /** 供编排层复用的 LLM 单次非流式调用（意图分类，不重连以免阻塞实时对话）。 */
     public void completeOnce(List<BailianLlmClient.Message> messages, float temperature, int maxTokens,
                              BailianLlmClient.Callback callback) {
-        llmClient.completeOnce(messages, temperature, maxTokens, callback);
+        llmInputChars.addAndGet(countMessageChars(messages));
+        llmClient.completeOnce(messages, temperature, maxTokens, new BailianLlmClient.Callback() {
+            @Override
+            public void onToken(String delta) {
+                if (callback != null) callback.onToken(delta);
+            }
+
+            @Override
+            public void onComplete(String fullText) {
+                if (fullText != null) llmOutputChars.addAndGet(fullText.length());
+                if (callback != null) callback.onComplete(fullText);
+            }
+
+            @Override
+            public void onError(Throwable error) {
+                if (callback != null) callback.onError(error);
+            }
+        });
+    }
+
+    /** 返回当前通话累计消耗字符快照：[llmInputChars, llmOutputChars, ttsInputChars]。 */
+    public long[] getUsageStats() {
+        return new long[]{llmInputChars.get(), llmOutputChars.get(), ttsClient.getTotalCharsSent()};
+    }
+
+    private static long countMessageChars(List<BailianLlmClient.Message> messages) {
+        if (messages == null) return 0L;
+        long total = 0L;
+        for (BailianLlmClient.Message msg : messages) {
+            if (msg != null && msg.content != null) {
+                total += msg.content.length();
+            }
+        }
+        return total;
     }
 
     /** 一次性播报固定文本（开场白、垫场、礼貌收尾），统一走文本净化、轮次隔离与字幕回调。 */

@@ -200,6 +200,20 @@ public class StatisticsFragment extends BaseFragment {
         binding.statHighRateSub.setText("占比 " + FormatUtil.percent(snapshot.highIntentCalls, snapshot.connectedCalls));
         binding.statAvgDuration.setText(TimeUtil.formatDuration(snapshot.avgDurationSec));
         binding.statTotalDurationSub.setText("总 " + TimeUtil.formatDuration(snapshot.totalDurationSec));
+        binding.statEffectiveRate.setText(FormatUtil.percent(snapshot.effectiveCommCalls, snapshot.connectedCalls));
+        binding.statEffectiveSub.setText("有效 " + snapshot.effectiveCommCalls + " 通");
+        binding.statSilenceRecovery.setText(snapshot.totalSilenceProbes <= 0
+                ? "—" : FormatUtil.percent(snapshot.totalSilenceRecoveries, snapshot.totalSilenceProbes));
+        binding.statSilenceRecoverySub.setText("恢复 " + snapshot.totalSilenceRecoveries
+                + "/" + snapshot.totalSilenceProbes + " 次");
+        float avgBargeIn = snapshot.connectedCalls <= 0
+                ? 0f : snapshot.totalBargeIns / (float) snapshot.connectedCalls;
+        binding.statAvgBargeIn.setText(String.format(java.util.Locale.CHINA, "%.1f次", avgBargeIn));
+        binding.statTotalBargeInSub.setText("总计 " + snapshot.totalBargeIns + " 次");
+        binding.statAvgCost.setText(com.huixin.outbound.service.call.CallCostEstimator.formatYuan(
+                snapshot.avgCostMilliYuan));
+        binding.statTotalCostSub.setText("总估算 " + com.huixin.outbound.service.call.CallCostEstimator.formatYuan(
+                snapshot.totalEstimatedCostMilliYuan));
 
         CallStatsQuery.HourBucket peak = CallStatsQuery.findPeakHour(snapshot.hourBuckets);
         if (peak == null) {

@@ -65,6 +65,10 @@ public final class CustomerDetailSheet {
         addRow(context, binding.crmDetailBase, "手机号", PhoneUtil.mask(customer.phone));
         addRow(context, binding.crmDetailBase, "意向等级", CrmOptions.gradeLabel(customer.intentGrade));
         addRow(context, binding.crmDetailBase, "跟进状态", FormatUtil.orDash(customer.followStatus));
+        if (com.huixin.outbound.service.call.CustomerDncPolicy.isBlocked(customer)) {
+            addRow(context, binding.crmDetailBase, "外呼限制",
+                    com.huixin.outbound.service.call.CustomerDncPolicy.blockReason(customer));
+        }
         addRow(context, binding.crmDetailBase, "标签", FormatUtil.orDash(customer.tag));
         addRow(context, binding.crmDetailBase, "最近通话", customer.lastCallAt > 0
                 ? TimeUtil.formatRelative(customer.lastCallAt) : "未拨打");
@@ -106,6 +110,8 @@ public final class CustomerDetailSheet {
             pending.phone = customer.phone;
             pending.intentGrade = customer.intentGrade;
             pending.followStatus = customer.followStatus;
+            pending.doNotCall = customer.doNotCall;
+            pending.dncReason = customer.dncReason;
             pending.tag = customer.tag;
             pending.customVarsJson = customer.customVarsJson;
             pending.notesJson = updatedNotesJson;

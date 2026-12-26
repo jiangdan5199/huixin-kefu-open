@@ -85,6 +85,15 @@ public final class CustomerRepository {
             if (conflict != null && conflict.id != customer.id) {
                 throw new IllegalArgumentException("该手机号客户已存在");
             }
+            if (com.huixin.outbound.service.call.CustomerDncPolicy.isDncStatus(customer.followStatus)) {
+                customer.doNotCall = true;
+                if (customer.dncReason == null || customer.dncReason.trim().isEmpty()) {
+                    customer.dncReason = customer.followStatus.trim();
+                }
+            } else {
+                customer.doNotCall = false;
+                customer.dncReason = "";
+            }
             long now = TimeUtil.now();
             if (customer.id <= 0) {
                 customer.id = 0;
@@ -120,10 +129,43 @@ public final class CustomerRepository {
                                                    RepositoryCallback<Boolean> cb) {
         Repositories.run(() -> {
             if (customerId > 0) {
-                customerDao.updateIntentGradeAndFollowStatus(customerId,
+                String safeStatus = followStatus == null ? "" : followStatus;
+                boolean dnc = com.huixin.outbound.service.call.CustomerDncPolicy.isDncStatus(safeStatus);
+                customerDao.updateIntentGradeAndDnc(customerId,
                         grade == null ? "" : grade,
-                        followStatus == null ? "" : followStatus);
+                        safeStatus,
+                        dnc,
+                        dnc ? safeStatus : "");
             }
+        }, cb);
+    }
+
+    public void updateIntentGradeAndDnc(long customerId, String grade, String followStatus,
+                                          boolean doNotCall, String dncReason,
+                                          RepositoryCallback<Boolean> cb) {
+        Repositories.run(() -> {
+            if (customerId > 0) {
+                customerDao.updateIntentGradeAndDnc(customerId,
+                        grade == null ? "" : grade,
+                        followStatus == null ? "" : followStatus,
+                        doNotCall,
+                        dncReason == null ? "" : dncReason);
+            }
+        }, cb);
+    }
+
+    public void loadByIdOrPhone(long customerId, String normalizedPhone, RepositoryCallback<CustomerEntity> cb) {
+        Repositories.exec(() -> {
+            if (customerId > 0) {
+                CustomerEntity byId = customerDao.loadById(customerId);
+                if (byId != null) {
+                    return byId;
+                }
+            }
+            if (normalizedPhone != null && !normalizedPhone.isEmpty()) {
+                return customerDao.loadByPhone(normalizedPhone);
+            }
+            return null;
         }, cb);
     }
 

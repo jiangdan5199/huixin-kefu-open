@@ -270,7 +270,7 @@ final class SpeechOutputGate {
         synchronized (lock) {
             dispatchedText.append(sanitized);
         }
-        appendToTts(sanitized);
+        appendToTts(TtsTextSanitizer.normalizeForSpeech(sanitized));
     }
 
     private void appendToTts(String sentence) {
@@ -286,7 +286,7 @@ final class SpeechOutputGate {
     void sendFallbackNow(String fallback) {
         synchronized (lock) {
             speechGateOpen = true;
-            appendToTtsLocked(fallback);
+            appendToTtsLocked(TtsTextSanitizer.normalizeForSpeech(TtsTextSanitizer.sanitize(fallback)));
             closeTtsRoundLocked();
         }
     }

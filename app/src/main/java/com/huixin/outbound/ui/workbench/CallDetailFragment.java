@@ -351,6 +351,11 @@ public class CallDetailFragment extends BaseFragment implements RecordingPlayerC
         binding.cdIntentReason.setText(TextUtils.isEmpty(attempt.intentReason)
                 ? "暂无意向说明" : attempt.intentReason);
         binding.cdSummary.setText(TextUtils.isEmpty(attempt.summary) ? "暂无通话纪要" : attempt.summary);
+        binding.cdQualityMeta.setText("客户发言 " + attempt.customerTurnCount
+                + " 轮 · 插话 " + attempt.bargeInCount
+                + " 次 · 沉默恢复 " + attempt.silenceRecoveredCount + "/" + attempt.silenceProbeCount
+                + " · 估算成本 " + com.huixin.outbound.service.call.CallCostEstimator.formatYuan(
+                        attempt.estimatedCostMilliYuan));
 
         binding.cdDimContainer.removeAllViews();
         List<IntentDim> dims = CallJsonParser.parseDims(attempt.dimsJson);

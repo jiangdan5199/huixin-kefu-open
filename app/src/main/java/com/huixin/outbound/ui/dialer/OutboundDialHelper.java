@@ -5,10 +5,13 @@ import android.content.Context;
 import com.huixin.outbound.data.db.entity.AgentEntity;
 import com.huixin.outbound.data.db.entity.AgentStageEntity;
 import com.huixin.outbound.data.db.entity.CallRecordEntity;
+import com.huixin.outbound.data.db.entity.CustomerEntity;
 import com.huixin.outbound.data.repository.AgentRepository;
 import com.huixin.outbound.data.repository.CallRepository;
+import com.huixin.outbound.data.repository.CustomerRepository;
 import com.huixin.outbound.data.repository.RepositoryCallback;
 import com.huixin.outbound.service.call.CallController;
+import com.huixin.outbound.service.call.CustomerDncPolicy;
 import com.huixin.outbound.service.call.DialPreflight;
 import com.huixin.outbound.service.ai.BailianKeyVerifier;
 import com.huixin.outbound.util.Logger;
@@ -83,9 +86,35 @@ public final class OutboundDialHelper {
             notifyResult(callback, false, preflight.message);
             return;
         }
+        String normalizedPhone = PhoneUtil.normalize(phone);
+        CustomerRepository.get(context).loadByIdOrPhone(customerId, normalizedPhone,
+                new RepositoryCallback<CustomerEntity>() {
+                    @Override
+                    public void onSuccess(CustomerEntity existing) {
+                        String dncReason = CustomerDncPolicy.blockReason(existing);
+                        if (!dncReason.isEmpty()) {
+                            notifyResult(callback, false, dncReason);
+                            return;
+                        }
+                        proceedAfterDncCheck(context, agentId, customerId, customerName,
+                                normalizedPhone, note, preflight, callback);
+                    }
+
+                    @Override
+                    public void onError(Throwable error) {
+                        proceedAfterDncCheck(context, agentId, customerId, customerName,
+                                normalizedPhone, note, preflight, callback);
+                    }
+                });
+    }
+
+    private static void proceedAfterDncCheck(Context context, long agentId, long customerId,
+                                             String customerName, String normalizedPhone, String note,
+                                             DialPreflight.Result preflight,
+                                             CallController.DialResultCallback callback) {
         if (preflight.mode == DialPreflight.Mode.SYSTEM) {
             // HFP 未连接：降级为系统直拨，不落通话档案（没有录音与转写，结果未知）
-            int result = SystemDialHelper.placeCall(context, PhoneUtil.normalize(phone));
+            int result = SystemDialHelper.placeCall(context, normalizedPhone);
             if (result == SystemDialHelper.FAILED) {
                 notifyResult(callback, false, MSG_SYSTEM_FAILED);
                 return;
@@ -103,7 +132,7 @@ public final class OutboundDialHelper {
                         + "。请到「系统配置 → 阿里云百炼配置」检查后重试");
                 return;
             }
-            dialAi(context, agentId, customerId, customerName, phone, note, callback);
+            dialAi(context, agentId, customerId, customerName, normalizedPhone, note, callback);
         });
     }
 

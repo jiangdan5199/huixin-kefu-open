@@ -4,7 +4,10 @@ import android.Manifest;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.media.AudioAttributes;
+import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
+import android.os.Handler;
+import android.os.Looper;
 import android.media.AudioFocusRequest;
 import android.media.AudioFormat;
 import android.media.AudioManager;
@@ -49,6 +52,19 @@ final class ScoTakeoverAudio {
     private AcousticEchoCanceler echoCanceler;
     private NoiseSuppressor noiseSuppressor;
     private long lastGainCheckAtMs;
+    private boolean deviceCallbackRegistered;
+
+    private final AudioDeviceCallback deviceCallback = new AudioDeviceCallback() {
+        @Override
+        public void onAudioDevicesAdded(AudioDeviceInfo[] addedDevices) {
+            refreshRouteAndGain();
+        }
+
+        @Override
+        public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {
+            refreshRouteAndGain();
+        }
+    };
 
     private final AudioManager.OnAudioFocusChangeListener focusChangeListener = focusChange -> {
         if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
@@ -77,12 +93,14 @@ final class ScoTakeoverAudio {
             manager.setMode(AudioManager.MODE_IN_COMMUNICATION);
             manager.setSpeakerphoneOn(false);
             ensureLocalTrack();
+            registerDeviceCallback(manager);
             applyPlaybackRoute(manager);
             lastGainCheckAtMs = 0L;
             applyPlaybackGainIfDue();
             startLocalCapture();
             Logger.i(TAG, "takeover audio enabled");
         } else {
+            unregisterDeviceCallback(manager);
             stopLocalCapture();
             pauseLocalTrack();
             releaseAudioFocus();
@@ -120,6 +138,7 @@ final class ScoTakeoverAudio {
     }
 
     void stopAll(boolean wasTakeover) {
+        unregisterDeviceCallback(audioManager);
         stopLocalCapture();
         releaseAudioFocus();
         pauseLocalTrack();
@@ -127,6 +146,41 @@ final class ScoTakeoverAudio {
         if (wasTakeover) {
             restoreAudioRoute();
         }
+    }
+
+    private void registerDeviceCallback(AudioManager manager) {
+        if (manager == null || deviceCallbackRegistered) {
+            return;
+        }
+        try {
+            manager.registerAudioDeviceCallback(deviceCallback, new Handler(Looper.getMainLooper()));
+            deviceCallbackRegistered = true;
+        } catch (Throwable error) {
+            Logger.w(TAG, "registerAudioDeviceCallback failed", error);
+        }
+    }
+
+    private void unregisterDeviceCallback(AudioManager manager) {
+        if (manager == null || !deviceCallbackRegistered) {
+            deviceCallbackRegistered = false;
+            return;
+        }
+        deviceCallbackRegistered = false;
+        try {
+            manager.unregisterAudioDeviceCallback(deviceCallback);
+        } catch (Throwable error) {
+            Logger.w(TAG, "unregisterAudioDeviceCallback failed", error);
+        }
+    }
+
+    private void refreshRouteAndGain() {
+        AudioManager manager = audioManager;
+        if (manager == null) {
+            return;
+        }
+        applyPlaybackRoute(manager);
+        lastGainCheckAtMs = 0L;
+        applyPlaybackGainIfDue();
     }
 
     private AudioManager resolveAudioManager() {

@@ -519,6 +519,11 @@ public class OutboundCallService extends Service {
                     skipItem(item, "客户号码无效");
                     return;
                 }
+                String dncReason = CustomerDncPolicy.blockReason(customer);
+                if (!dncReason.isEmpty()) {
+                    skipItem(item, dncReason);
+                    return;
+                }
                 AgentRepository.get(getApplicationContext()).loadById(task.agentId,
                         new RepositoryCallback<AgentEntity>() {
                             @Override

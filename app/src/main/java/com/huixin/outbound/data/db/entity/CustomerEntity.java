@@ -35,6 +35,15 @@ public class CustomerEntity {
     @ColumnInfo(name = "followStatus")
     public String followStatus = "";
 
+    /** 全局禁止外呼标记（客户明确拒绝联系、错号或空号时置位）。 */
+    @ColumnInfo(name = "doNotCall")
+    public boolean doNotCall = false;
+
+    /** 禁止外呼原因说明。 */
+    @NonNull
+    @ColumnInfo(name = "dncReason")
+    public String dncReason = "";
+
     @NonNull
     @ColumnInfo(name = "tag")
     public String tag = "";

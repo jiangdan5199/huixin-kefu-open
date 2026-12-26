@@ -84,6 +84,11 @@ public class CallSessionManager {
     private volatile long lastCustomerSpeechAtMs;
     /** 本通电话已做的静默探测次数（客户一开口即归零）。 */
     private volatile int silenceProbeCount;
+    private volatile int totalSilenceProbes;
+    private volatile int silenceRecoveredCount;
+    private volatile int bargeInCount;
+    private volatile int customerTurnCount;
+    private volatile boolean episodeHadSilenceProbe;
     private volatile long lastSilenceCheckAtMs;
     private volatile long lastTranscriptMs;
     private volatile boolean silenceFinalHangupArmed;
@@ -254,6 +259,8 @@ public class CallSessionManager {
             return;
         }
         int probeIndex = ++silenceProbeCount;
+        totalSilenceProbes++;
+        episodeHadSilenceProbe = true;
         if (probeIndex >= StageIntentOrchestrator.MAX_SILENCE_PROBES) {
             silenceFinalHangupArmed = true;
             silenceHangupDeadlineMs = now + 12_000L;
@@ -487,6 +494,11 @@ public class CallSessionManager {
             lastCustomerSpeechAtMs = System.currentTimeMillis();
             lastSilenceCheckAtMs = 0L;
             silenceProbeCount = 0;
+            totalSilenceProbes = 0;
+            silenceRecoveredCount = 0;
+            bargeInCount = 0;
+            customerTurnCount = 0;
+            episodeHadSilenceProbe = false;
             silenceFinalHangupArmed = false;
             silenceHangupDeadlineMs = 0L;
             silenceForceEndDeadlineMs = 0L;
@@ -534,6 +546,11 @@ public class CallSessionManager {
             lastCustomerSpeechAtMs = now;
             lastSilenceCheckAtMs = now;
             silenceProbeCount = 0;
+            totalSilenceProbes = 0;
+            silenceRecoveredCount = 0;
+            bargeInCount = 0;
+            customerTurnCount = 0;
+            episodeHadSilenceProbe = false;
             silenceFinalHangupArmed = false;
             silenceHangupDeadlineMs = 0L;
             silenceForceEndDeadlineMs = 0L;
@@ -608,10 +625,20 @@ public class CallSessionManager {
         activeAttemptId = 0L;
         boolean wasConnected = connectedAtMs > 0L;
         final BailianDuplexVoiceEngine engineForAnalysis = voiceEngine;
+        long[] usageStats = engineForAnalysis != null
+                ? engineForAnalysis.getUsageStats() : new long[]{0L, 0L, 0L};
+        int estimatedCostMilliYuan = CallCostEstimator.estimateMilliYuan(
+                wasConnected ? durationSec : 0, usageStats[0], usageStats[1], usageStats[2]);
+        int recordedBargeIns = bargeInCount;
+        int recordedSilenceProbes = totalSilenceProbes;
+        int recordedSilenceRecoveries = silenceRecoveredCount;
+        int recordedCustomerTurns = customerTurnCount;
 
         stopAudioAndEngine();
         CallPostProcessor.finishCall(appContext, prefs, engineForAnalysis, recordId, attemptId,
-                customerId, customerName, phone, wasConnected, durationSec, recordingPath, missReason, lines);
+                customerId, customerName, phone, wasConnected, durationSec, recordingPath, missReason, lines,
+                recordedBargeIns, recordedSilenceProbes, recordedSilenceRecoveries,
+                recordedCustomerTurns, estimatedCostMilliYuan);
         CallSession.get().end();
         if (listener != null) {
             listener.onCallEnded(recordId, attemptId);
@@ -698,6 +725,11 @@ public class CallSessionManager {
             silenceFinalHangupArmed = false;
             humanHandoffPendingAtMs = 0L;
             consecutiveEngineErrors = 0;
+            customerTurnCount++;
+            if (episodeHadSilenceProbe) {
+                episodeHadSilenceProbe = false;
+                silenceRecoveredCount++;
+            }
             CallSession.get().updateSpeaking(false, false);
             CallSession.get().appendTranscript(new TranscriptLine(
                     TranscriptLine.ROLE_CUSTOMER, text, relativeMs(beginMs), resolveMarker(text)));
@@ -762,6 +794,9 @@ public class CallSessionManager {
             deferredMidSpeechAnswer = "";
             lastCustomerSpeechAtMs = System.currentTimeMillis();
             silenceProbeCount = 0;
+            if (speech != null && speech.anythingSpoken) {
+                bargeInCount++;
+            }
             mainHandler.removeCallbacks(hangupRunnable);
             StageIntentOrchestrator current = orchestrator;
             if (current != null) current.onBargeIn(speech);

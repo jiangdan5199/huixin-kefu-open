@@ -66,6 +66,7 @@ final class ConversationState {
     Willingness willingness = Willingness.NORMAL;
     String mainConcern = "";
     String repeatedTopic = "";
+    boolean possibleContradiction = false;
 
     // 3. 当前轮沟通决策
     ConversationAction nextAction = ConversationAction.LIGHT_ADVANCE;
@@ -78,6 +79,7 @@ final class ConversationState {
         willingness = Willingness.NORMAL;
         mainConcern = "";
         repeatedTopic = "";
+        possibleContradiction = false;
         nextAction = ConversationAction.LIGHT_ADVANCE;
     }
 
@@ -90,6 +92,7 @@ final class ConversationState {
                 willingness,
                 mainConcern,
                 repeatedTopic,
+                possibleContradiction,
                 nextAction);
     }
 
@@ -106,6 +109,7 @@ final class ConversationState {
         willingness = snapshot.willingness;
         mainConcern = snapshot.mainConcern;
         repeatedTopic = snapshot.repeatedTopic;
+        possibleContradiction = snapshot.possibleContradiction;
         nextAction = snapshot.nextAction;
     }
 
@@ -117,12 +121,13 @@ final class ConversationState {
         final Willingness willingness;
         final String mainConcern;
         final String repeatedTopic;
+        final boolean possibleContradiction;
         final ConversationAction nextAction;
 
         Snapshot(List<String> unresolvedQuestions, Set<String> answeredTopics,
                  String lastAiSpokenText, InterruptionStatus interruptionStatus,
                  Willingness willingness, String mainConcern, String repeatedTopic,
-                 ConversationAction nextAction) {
+                 boolean possibleContradiction, ConversationAction nextAction) {
             this.unresolvedQuestions = new ArrayList<>(unresolvedQuestions);
             this.answeredTopics = new LinkedHashSet<>(answeredTopics);
             this.lastAiSpokenText = lastAiSpokenText;
@@ -130,6 +135,7 @@ final class ConversationState {
             this.willingness = willingness;
             this.mainConcern = mainConcern;
             this.repeatedTopic = repeatedTopic;
+            this.possibleContradiction = possibleContradiction;
             this.nextAction = nextAction;
         }
     }

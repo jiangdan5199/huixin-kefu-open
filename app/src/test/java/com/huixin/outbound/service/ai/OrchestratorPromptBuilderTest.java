@@ -37,6 +37,8 @@ public class OrchestratorPromptBuilderTest {
         String interruptedBlock = OrchestratorPromptBuilder.buildHardGuardrailsBlock(stage, "", false, true);
         Assert.assertTrue(interruptedBlock.contains("被打断衔接指令"));
         Assert.assertTrue(interruptedBlock.contains("在此处被客户打断"));
+        Assert.assertTrue(block.contains("防套话防诱导"));
+        Assert.assertTrue(block.contains("前后矛盾先核对"));
     }
 
     @Test

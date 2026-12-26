@@ -57,6 +57,9 @@ final class AdaptiveConversationBrain {
     private static final Pattern SEVERE_ABUSE_PATTERN = Pattern.compile(
             "(?:滚蛋?|去死|神经病|有病|脑残|傻逼|智障|骗子|骚扰电话|报警|投诉到底)");
 
+    private static final Pattern CONTRADICTION_CUE = Pattern.compile(
+            "(?:我没说|我刚才说|我说错了|不是这意思|记错了吧|其实不是|准确来说)");
+
     private final ConversationState state = new ConversationState();
 
     synchronized void reset() {
@@ -99,6 +102,7 @@ final class AdaptiveConversationBrain {
             boolean softDeclineRetention) {
         String text = userText == null ? "" : userText.trim();
         state.repeatedTopic = "";
+        state.possibleContradiction = CONTRADICTION_CUE.matcher(text).find();
         extractUnresolvedQuestionsLocked(text);
         inferSignalsLocked(text, profile);
         detectRepeatedTopicLocked(text);
@@ -199,6 +203,9 @@ final class AdaptiveConversationBrain {
         if (!state.repeatedTopic.isEmpty()) {
             sb.append("- [事实·客户重复追问] 客户再次问及「").append(state.repeatedTopic)
                     .append("」，说明上次没听清或仍有疑虑；请务必换一种更通俗直观的说法举例讲清，严禁一字不差复读原话！\n");
+        }
+        if (state.possibleContradiction) {
+            sb.append("- [系统推测·口径校准] 客户正在纠偏或表述与前文有出入；先用半句轻松确认清楚当前真实口径再推进，别擅自替客户下定论。\n");
         }
         if (state.interruptionStatus != ConversationState.InterruptionStatus.NONE) {
             sb.append("- [事实·打断状态] ").append(state.interruptionStatus.label).append('\n');

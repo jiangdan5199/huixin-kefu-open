@@ -46,7 +46,7 @@ import com.huixin.outbound.data.db.entity.TaskQueueItemEntity;
                 KnowledgeChunkEntity.class,
                 CallbackReminderEntity.class
         },
-        version = 2,
+        version = 3,
         exportSchema = true
 )
 public abstract class AppDatabase extends RoomDatabase {
@@ -75,7 +75,7 @@ public abstract class AppDatabase extends RoomDatabase {
                                     context.getApplicationContext(),
                                     AppDatabase.class,
                                     DB_NAME)
-                            .addMigrations(MIGRATION_1_2)
+                            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                             .build();
                 }
             }
@@ -91,6 +91,22 @@ public abstract class AppDatabase extends RoomDatabase {
         public void migrate(@NonNull SupportSQLiteDatabase database) {
             database.execSQL("ALTER TABLE call_attempts ADD COLUMN note TEXT NOT NULL DEFAULT ''");
             database.execSQL("ALTER TABLE agents ADD COLUMN whisperPresetsJson TEXT NOT NULL DEFAULT '[]'");
+        }
+    };
+
+    /**
+     * 2 → 3：新增客户全局 DNC 拒访标记及单通质量/估算成本统计字段。
+     */
+    public static final Migration MIGRATION_2_3 = new Migration(2, 3) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase database) {
+            database.execSQL("ALTER TABLE customers ADD COLUMN doNotCall INTEGER NOT NULL DEFAULT 0");
+            database.execSQL("ALTER TABLE customers ADD COLUMN dncReason TEXT NOT NULL DEFAULT ''");
+            database.execSQL("ALTER TABLE call_attempts ADD COLUMN bargeInCount INTEGER NOT NULL DEFAULT 0");
+            database.execSQL("ALTER TABLE call_attempts ADD COLUMN silenceProbeCount INTEGER NOT NULL DEFAULT 0");
+            database.execSQL("ALTER TABLE call_attempts ADD COLUMN silenceRecoveredCount INTEGER NOT NULL DEFAULT 0");
+            database.execSQL("ALTER TABLE call_attempts ADD COLUMN customerTurnCount INTEGER NOT NULL DEFAULT 0");
+            database.execSQL("ALTER TABLE call_attempts ADD COLUMN estimatedCostMilliYuan INTEGER NOT NULL DEFAULT 0");
         }
     };
 }

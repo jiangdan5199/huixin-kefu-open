@@ -148,6 +148,8 @@ public final class CustomerFormSheet {
                         existing.phone = entity.phone;
                         existing.intentGrade = entity.intentGrade;
                         existing.followStatus = entity.followStatus;
+                        existing.doNotCall = entity.doNotCall;
+                        existing.dncReason = entity.dncReason;
                         existing.tag = entity.tag;
                         existing.customVarsJson = entity.customVarsJson;
                         existing.notesJson = entity.notesJson;

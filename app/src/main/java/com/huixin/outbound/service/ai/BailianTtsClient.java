@@ -104,11 +104,23 @@ public class BailianTtsClient {
     private volatile String roundInstruction = "";
     private volatile int roundSeed = 0;
     private volatile List<String> pendingChunks = new ArrayList<>();
+    private final List<String> roundChunksReplay = new ArrayList<>();
+    private volatile boolean roundEnded;
+    private volatile boolean roundRetried;
+    private final java.util.concurrent.atomic.AtomicLong totalCharsSent = new java.util.concurrent.atomic.AtomicLong(0L);
 
     public BailianTtsClient(BailianConfig config, OkHttpClient httpClient, Listener listener) {
         this.config = config;
         this.httpClient = httpClient;
         this.listener = listener;
+    }
+
+    public long getTotalCharsSent() {
+        return totalCharsSent.get();
+    }
+
+    public void resetUsageStats() {
+        totalCharsSent.set(0L);
     }
 
     /** 按当前通话智能体覆写音色与人设韵律指令（空串表示沿用默认配置）。 */
@@ -233,6 +245,9 @@ public class BailianTtsClient {
             taskStarted = false;
             roundGen = expectedRoundGen;
             roundAudioBytes = 0L;
+            roundEnded = false;
+            roundRetried = false;
+            roundChunksReplay.clear();
             if (expectedRoundGen >= nextLocalRoundGen) {
                 nextLocalRoundGen = expectedRoundGen + 1L;
             }
@@ -267,9 +282,11 @@ public class BailianTtsClient {
         if (chunk == null || chunk.trim().isEmpty() || !roundActive) {
             return;
         }
+        totalCharsSent.addAndGet(chunk.trim().length());
         WebSocket socket;
         boolean ready;
         synchronized (lock) {
+            roundChunksReplay.add(chunk);
             socket = webSocket;
             ready = socket != null && connected && taskStarted;
             if (!ready) {
@@ -290,6 +307,7 @@ public class BailianTtsClient {
         WebSocket socket;
         boolean ready;
         synchronized (lock) {
+            roundEnded = true;
             socket = webSocket;
             ready = socket != null && connected && taskStarted;
             if (!ready) {
@@ -353,6 +371,9 @@ public class BailianTtsClient {
             roundActive = false;
             taskStarted = false;
             roundGen = 0L;
+            roundEnded = false;
+            roundRetried = false;
+            roundChunksReplay.clear();
             pendingChunks = new ArrayList<>();
             if (hadActiveRound) {
                 socket = webSocket;
@@ -767,11 +788,15 @@ public class BailianTtsClient {
                 case "task-failed":
                     String message = optString(header, "error_message", "语音合成任务失败");
                     Logger.e(TAG, "tts task-failed: " + message);
+                    if (tryRetryAfterTaskFailedLocked()) {
+                        return;
+                    }
                     boolean wasActive = roundActive;
                     taskStarted = false;
                     roundActive = false;
                     if (wasActive && listener != null) {
                         listener.onError(message);
+                        listener.onRoundFinished();
                     }
                     break;
                 default:
@@ -780,6 +805,52 @@ public class BailianTtsClient {
         } catch (Exception error) {
             Logger.w(TAG, "parse tts event failed", error);
         }
+    }
+
+    /**
+     * 仅在「尚未收到任何音频字节且本轮未重试过」时尝试无感单次重建 TTS 任务，
+     * 防止偶发瞬时握手失败导致客户听到长静默，同时绝不重播已发声片段。
+     */
+    private boolean tryRetryAfterTaskFailedLocked() {
+        WebSocket failedSocket = null;
+        WebSocket promoted = null;
+        boolean needConnect = false;
+        synchronized (lock) {
+            if (!roundActive || roundRetried || roundAudioBytes > 0L || roundChunksReplay.isEmpty()) {
+                return false;
+            }
+            roundRetried = true;
+            taskStarted = false;
+            taskId = UUID.randomUUID().toString().replace("-", "");
+            failedSocket = webSocket;
+            webSocket = null;
+            connected = false;
+            pendingChunks = new ArrayList<>(roundChunksReplay);
+            if (roundEnded) {
+                pendingChunks.add(END_ROUND_MARKER);
+            }
+            if (standbySocket != null && standbyConnected) {
+                webSocket = standbySocket;
+                connected = true;
+                standbySocket = null;
+                standbyConnected = false;
+                promoted = webSocket;
+                connectStandbyLocked();
+            } else {
+                needConnect = true;
+            }
+        }
+        Logger.w(TAG, "tts task-failed before first audio, retrying round once");
+        closeQuietly(failedSocket, "retry after task-failed");
+        if (promoted != null) {
+            if (!promoted.send(buildRunTask())) {
+                handleSendFailure(promoted, null);
+            }
+        } else if (needConnect) {
+            TurnMetrics.noteTtsReconnect();
+            connect();
+        }
+        return true;
     }
 
     static String combineInstructions(String baseInstr, String sceneInstr) {

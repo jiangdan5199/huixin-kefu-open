@@ -73,4 +73,8 @@ public interface CustomerDao {
 
     @Query("UPDATE customers SET intentGrade = :grade, followStatus = :followStatus WHERE id = :customerId")
     void updateIntentGradeAndFollowStatus(long customerId, String grade, String followStatus);
+
+    @Query("UPDATE customers SET intentGrade = :grade, followStatus = :followStatus, doNotCall = :doNotCall, dncReason = :dncReason WHERE id = :customerId")
+    void updateIntentGradeAndDnc(long customerId, String grade, String followStatus,
+                                 boolean doNotCall, String dncReason);
 }

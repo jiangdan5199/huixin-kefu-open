@@ -568,18 +568,23 @@ public class StageIntentOrchestrator {
                 }
                 consecutiveReplyErrors = 0;
                 String reply = fullText == null ? "" : fullText.trim();
+                if (reply.isEmpty()) {
+                    reply = pendingHangupReason != null
+                            ? "行，那先不打扰您忙啦，再见！"
+                            : "哎，您刚才那句我这边稍微卡顿了一下，方便再确认一句吗？";
+                    Logger.w(TAG, "llm returned empty reply, speaking safe fallback");
+                    engine.speakFixed(reply);
+                }
                 boolean farewellClosing;
                 boolean canEvaluateStageNow;
                 synchronized (turnLock) {
-                    if (!reply.isEmpty()) {
-                        preRoundLastAiSentence = lastAiSentence;
-                        lastAiSentence = reply;
-                        history.add(BailianLlmClient.Message.assistant(reply));
-                        activeRoundHistoryIdx = history.size() - 1;
-                        customerProfile.onAiSentenceCompleted(reply);
-                        conversationBrain.onAiTurnCompleted(reply, true);
-                        trimHistoryLocked();
-                    }
+                    preRoundLastAiSentence = lastAiSentence;
+                    lastAiSentence = reply;
+                    history.add(BailianLlmClient.Message.assistant(reply));
+                    activeRoundHistoryIdx = history.size() - 1;
+                    customerProfile.onAiSentenceCompleted(reply);
+                    conversationBrain.onAiTurnCompleted(reply, true);
+                    trimHistoryLocked();
                     activeRoundTurnId = turnId;
                     activeRoundAutoAdvanced = false;
                     lastTurnInterrupted = false;
@@ -606,6 +611,15 @@ public class StageIntentOrchestrator {
                     Logger.w(TAG, "consecutive reply errors reached threshold, ending call gracefully");
                     pendingHangupReason = "MODEL_END";
                     performHangupActions();
+                } else if (!stopped) {
+                    String recoveryLine = "哎，不好意思，我这边网络稍微卡了一下，您刚才说到哪儿了？";
+                    Logger.w(TAG, "first reply error, speaking recovery line to prevent dead air");
+                    engine.speakFixed(recoveryLine);
+                    synchronized (turnLock) {
+                        lastAiSentence = recoveryLine;
+                        history.add(BailianLlmClient.Message.assistant(recoveryLine));
+                        trimHistoryLocked();
+                    }
                 }
                 if (callback != null) callback.onError("AI 回复失败：" + messageOf(error));
             }

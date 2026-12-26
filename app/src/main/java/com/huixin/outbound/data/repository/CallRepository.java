@@ -153,6 +153,18 @@ public final class CallRepository {
     public void finishAttempt(long recordId, long attemptId, boolean connected, int durationSec,
                               String recordingPath, String missReason, String transcriptJson,
                               RepositoryCallback<Boolean> cb) {
+        finishAttempt(recordId, attemptId, connected, durationSec, recordingPath, missReason,
+                transcriptJson, 0, 0, 0, 0, 0, cb);
+    }
+
+    /**
+     * 结束一次呼叫（含单通质量与成本估算指标）。
+     */
+    public void finishAttempt(long recordId, long attemptId, boolean connected, int durationSec,
+                              String recordingPath, String missReason, String transcriptJson,
+                              int bargeInCount, int silenceProbeCount, int silenceRecoveredCount,
+                              int customerTurnCount, int estimatedCostMilliYuan,
+                              RepositoryCallback<Boolean> cb) {
         Repositories.run(() -> db.runInTransaction(() -> {
             CallAttemptEntity attempt = callDao.loadAttemptById(attemptId);
             if (attempt == null) {
@@ -162,6 +174,11 @@ public final class CallRepository {
             attempt.durationSec = Math.max(0, durationSec);
             attempt.recordingPath = recordingPath == null ? "" : recordingPath;
             attempt.missReason = missReason == null ? "" : missReason;
+            attempt.bargeInCount = Math.max(0, bargeInCount);
+            attempt.silenceProbeCount = Math.max(0, silenceProbeCount);
+            attempt.silenceRecoveredCount = Math.max(0, silenceRecoveredCount);
+            attempt.customerTurnCount = Math.max(0, customerTurnCount);
+            attempt.estimatedCostMilliYuan = Math.max(0, estimatedCostMilliYuan);
             if (transcriptJson != null && !transcriptJson.isEmpty()) {
                 attempt.transcriptJson = transcriptJson;
             }

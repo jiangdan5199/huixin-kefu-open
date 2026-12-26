@@ -47,6 +47,19 @@ public final class TtsTextSanitizer {
     /** 区间符号：15-20万 / 5~7个月（排除 400-123-4567 等连续号码与四位以上数字）。 */
     private static final Pattern RANGE = Pattern.compile("(?<![\\d-])(\\d{1,3})\\s*[-~～]\\s*(\\d{1,3})(?![\\d-])");
 
+    private static final Pattern CURRENCY_SYMBOL = Pattern.compile("[¥￥]\\s*(\\d+(?:\\.\\d+)?)");
+    private static final Pattern ISO_DATE = Pattern.compile("(?<!\\d)(\\d{4})[-/](\\d{1,2})[-/](\\d{1,2})(?!\\d)");
+    private static final Pattern CLOCK_TIME = Pattern.compile("(?<!\\d)([01]?\\d|2[0-3]):([0-5]\\d)(?!\\d)");
+    private static final Pattern HOTLINE_NUMBER = Pattern.compile("(?<!\\d)((?:400|800))[\\s-]?(\\d{3,4})[\\s-]?(\\d{3,4})(?!\\d)");
+    private static final Pattern LANDLINE_NUMBER = Pattern.compile("(?<!\\d)(0\\d{2,3})-(\\d{7,8})(?!\\d)");
+    private static final Pattern MOBILE_NUMBER = Pattern.compile("(?<!\\d)(1[3-9]\\d{9})(?!\\d)");
+    private static final Pattern LONG_DIGIT_CODE = Pattern.compile("(?<!\\d)(\\d{6,})(?!\\d)");
+    private static final Pattern PERCENT_PATTERN = Pattern.compile("(?<![\\d.])(\\d+(?:\\.\\d+)?)\\s*%");
+    private static final Pattern NUMBER_WITH_UNIT = Pattern.compile(
+            "(?<![\\d.])(\\d{1,5}(?:\\.\\d{1,2})?)\\s*(万元|千元|元|块钱|块|折|个月|周年|年|天|小时|分钟|位|家|套|台|次)");
+    private static final char[] CN_DIGITS = {'零', '一', '二', '三', '四', '五', '六', '七', '八', '九'};
+    private static final String[] CN_UNITS = {"", "十", "百", "千", "万"};
+
     /** 句末标点。 */
     private static final Pattern SENTENCE_END = Pattern.compile("[。！？!?；;]");
 
@@ -214,5 +227,216 @@ public final class TtsTextSanitizer {
     /** 是否为空句或纯标点片段。 */
     public static boolean isSpeakable(String text) {
         return text != null && !text.trim().isEmpty() && !PUNCTUATION_ONLY.matcher(text.trim()).matches();
+    }
+
+    /**
+     * 把清洗后的可读文本进一步转为适合电话 TTS 朗读的中文口语格式：
+     * 日期、时刻、货币/百分比/折数与电话长数字串按中文口语读法展开，避免把手机号读成百亿级数值。
+     */
+    public static String normalizeForSpeech(String text) {
+        if (text == null || text.isEmpty()) {
+            return "";
+        }
+        String result = replaceCurrency(text);
+        result = replaceIsoDates(result);
+        result = replaceClockTimes(result);
+        result = replaceHotlines(result);
+        result = replaceLandlines(result);
+        result = replaceMobiles(result);
+        result = replaceLongCodes(result);
+        result = replacePercentages(result);
+        result = replaceNumberUnits(result);
+        return result;
+    }
+
+    private static String replaceCurrency(String input) {
+        Matcher m = CURRENCY_SYMBOL.matcher(input);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            String num = m.group(1);
+            String replacement = (num != null && !num.isEmpty()) ? (num + "元") : "";
+            m.appendReplacement(sb, Matcher.quoteReplacement(replacement));
+        }
+        m.appendTail(sb);
+        return sb.toString();
+    }
+
+    private static String replaceIsoDates(String input) {
+        Matcher m = ISO_DATE.matcher(input);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            String year = digitsToChinese(m.group(1), false);
+            int month = safeParseInt(m.group(2), -1);
+            int day = safeParseInt(m.group(3), -1);
+            if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+                String spoken = year + "年" + intToChinese(month) + "月" + intToChinese(day) + "日";
+                m.appendReplacement(sb, Matcher.quoteReplacement(spoken));
+            }
+        }
+        m.appendTail(sb);
+        return sb.toString();
+    }
+
+    private static String replaceClockTimes(String input) {
+        Matcher m = CLOCK_TIME.matcher(input);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            int hour = safeParseInt(m.group(1), -1);
+            int minute = safeParseInt(m.group(2), -1);
+            if (hour >= 0 && minute >= 0) {
+                String minPart = minute == 0 ? "" : (minute < 10 ? "零" + intToChinese(minute) + "分" : intToChinese(minute) + "分");
+                String spoken = intToChinese(hour) + "点" + minPart;
+                m.appendReplacement(sb, Matcher.quoteReplacement(spoken));
+            }
+        }
+        m.appendTail(sb);
+        return sb.toString();
+    }
+
+    private static String replaceHotlines(String input) {
+        Matcher m = HOTLINE_NUMBER.matcher(input);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            String spoken = digitsToChinese(m.group(1), false) + " "
+                    + digitsToChinese(m.group(2), false) + " "
+                    + digitsToChinese(m.group(3), false);
+            m.appendReplacement(sb, Matcher.quoteReplacement(spoken));
+        }
+        m.appendTail(sb);
+        return sb.toString();
+    }
+
+    private static String replaceLandlines(String input) {
+        Matcher m = LANDLINE_NUMBER.matcher(input);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            String spoken = digitsToChinese(m.group(1), false) + " "
+                    + digitsToChinese(m.group(2), false);
+            m.appendReplacement(sb, Matcher.quoteReplacement(spoken));
+        }
+        m.appendTail(sb);
+        return sb.toString();
+    }
+
+    private static String replaceMobiles(String input) {
+        Matcher m = MOBILE_NUMBER.matcher(input);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            String raw = m.group(1);
+            if (raw != null && raw.length() == 11) {
+                String spoken = digitsToChinese(raw.substring(0, 3), true) + " "
+                        + digitsToChinese(raw.substring(3, 7), true) + " "
+                        + digitsToChinese(raw.substring(7), true);
+                m.appendReplacement(sb, Matcher.quoteReplacement(spoken));
+            }
+        }
+        m.appendTail(sb);
+        return sb.toString();
+    }
+
+    private static String replaceLongCodes(String input) {
+        Matcher m = LONG_DIGIT_CODE.matcher(input);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            m.appendReplacement(sb, Matcher.quoteReplacement(digitsToChinese(m.group(1), false)));
+        }
+        m.appendTail(sb);
+        return sb.toString();
+    }
+
+    private static String replacePercentages(String input) {
+        Matcher m = PERCENT_PATTERN.matcher(input);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            String spoken = "百分之" + decimalToChinese(m.group(1));
+            m.appendReplacement(sb, Matcher.quoteReplacement(spoken));
+        }
+        m.appendTail(sb);
+        return sb.toString();
+    }
+
+    private static String replaceNumberUnits(String input) {
+        Matcher m = NUMBER_WITH_UNIT.matcher(input);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            String unit = m.group(2) == null ? "" : m.group(2);
+            String num = decimalToChinese(m.group(1));
+            m.appendReplacement(sb, Matcher.quoteReplacement(num + unit));
+        }
+        m.appendTail(sb);
+        return sb.toString();
+    }
+
+    private static String decimalToChinese(String numStr) {
+        if (numStr == null || numStr.isEmpty()) {
+            return "";
+        }
+        int dot = numStr.indexOf('.');
+        if (dot < 0) {
+            int val = safeParseInt(numStr, -1);
+            return val >= 0 ? intToChinese(val) : numStr;
+        }
+        String intPart = numStr.substring(0, dot);
+        String fracPart = numStr.substring(dot + 1);
+        int intVal = safeParseInt(intPart, -1);
+        String intCn = intVal >= 0 ? intToChinese(intVal) : intPart;
+        return intCn + "点" + digitsToChinese(fracPart, false);
+    }
+
+    static String intToChinese(int value) {
+        if (value == 0) {
+            return "零";
+        }
+        if (value < 0 || value > 99999) {
+            return digitsToChinese(String.valueOf(value), false);
+        }
+        String str = String.valueOf(value);
+        int len = str.length();
+        StringBuilder sb = new StringBuilder();
+        boolean lastZero = false;
+        for (int i = 0; i < len; i++) {
+            int digit = str.charAt(i) - '0';
+            int unitPos = len - 1 - i;
+            if (digit == 0) {
+                if (sb.length() > 0) {
+                    lastZero = true;
+                }
+                continue;
+            }
+            if (lastZero) {
+                sb.append('零');
+                lastZero = false;
+            }
+            if (digit == 1 && unitPos == 1 && len == 2) {
+                sb.append(CN_UNITS[unitPos]);
+            } else {
+                sb.append(CN_DIGITS[digit]).append(CN_UNITS[unitPos]);
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String digitsToChinese(String digits, boolean yaoForOne) {
+        if (digits == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(digits.length());
+        for (int i = 0; i < digits.length(); i++) {
+            char ch = digits.charAt(i);
+            if (ch == '1' && yaoForOne) {
+                sb.append('幺');
+            } else if (ch >= '0' && ch <= '9') {
+                sb.append(CN_DIGITS[ch - '0']);
+            }
+        }
+        return sb.toString();
+    }
+
+    private static int safeParseInt(String s, int fallback) {
+        try {
+            return Integer.parseInt(s);
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
     }
 }

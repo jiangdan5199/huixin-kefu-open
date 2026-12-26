@@ -26,9 +26,10 @@ final class StageOutcomePersister {
             recordCallbackReminder(appContext, aiConfig, customerId, customerName, phone, callbackTimeText, callback);
         } else if ("WRONG_NUMBER".equals(reason)) {
             String wrongStatus = aiConfig.instruction("wrongNumberFollowStatus", "错号/非本人");
-            markCustomerGrade(appContext, customerId, "D", wrongStatus, callback);
+            markCustomerGrade(appContext, customerId, "D", wrongStatus, true, wrongStatus, callback);
         } else if ("REJECT".equals(reason)) {
-            markCustomerGrade(appContext, aiConfig, customerId, "D", callback);
+            String rejectStatus = aiConfig.instruction("rejectFollowStatus", "拒绝联系");
+            markCustomerGrade(appContext, customerId, "D", rejectStatus, true, "客户明确拒绝/要求不再联系", callback);
         }
         if (callback != null) {
             callback.onHangupAfterSpeech(reason);
@@ -67,13 +68,15 @@ final class StageOutcomePersister {
     static void markCustomerGrade(Context appContext, AiRuntimeConfig aiConfig,
                                   long customerId, String grade,
                                   StageIntentOrchestrator.Callback callback) {
-        String followStatus = aiConfig.instruction("rejectFollowStatus", "无效号码");
-        markCustomerGrade(appContext, customerId, grade, followStatus, callback);
+        String followStatus = aiConfig.instruction("rejectFollowStatus", "拒绝联系");
+        markCustomerGrade(appContext, customerId, grade, followStatus, true, followStatus, callback);
     }
 
     static void markCustomerGrade(Context appContext, long customerId, String grade,
-                                  String followStatus, StageIntentOrchestrator.Callback callback) {
-        CustomerRepository.get(appContext).updateIntentGradeAndFollowStatus(customerId, grade, followStatus,
+                                  String followStatus, boolean doNotCall, String dncReason,
+                                  StageIntentOrchestrator.Callback callback) {
+        CustomerRepository.get(appContext).updateIntentGradeAndDnc(customerId, grade, followStatus,
+                doNotCall, dncReason,
                 new RepositoryCallback<Boolean>() {
                     @Override
                     public void onSuccess(Boolean result) {

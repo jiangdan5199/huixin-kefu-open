@@ -36,7 +36,7 @@
     "smallTalkBanner": "闲聊承接 · 正在拉回主线",
     "callbackReasonPrefix": "通话中约定回拨（",
     "callbackReasonSuffix": "）",
-    "rejectFollowStatus": "无效号码",
+    "rejectFollowStatus": "拒绝联系",
     "wrongNumberFollowStatus": "错号/非本人"
   }
 }

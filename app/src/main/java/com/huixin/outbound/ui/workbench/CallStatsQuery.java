@@ -65,12 +65,21 @@ public final class CallStatsQuery {
         public final int highIntentCalls;
         public final int avgDurationSec;
         public final int totalDurationSec;
+        public final int effectiveCommCalls;
+        public final int totalBargeIns;
+        public final int totalSilenceProbes;
+        public final int totalSilenceRecoveries;
+        public final long totalEstimatedCostMilliYuan;
+        public final int avgCostMilliYuan;
         public final Map<String, Integer> gradeCounts;
         public final List<HourBucket> hourBuckets;
         public final List<AgentStat> agentStats;
 
         StatisticsSnapshot(int totalCalls, int connectedCalls, int highIntentCalls,
                            int avgDurationSec, int totalDurationSec,
+                           int effectiveCommCalls, int totalBargeIns,
+                           int totalSilenceProbes, int totalSilenceRecoveries,
+                           long totalEstimatedCostMilliYuan, int avgCostMilliYuan,
                            Map<String, Integer> gradeCounts,
                            List<HourBucket> hourBuckets, List<AgentStat> agentStats) {
             this.totalCalls = totalCalls;
@@ -78,6 +87,12 @@ public final class CallStatsQuery {
             this.highIntentCalls = highIntentCalls;
             this.avgDurationSec = avgDurationSec;
             this.totalDurationSec = totalDurationSec;
+            this.effectiveCommCalls = effectiveCommCalls;
+            this.totalBargeIns = totalBargeIns;
+            this.totalSilenceProbes = totalSilenceProbes;
+            this.totalSilenceRecoveries = totalSilenceRecoveries;
+            this.totalEstimatedCostMilliYuan = totalEstimatedCostMilliYuan;
+            this.avgCostMilliYuan = avgCostMilliYuan;
             this.gradeCounts = gradeCounts;
             this.hourBuckets = hourBuckets;
             this.agentStats = agentStats;
@@ -223,6 +238,11 @@ public final class CallStatsQuery {
             int connectedCalls = 0;
             int highIntentCalls = 0;
             int totalDurationSec = 0;
+            int effectiveCommCalls = 0;
+            int totalBargeIns = 0;
+            int totalSilenceProbes = 0;
+            int totalSilenceRecoveries = 0;
+            long totalEstimatedCostMilliYuan = 0L;
             Map<String, Integer> gradeCounts = new HashMap<>();
             Map<Integer, int[]> hourCounts = new HashMap<>();
             Map<Long, int[]> agentAcc = new HashMap<>();
@@ -232,6 +252,9 @@ public final class CallStatsQuery {
                 AppDatabase db = AppDatabase.get(context.getApplicationContext());
                 Cursor cursor = db.query(
                         "SELECT a.calledAt, a.status, a.durationSec, a.intentGrade, "
+                                + "COALESCE(a.bargeInCount, 0), COALESCE(a.silenceProbeCount, 0), "
+                                + "COALESCE(a.silenceRecoveredCount, 0), COALESCE(a.customerTurnCount, 0), "
+                                + "COALESCE(a.estimatedCostMilliYuan, 0), "
                                 + "COALESCE(r.agentId, 0), COALESCE(g.shortName, COALESCE(g.name, '')), COALESCE(g.avatarUri, '') "
                                 + "FROM call_attempts a "
                                 + "LEFT JOIN call_records r ON a.recordId = r.id "
@@ -246,17 +269,29 @@ public final class CallStatsQuery {
                             String status = cursor.getString(1);
                             int durationSec = Math.max(0, cursor.getInt(2));
                             String grade = IntentGradeChip.normalize(cursor.getString(3));
-                            long agentId = cursor.getLong(4);
-                            String agentName = cursor.getString(5);
-                            String agentAvatar = cursor.getString(6);
+                            int bargeIns = Math.max(0, cursor.getInt(4));
+                            int probes = Math.max(0, cursor.getInt(5));
+                            int recoveries = Math.max(0, cursor.getInt(6));
+                            int customerTurns = Math.max(0, cursor.getInt(7));
+                            int costMilli = Math.max(0, cursor.getInt(8));
+                            long agentId = cursor.getLong(9);
+                            String agentName = cursor.getString(10);
+                            String agentAvatar = cursor.getString(11);
 
                             boolean connected = CallAttemptEntity.STATUS_CONNECTED.equals(status);
                             boolean highIntent = IntentGradeChip.GRADE_A.equals(grade)
                                     || IntentGradeChip.GRADE_B.equals(grade);
                             totalCalls++;
+                            totalBargeIns += bargeIns;
+                            totalSilenceProbes += probes;
+                            totalSilenceRecoveries += recoveries;
+                            totalEstimatedCostMilliYuan += costMilli;
                             if (connected) {
                                 connectedCalls++;
                                 totalDurationSec += durationSec;
+                                if (customerTurns >= 2 || durationSec >= 25) {
+                                    effectiveCommCalls++;
+                                }
                             }
                             if (highIntent) {
                                 highIntentCalls++;
@@ -313,8 +348,12 @@ public final class CallStatsQuery {
                         acc[0], acc[1], acc[2], avg));
             }
             Collections.sort(agents, (left, right) -> Integer.compare(right.total, left.total));
+            int avgCostMilliYuan = totalCalls <= 0
+                    ? 0 : Math.round(totalEstimatedCostMilliYuan / (float) totalCalls);
             StatisticsSnapshot snapshot = new StatisticsSnapshot(
                     totalCalls, connectedCalls, highIntentCalls, avgDuration, totalDurationSec,
+                    effectiveCommCalls, totalBargeIns, totalSilenceProbes, totalSilenceRecoveries,
+                    totalEstimatedCostMilliYuan, avgCostMilliYuan,
                     gradeCounts, buckets, agents);
             AppExecutors.runOnMain(() -> {
                 if (cb != null) {
