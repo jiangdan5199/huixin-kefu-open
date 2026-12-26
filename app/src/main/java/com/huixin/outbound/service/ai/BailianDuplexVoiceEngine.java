@@ -221,6 +221,11 @@ public class BailianDuplexVoiceEngine {
         Logger.i(TAG, requireTextConfirm
                 ? "barge-in window timeout, level=low but still voiced -> barge in"
                 : "barge-in window timeout, no asr text -> barge in");
+        if (!hasAudibleAiPlayback() && (lastAsrPartial == null || lastAsrPartial.trim().isEmpty())) {
+            Logger.i(TAG, "skip timeout barge-in: ai not yet audible and no asr text");
+            closeBargeInWindow(false);
+            return;
+        }
         lastTimeoutBargeInAtMs = System.currentTimeMillis();
         bargeIn();
     }
@@ -433,8 +438,9 @@ public class BailianDuplexVoiceEngine {
             return;
         }
         asrClient.sendAudio(pcmFrame);
-        if (!isSpeaking()) {
-            // AI 未播报：只用于跟踪线路底噪，不参与打断判定
+        if (!hasAudibleAiPlayback()) {
+            // AI 尚未真正出声前只跟踪线路底噪，避免背景童声/杂音在 0ms 出声前误掐未播回复；
+            // 若客户此时真在连续说话，由 ASR partial/final 触发 tryYieldBeforeAudibleSpeech 优雅让渡。
             vad.onIdleFrame(pcmFrame);
             return;
         }

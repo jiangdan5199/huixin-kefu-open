@@ -69,6 +69,7 @@ final class ConversationState {
     boolean possibleContradiction = false;
     String lastUngroundedFactualTopic = "";
     int repeatedUngroundedFactualCount = 0;
+    boolean admittedProductUnknown = false;
 
     // 3. 当前轮沟通决策
     ConversationAction nextAction = ConversationAction.LIGHT_ADVANCE;
@@ -84,6 +85,7 @@ final class ConversationState {
         possibleContradiction = false;
         lastUngroundedFactualTopic = "";
         repeatedUngroundedFactualCount = 0;
+        admittedProductUnknown = false;
         nextAction = ConversationAction.LIGHT_ADVANCE;
     }
 
@@ -99,6 +101,7 @@ final class ConversationState {
                 possibleContradiction,
                 lastUngroundedFactualTopic,
                 repeatedUngroundedFactualCount,
+                admittedProductUnknown,
                 nextAction);
     }
 
@@ -118,6 +121,7 @@ final class ConversationState {
         possibleContradiction = snapshot.possibleContradiction;
         lastUngroundedFactualTopic = snapshot.lastUngroundedFactualTopic;
         repeatedUngroundedFactualCount = snapshot.repeatedUngroundedFactualCount;
+        admittedProductUnknown = snapshot.admittedProductUnknown;
         nextAction = snapshot.nextAction;
     }
 
@@ -132,13 +136,15 @@ final class ConversationState {
         final boolean possibleContradiction;
         final String lastUngroundedFactualTopic;
         final int repeatedUngroundedFactualCount;
+        final boolean admittedProductUnknown;
         final ConversationAction nextAction;
 
         Snapshot(List<String> unresolvedQuestions, Set<String> answeredTopics,
                  String lastAiSpokenText, InterruptionStatus interruptionStatus,
                  Willingness willingness, String mainConcern, String repeatedTopic,
                  boolean possibleContradiction, String lastUngroundedFactualTopic,
-                 int repeatedUngroundedFactualCount, ConversationAction nextAction) {
+                 int repeatedUngroundedFactualCount, boolean admittedProductUnknown,
+                 ConversationAction nextAction) {
             this.unresolvedQuestions = new ArrayList<>(unresolvedQuestions);
             this.answeredTopics = new LinkedHashSet<>(answeredTopics);
             this.lastAiSpokenText = lastAiSpokenText;
@@ -149,6 +155,7 @@ final class ConversationState {
             this.possibleContradiction = possibleContradiction;
             this.lastUngroundedFactualTopic = lastUngroundedFactualTopic;
             this.repeatedUngroundedFactualCount = repeatedUngroundedFactualCount;
+            this.admittedProductUnknown = admittedProductUnknown;
             this.nextAction = nextAction;
         }
     }

@@ -242,6 +242,11 @@ public final class CustomerCallProfile {
         return !compact.isEmpty() && POST_OPENING_ACK_PATTERN.matcher(compact).matches();
     }
 
+    /** 是否仅为“嗯/哦/啊”等纯顺话轻哼，无额外语义。 */
+    public static boolean isPureMinimalFiller(String text) {
+        return isShortAckAfterOpening(text);
+    }
+
     synchronized String buildPostOpeningInstruction() {
         return "开场白（姓名与来意）刚刚已经播报过了！对方这句只是接通应声，绝对禁止再重念一遍“您好”或“我是……”，"
                 + "也不要重复铺垫来意或强加“好嘞/嗯/哦”；只用一句话自然接进当下核心问题（如“这会方便的话，最近用着还顺利吗？”）。";

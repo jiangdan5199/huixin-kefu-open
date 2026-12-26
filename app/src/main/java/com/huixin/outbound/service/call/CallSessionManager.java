@@ -794,15 +794,20 @@ public class CallSessionManager {
             deferredMidSpeechAnswer = "";
             lastCustomerSpeechAtMs = System.currentTimeMillis();
             silenceProbeCount = 0;
-            if (speech != null && speech.anythingSpoken) {
+            boolean audible = speech != null && speech.anythingSpoken;
+            if (audible) {
                 bargeInCount++;
             }
             mainHandler.removeCallbacks(hangupRunnable);
             StageIntentOrchestrator current = orchestrator;
             if (current != null) current.onBargeIn(speech);
             CallSession.get().updateSpeaking(false, true);
-            CallSession.get().appendTranscript(new TranscriptLine(
-                    TranscriptLine.ROLE_SYSTEM, "客户插话，已停止播报", relativeMs(0L), TranscriptLine.MARKER_NONE));
+            if (audible) {
+                CallSession.get().appendTranscript(new TranscriptLine(
+                        TranscriptLine.ROLE_SYSTEM, "客户插话，已停止播报", relativeMs(0L), TranscriptLine.MARKER_NONE));
+            } else {
+                CallSession.get().rollbackUnplayedAiLinesOnly();
+            }
         }
 
         @Override

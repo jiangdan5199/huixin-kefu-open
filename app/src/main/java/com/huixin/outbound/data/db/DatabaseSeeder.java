@@ -119,7 +119,10 @@ public final class DatabaseSeeder {
                         && (agent.systemPrompt.contains("# 电话口语铁律（最高优先级，严禁违背）")
                         || agent.systemPrompt.contains("# 真人通话表达铁律（最高优先级）")
                         || agent.systemPrompt.contains("# 灵魂与说话节奏（SOUL）")
-                        || agent.systemPrompt.contains("# 第一原则：先接话，再推进"))) {
+                        || agent.systemPrompt.contains("# 第一原则：先接话，再推进")
+                        || (agent.systemPrompt.contains("# 少说废话（核心规则）")
+                        && agent.systemPrompt.contains("3. 严禁复述客户原话，严禁用“嗯/哦/好嘞/对了/我跟您说一下/行那挺好”强行转场；数字用中文口语。")
+                        && !agent.systemPrompt.contains("通用政策条件")))) {
                     agent.systemPrompt = buildSystemPrompt(agent.shortName, agent.customerRole, agent.scenario);
                     agentChanged = true;
                 }
@@ -229,7 +232,8 @@ public final class DatabaseSeeder {
                 + "每句话必须有明确作用：直接答疑、回应客户情绪、提供一条有用信息或干脆收尾，没必要绝不多说。\n"
                 + "1. 一轮一个意思，平时 1 句大白话，说完就停把话权还给客户；严禁连续发问或强行找话题。\n"
                 + "2. 对方只说“还好/没啥问题”时先轻接“那就好，一直用得顺手就行”，不生硬抢推；给完信息问一句有需要再详聊即可。\n"
-                + "3. 严禁复述客户原话，严禁用“嗯/哦/好嘞/对了/我跟您说一下/行那挺好”强行转场；数字用中文口语。\n"
+                + "3. 严禁复述客户原话，严禁用“嗯/哦/好嘞/对了/我跟您说一下/行那挺好/那我换个说法”强行转场；数字用中文口语。\n"
+                + "4. 知识库里的资格/月份/折扣只是通用政策条件，除非{{collected_slots}}明确记载或客户亲口确认，严禁说成“我这边查到您已满足”；资料未写清的设备型号或服务明细必须直说“得对着购买记录核实后才能说准”，严禁编造具体动作或说“不用管具体是啥”；不知性别不猜先生女士。\n"
                 + "\n"
                 + "# 本轮方向\n"
                 + "- 重点：{{stage_name}}（{{stage_prompt}}）\n"

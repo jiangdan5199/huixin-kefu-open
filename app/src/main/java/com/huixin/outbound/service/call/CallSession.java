@@ -296,6 +296,25 @@ public final class CallSession {
         }
     }
 
+    /** 仅当 AI 本轮 0ms 尚未出声即被取消时，撤回未播放的 AI 气泡而不误删客户刚说的话。 */
+    public void rollbackUnplayedAiLinesOnly() {
+        synchronized (lock) {
+            if (!latestSnapshot.isActive() || transcript.isEmpty()) {
+                return;
+            }
+            int idx = transcript.size() - 1;
+            boolean removed = false;
+            while (idx >= 0 && TranscriptLine.ROLE_AI.equals(transcript.get(idx).role)) {
+                transcript.remove(idx);
+                idx--;
+                removed = true;
+            }
+            if (removed) {
+                transcriptLiveData.postValue(Collections.unmodifiableList(new ArrayList<>(transcript)));
+            }
+        }
+    }
+
     /** 通话结束：清空会话，UI 收到 IDLE 后隐藏迷你条。 */
     public void end() {
         final Snapshot prev;

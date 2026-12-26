@@ -24,8 +24,9 @@ final class AdaptiveConversationBrain {
 
     private static final Pattern INTERROGATIVE_CUE = Pattern.compile(
             "(?:[?？]|多少钱|多少费|怎么收|收费|价格|费用|几折|折扣|补贴|回本|周期|多久|什么时候|哪天|"
-                    + "在哪|哪里|地址|哪家|哪位|谁呀|谁啊|找谁|凭什么|怎么用|有什么区别|真的吗|靠谱吗|"
-                    + "啥事|什么事|干嘛|干啥|什么意思|啥意思|包含什么|送什么|怎么办)");
+                    + "在哪|哪里|地址|哪家|哪位|谁呀|谁啊|找谁|凭什么|凭啥|怎么用|有什么区别|真的吗|靠谱吗|"
+                    + "啥事|什么事|干嘛|干啥|干什么|什么意思|啥意思|包含什么|送什么|怎么办|"
+                    + "什么设备|啥设备|什么产品|啥产品|哪款|什么东西|啥东西|是啥|是什么|为啥|为什么)");
 
     private static final Pattern PURE_CONFIRMATION_RHETORIC = Pattern.compile(
             "^(?:喂|你好|您好|嗯|哦|好|好的|行|可以|对|是吗|对吧|行吧|可以吧|方便|在听)[?？]*$");
@@ -56,6 +57,12 @@ final class AdaptiveConversationBrain {
 
     private static final Pattern AI_PRICE_POLICY_ANSWER_CUE = Pattern.compile(
             "(?:折|元|万|补贴|回本|巡检|费用|价格|标准|政策|优惠|测算|文字明细|对照)");
+
+    private static final Pattern AI_ADMITTED_UNKNOWN_DETAIL = Pattern.compile(
+            "(?:没法给您说准|核实一下|不太清楚|说不准|对照订单|对着您的购买记录|手头资料里暂时没列全)");
+
+    private static final Pattern PRODUCT_INSPECTION_CONFUSION = Pattern.compile(
+            "(?:什么设备|啥设备|什么产品|啥产品|哪款|什么东西|啥东西|是啥|是什么|听不明白|凭啥|凭什么|为什么上门|干嘛上门)");
 
     private static final Pattern SEVERE_ABUSE_PATTERN = Pattern.compile(
             "(?:滚蛋?|去死|神经病|有病|脑残|傻逼|智障|骗子|骚扰电话|报警|投诉到底)");
@@ -167,6 +174,9 @@ final class AdaptiveConversationBrain {
         if (reply.contains("顺手") || reply.contains("用着") || reply.contains("体验")) {
             state.answeredTopics.add("使用体验");
         }
+        if (AI_ADMITTED_UNKNOWN_DETAIL.matcher(reply).find()) {
+            state.admittedProductUnknown = true;
+        }
         if (fullCompletion) {
             state.interruptionStatus = ConversationState.InterruptionStatus.NONE;
             resolveAddressedQuestionsLocked(reply);
@@ -220,8 +230,13 @@ final class AdaptiveConversationBrain {
                     .append("（已说明的勿重复背诵）\n");
         }
         if (!state.repeatedTopic.isEmpty()) {
-            sb.append("- [事实·客户重复追问] 客户再次问及「").append(state.repeatedTopic)
-                    .append("」，说明上次没听清或仍有疑虑；请务必换一种更通俗直观的说法举例讲清，严禁一字不差复读原话！\n");
+            sb.append("- [事实·客户重复追问] 对方再次问及「").append(state.repeatedTopic)
+                    .append("」，说明前面没听明白；用更直白的大白话举例讲清，严禁一字不差复读原话，严禁说“那我换个说法”“换个问法”，也严禁编造知识库没有的操作细节（如清洁、紧螺丝）。\n");
+        }
+        if (state.admittedProductUnknown && state.unresolvedQuestions.stream()
+                .anyMatch(q -> PRODUCT_INSPECTION_CONFUSION.matcher(q).find())
+                || (state.admittedProductUnknown && "使用体验".equals(state.mainConcern))) {
+            sb.append("- [事实·购买记录与产品未知] 你已承认手头缺少对方具体购买设备或订单详情！严禁再推“免费体检/上门巡检”或说“不用管具体是啥”，立刻诚实致歉，说明先核实清楚具体产品款式后再回电。\n");
         }
         if (state.repeatedUngroundedFactualCount >= 2) {
             sb.append("- [事实·无依据连环追问] 对方已连续追问多次但知识库仍无明确数值或政策依据：")

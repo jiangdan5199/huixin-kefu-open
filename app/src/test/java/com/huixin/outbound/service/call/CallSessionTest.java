@@ -96,4 +96,28 @@ public class CallSessionTest {
         assertNotNull(lines);
         assertTrue(lines.isEmpty());
     }
+
+    @Test
+    public void rollbackUnplayedAiLinesOnlyRemovesTrailingAiLinesPreservingCustomerTurn() {
+        CallSession session = CallSession.get();
+        session.begin(10L, 20L, 3L, "周晴", "", 9L, "李总", "18730145847", 4);
+        session.updateState(CallSession.STATE_CONNECTED, "通话中");
+
+        session.appendTranscript(new TranscriptLine(
+                TranscriptLine.ROLE_CUSTOMER, "嗯。", 21000L, TranscriptLine.MARKER_NONE));
+        session.appendTranscript(new TranscriptLine(
+                TranscriptLine.ROLE_AI, "就是师傅上门给您检查一下设备。", 51000L, TranscriptLine.MARKER_NONE));
+        session.appendTranscript(new TranscriptLine(
+                TranscriptLine.ROLE_AI, "您看方便吗？", 51200L, TranscriptLine.MARKER_NONE));
+        assertEquals(3, session.transcript().size());
+
+        session.rollbackUnplayedAiLinesOnly();
+        assertEquals(1, session.transcript().size());
+        assertEquals(TranscriptLine.ROLE_CUSTOMER, session.transcript().get(0).role);
+        assertEquals("嗯。", session.transcript().get(0).text);
+
+        // 末尾已是客户气泡时再次调用不得误删客户转写
+        session.rollbackUnplayedAiLinesOnly();
+        assertEquals(1, session.transcript().size());
+    }
 }

@@ -128,6 +128,82 @@ public class BailianDuplexVoiceEngineBehaviorTest {
         Assert.assertNotNull(TranscriptLine.MARKER_FILLER);
     }
 
+    @Test
+    public void preAudibleDownlinkNoiseDoesNotTriggerTimeoutBargeIn() {
+        RecordingListener listener = new RecordingListener();
+        BargeInSpeechTracker.BackchannelWordLists lists = new BargeInSpeechTracker.BackchannelWordLists(
+                Arrays.asList("嗯", "哦"), Arrays.asList("好", "行"));
+        final java.util.concurrent.atomic.AtomicReference<Runnable> pendingTimeout =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        BailianDuplexVoiceEngine.UiScheduler captureScheduler = new BailianDuplexVoiceEngine.UiScheduler() {
+            @Override public void postDelayed(Runnable r, long delayMs) { pendingTimeout.set(r); }
+            @Override public void removeCallbacks(Runnable r) {
+                if (pendingTimeout.get() == r) pendingTimeout.set(null);
+            }
+            @Override public void clearAll() { pendingTimeout.set(null); }
+        };
+        BailianDuplexVoiceEngine engine = new BailianDuplexVoiceEngine(
+                BailianConfigTestHelper.sample(), listener, lists, Collections.emptyList(), captureScheduler);
+        engine.setInterruptLevel("中（自然打断）");
+
+        final AtomicInteger audibleNow = new AtomicInteger(0);
+        final AtomicLong pendingMs = new AtomicLong(0L);
+        final AtomicInteger softPauseCalls = new AtomicInteger(0);
+        engine.setAudioFlushControl(new BailianDuplexVoiceEngine.AudioFlushControl() {
+            @Override public void flushAiPlayback() { audibleNow.set(0); pendingMs.set(0L); }
+            @Override public void beginReplyRound() { audibleNow.set(0); pendingMs.set(0L); }
+            @Override public void setSoftBargeInPause(boolean paused) {
+                if (paused) softPauseCalls.incrementAndGet();
+            }
+            @Override public boolean isAiPlaybackActive() { return pendingMs.get() > 0L; }
+            @Override public boolean isAiAudibleNow() { return audibleNow.get() == 1 || pendingMs.get() > 0L; }
+            @Override public long pendingUplinkMs() { return pendingMs.get(); }
+            @Override public long getPlayedAiMs() { return audibleNow.get() == 1 ? 120L : 0L; }
+        });
+
+        byte[] loudFrame = new byte[1600];
+        for (int i = 0; i < loudFrame.length; i += 2) {
+            loudFrame[i] = (byte) (4000 & 0xff);
+            loudFrame[i + 1] = (byte) ((4000 >> 8) & 0xff);
+        }
+
+        // 1. AI 尚未真正出声（played=0 / pending=0）时，背景杂音不得打开打断窗口
+        engine.requestReply(Collections.emptyList(), null);
+        Assert.assertFalse(engine.hasAudibleAiPlaybackForTest());
+        for (int i = 0; i < 10; i++) {
+            engine.onDownlinkVadFrameForTest(loudFrame);
+        }
+        Assert.assertEquals(0, softPauseCalls.get());
+        Assert.assertEquals(0, listener.bargeIns.get());
+
+        // 2. 若开窗后定时器触发前播报状态归零且无 ASR partial，超时不得触发幽灵 bargeIn
+        audibleNow.set(1);
+        pendingMs.set(1200L);
+        for (int i = 0; i < 10; i++) {
+            engine.onDownlinkVadFrameForTest(loudFrame);
+        }
+        Assert.assertTrue(softPauseCalls.get() >= 1);
+        Runnable timeout = pendingTimeout.get();
+        Assert.assertNotNull(timeout);
+        audibleNow.set(0);
+        pendingMs.set(0L);
+        timeout.run();
+        Assert.assertEquals(0, listener.bargeIns.get());
+
+        // 3. AI 真正持续播报时，达到门槛且超时仍无 ASR 文本应正常触发 bargeIn
+        engine.clearBargeInCooldownForTest();
+        audibleNow.set(1);
+        pendingMs.set(1500L);
+        for (int i = 0; i < 10; i++) {
+            engine.onDownlinkVadFrameForTest(loudFrame);
+        }
+        Runnable activeTimeout = pendingTimeout.get();
+        Assert.assertNotNull(activeTimeout);
+        activeTimeout.run();
+        Assert.assertEquals(1, listener.bargeIns.get());
+        engine.stop();
+    }
+
     private static final class BailianConfigTestHelper {
         static BailianConfig sample() {
             return BailianConfig.createForTest("test-key", "cn-beijing",

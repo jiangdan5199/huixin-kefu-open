@@ -269,4 +269,31 @@ public class CallNaturalnessFixesTest {
         Assert.assertTrue("未确认具体回拨时间严禁写入回拨提醒", callbacks.isEmpty());
         Assert.assertEquals(Arrays.asList("CALLBACK", "CALLBACK"), hangups);
     }
+
+    @Test
+    public void call43DialogueAndFillerFixesVerifyMinimalFillerAndUnknownDeviceGuard() {
+        Assert.assertTrue(CustomerCallProfile.isPureMinimalFiller("嗯。"));
+        Assert.assertTrue(CustomerCallProfile.isPureMinimalFiller("哦"));
+        Assert.assertFalse(CustomerCallProfile.isPureMinimalFiller("好的"));
+        Assert.assertFalse(CustomerCallProfile.isPureMinimalFiller("嗯可以"));
+        Assert.assertFalse(CustomerCallProfile.isPureMinimalFiller(""));
+
+        AdaptiveConversationBrain brain = new AdaptiveConversationBrain();
+        CustomerCallProfile profile = new CustomerCallProfile();
+        profile.onOpeningSpoken();
+        brain.onAiTurnCompleted("这个我一时没法给您说准，得对着您的购买记录核实一下。", true);
+        brain.onCustomerTurn("什么设备呀？", profile, null, false, false, false);
+        String unknownBlock = brain.formatPromptBlock();
+        Assert.assertTrue("已承认不知产品型号时应禁止继续强推免费体检/巡检",
+                unknownBlock.contains("严禁再推“免费体检/上门巡检”"));
+
+        brain.onCustomerTurn("一年多少钱？", profile, null, false, false, false);
+        brain.onAiTurnCompleted("老客八折优惠，算下来很划算。", true);
+        brain.onCustomerTurn("到底多少钱我没听明白？", profile, null, false, false, false);
+        String repeatBlock = brain.formatPromptBlock();
+        Assert.assertTrue("禁止复读原话", repeatBlock.contains("严禁一字不差复读原话"));
+        Assert.assertTrue("禁止提示词反向诱导模型说“那我换个说法”",
+                repeatBlock.contains("严禁说“那我换个说法”"));
+        Assert.assertFalse(repeatBlock.contains("换一种更通俗直观的说法"));
+    }
 }

@@ -217,6 +217,19 @@ public class StageIntentOrchestrator {
             mainlineTurn(userText, resumeInstr, turnId, false);
             return;
         }
+        if (!postOpeningGreeting && CustomerCallProfile.isPureMinimalFiller(userText)
+                && !IntentRoutingHelper.endsWithQuestion(preRoundLastAiSentence)) {
+            Logger.i(TAG, "fast-path minimal filler after statement: " + userText);
+            synchronized (turnLock) {
+                turnsInStage = activeRoundPreTurnsInStage;
+                turnSuppressAdvance = true;
+                turnClassified = true;
+            }
+            engine.setSpeechGate(true);
+            mainlineTurn(userText, "对方只轻应了一句表示在听，请顺着当前沟通焦点说下一条有价值的内容，不重复上一句也不废话。",
+                    turnId, false);
+            return;
+        }
         AgentGlobalIntentEntity localHit = IntentRoutingHelper.prefilter(userText, intents, aiConfig);
         if (localHit != null && (!IntentRoutingHelper.isHangupAction(localHit.actionType)
                 || AdaptiveConversationBrain.isUnambiguousHardRefusal(userText, localHit))) {
@@ -666,8 +679,9 @@ public class StageIntentOrchestrator {
                 conversationBrain.onAiTurnCompleted(speech.spokenPrefix, false);
             }
             trimHistoryLocked();
-            boolean interruptedEarly = speech == null || !speech.anythingSpoken || speech.spokenRatio < 0.75d;
-            publishRollback = rollbackActiveRoundLocked(interruptedEarly, true);
+            boolean actuallySpoken = speech != null && speech.anythingSpoken;
+            boolean interruptedEarly = !actuallySpoken || speech.spokenRatio < 0.75d;
+            publishRollback = rollbackActiveRoundLocked(interruptedEarly, actuallySpoken);
         }
         engine.setSpeechGate(true);
         if (publishRollback) publishStage();
