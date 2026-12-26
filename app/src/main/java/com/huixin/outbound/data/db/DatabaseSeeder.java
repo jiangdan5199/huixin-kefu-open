@@ -136,10 +136,11 @@ public final class DatabaseSeeder {
             }
             boolean changed = false;
             if (stage.stagePrompt.startsWith("自报家门并说明是订单回访")
-                    || stage.stagePrompt.startsWith("确认对方这会方便接电话并顺嘴问句贵姓")) {
+                    || stage.stagePrompt.startsWith("确认对方这会方便接电话并顺嘴问句贵姓")
+                    || stage.stagePrompt.startsWith("用半句话说明本次回访使用体验并带出老客专属福利")) {
                 stage.stageName = "破冰确认";
-                stage.advanceCondition = "客户确认方便通话或报出称呼";
-                stage.stagePrompt = "用半句话说明本次回访使用体验并带出老客专属福利，顺带确认这会方不方便聊两句、问句贵姓（不知男女严禁猜先生女士）；已开场就不重复报姓名。";
+                stage.advanceCondition = "客户确认方便通话或愿意继续聊";
+                stage.stagePrompt = "直接接住客户的话，用一句家常短话说明是老客使用体验回访（别背模板也别急着问贵姓），顺便看对方这会方不方便聊一分钟；不知男女严禁猜先生女士，已开场绝不重复报姓名。";
                 changed = true;
             } else if ("用两个开放式问题了解使用感受与遇到的问题，只做记录与共情，不在本阶段解释政策。".equals(stage.stagePrompt)) {
                 stage.stageName = "体验切入";
@@ -159,10 +160,11 @@ public final class DatabaseSeeder {
                 stage.stagePrompt = "敲定明确下一步（加微信发政策截图、约专员回电或办理续费）；谈妥或确认不再需要后用一句干脆人话道别结束，不再啰嗦新卖点。";
                 changed = true;
             } else if (stage.stagePrompt.startsWith("先自报家门并说明来意，用一句话确认客户现在是否方便接听")
-                    || stage.stagePrompt.startsWith("确认方不方便聊两句并自然问句贵姓")) {
+                    || stage.stagePrompt.startsWith("确认方不方便聊两句并自然问句贵姓")
+                    || stage.stagePrompt.startsWith("用半句话带出之前看过的加盟政策补贴测算来意")) {
                 stage.stageName = "破冰确认";
-                stage.advanceCondition = "客户确认方便通话并报出称呼";
-                stage.stagePrompt = "用半句话带出之前看过的加盟政策补贴测算来意，确认方不方便聊两句并自然问句贵姓（不知男女严禁猜先生女士）；已开场就不重复报姓名。";
+                stage.advanceCondition = "客户确认方便通话或愿意继续聊";
+                stage.stagePrompt = "直接接住客户的话，用一句家常口语带出之前看过加盟政策补贴测算的来意（别背模板也别急着问贵姓），确认方不方便聊两句；不知男女严禁猜先生女士，已开场绝不重复报姓名。";
                 changed = true;
             } else if (stage.stagePrompt.startsWith("用两个开放式问题了解客户所在城市、可投入预算")) {
                 stage.stagePrompt = "像生意参谋一样轻松问下打算在哪个城市做、预算大概看多少或手里有没有现成铺子，一次问清重点别像查户口。";
@@ -237,8 +239,8 @@ public final class DatabaseSeeder {
         opening.sortOrder = 0;
         opening.stageName = "破冰确认";
         opening.targetSlots = "客户称呼,是否方便通话";
-        opening.advanceCondition = "客户确认方便通话并报出称呼";
-        opening.stagePrompt = "用半句话带出之前看过的加盟政策补贴测算来意，确认方不方便聊两句并自然问句贵姓（不知男女严禁猜先生女士）；已开场就不重复报姓名。";
+        opening.advanceCondition = "客户确认方便通话或愿意继续聊";
+        opening.stagePrompt = "直接接住客户的话，用一句家常口语带出之前看过加盟政策补贴测算的来意（别背模板也别急着问贵姓），确认方不方便聊两句；不知男女严禁猜先生女士，已开场绝不重复报姓名。";
         stages.add(opening);
 
         AgentStageEntity discovery = new AgentStageEntity();

@@ -48,6 +48,16 @@ public final class AiRuntimeConfig {
         load(context);
     }
 
+    private AiRuntimeConfig(List<SystemIntent> intents) {
+        if (intents != null) {
+            systemIntents.addAll(intents);
+        }
+    }
+
+    static AiRuntimeConfig forTest(List<SystemIntent> intents) {
+        return new AiRuntimeConfig(intents);
+    }
+
     public static AiRuntimeConfig get(Context context) {
         if (instance == null) {
             synchronized (AiRuntimeConfig.class) {

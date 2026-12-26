@@ -11,9 +11,9 @@ public final class AmbientNoiseMixer {
 
     /** 质数秒数循环长度，削弱长时间通话下的底噪周期感。 */
     private static final int LOOP_SECONDS = 19;
-    private static final double MAX_AMP_SCALE = 2000.0d;
-    /** AI 说话时将环境音自动压低约 9dB，保证人声清晰度。 */
-    private static final double SPEECH_DUCK_FACTOR = 0.35d;
+    private static final double MAX_AMP_SCALE = 2300.0d;
+    /** AI 说话时将环境音自动压低约 8dB，保持房间底噪连续又保证人声清晰。 */
+    private static final double SPEECH_DUCK_FACTOR = 0.40d;
 
     enum Profile {
         NONE,
@@ -150,18 +150,15 @@ public final class AmbientNoiseMixer {
             double v;
             switch (profile) {
                 case CALL_CENTER:
-                    // 温暖办公室底噪 + 极低电平远景交谈起伏 + 极轻键盘微响
-                    double swell = 0.55d + 0.45d * Math.sin(2.0d * Math.PI * 0.45d * t)
-                            * Math.cos(2.0d * Math.PI * 0.17d * t);
-                    double chatter = lp1 * swell * 0.85d
-                            + Math.sin(2.0d * Math.PI * 195.0d * t) * 0.04d * swell;
-                    double keyTap = (i % (rate * 2 / 3) < 24) ? lp2 * 0.35d : 0.0d;
-                    v = pink * 0.75d + chatter * 0.55d + keyTap;
+                    // 温润电话房间空气感 + 缓慢无周期远景底噪起伏（剔除固定 195Hz 蜂鸣与机械节拍点击音）
+                    double swell = 0.62d + 0.38d * Math.sin(2.0d * Math.PI * 0.31d * t + 0.4d)
+                            * Math.cos(2.0d * Math.PI * 0.13d * t);
+                    double air = pink * 0.85d + lp2 * 0.55d * swell;
+                    v = air * 0.92d + lp1 * 0.12d * swell;
                     break;
                 case CAFE:
                     double cafeSwell = 0.6d + 0.4d * Math.sin(2.0d * Math.PI * 0.33d * t + 0.7d);
-                    v = pink * 0.7d + lp2 * cafeSwell * 0.8d
-                            + Math.sin(2.0d * Math.PI * 140.0d * t) * 0.03d * cafeSwell;
+                    v = pink * 0.75d + lp2 * cafeSwell * 0.75d;
                     break;
                 case OUTDOOR_WIND:
                     double gust = 0.35d + 0.65d * (0.5d + 0.5d * Math.sin(2.0d * Math.PI * 0.22d * t));
@@ -169,9 +166,7 @@ public final class AmbientNoiseMixer {
                     break;
                 case OFFICE_WHITE:
                 default:
-                    double acHum = Math.sin(2.0d * Math.PI * 50.0d * t) * 0.04d
-                            + Math.sin(2.0d * Math.PI * 100.0d * t) * 0.02d;
-                    v = pink * 0.75d + lp2 * 0.35d + acHum;
+                    v = pink * 0.85d + lp2 * 0.40d;
                     break;
             }
             raw[i] = v * baseAmp;

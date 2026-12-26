@@ -182,6 +182,7 @@ public class BailianDuplexVoiceEngine {
     private volatile long lastTimeoutBargeInAtMs;
     private volatile boolean fillerEnabled = true;
     private volatile boolean ipuActive;
+    private volatile String lastAsrPartial = "";
     private volatile long currentRoundStartWallMs;
     private volatile long currentRoundFirstAudibleWallMs;
     private volatile long lastSynthesisActivityWallMs;
@@ -635,6 +636,7 @@ public class BailianDuplexVoiceEngine {
         activeReplyRoundGen = 0L;
         lastSynthesisActivityWallMs = 0L;
         activeReplyCallback = null;
+        lastAsrPartial = "";
         scheduler.removeCallbacks(fillerRunnable);
         closeBargeInWindow(false);
         BailianLlmClient.StreamHandle handle = currentLlmCall;
@@ -698,9 +700,11 @@ public class BailianDuplexVoiceEngine {
         BargeInSpeechTracker.InterruptedSpeech interrupted = speechTracker.snapshotOnBargeIn(
                 frozen.playedMs, frozen.submittedMs, currentRoundFullReply, speechGate.collectPendingTextSnapshot());
         currentRoundFullReply = "";
+        String partialForAck = lastAsrPartial;
+        lastAsrPartial = "";
         cancelReply();
         if (interrupted != null && interrupted.anythingSpoken) {
-            listenerBackchannel.onAudibleBargeIn(control);
+            listenerBackchannel.onAudibleBargeIn(control, partialForAck);
         }
         if (listener != null) listener.onBargeIn(interrupted);
     }
@@ -731,6 +735,7 @@ public class BailianDuplexVoiceEngine {
         @Override
         public void onPartial(String text) {
             markAsrFirstResult();
+            lastAsrPartial = text == null ? "" : text.trim();
             String norm = BargeInSpeechTracker.normalizeForBargeIn(text);
             if (!norm.isEmpty() && !ipuActive) {
                 ipuActive = true;
@@ -754,6 +759,7 @@ public class BailianDuplexVoiceEngine {
         public void onFinal(String text, long beginMs, long endMs) {
             markAsrFirstResult();
             ipuActive = false;
+            lastAsrPartial = "";
             listenerBackchannel.resetUtterance();
             String normalized = BargeInSpeechTracker.normalizeForBargeIn(text);
             BargeInSpeechTracker.BackchannelKind bcKind =

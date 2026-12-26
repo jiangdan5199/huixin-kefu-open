@@ -86,8 +86,13 @@ public final class TtsTextSanitizer {
     }
 
     static int lastCommaBefore(CharSequence text, int limit) {
+        return lastCommaBefore(text, limit, 8);
+    }
+
+    static int lastCommaBefore(CharSequence text, int limit, int minIndex) {
         int end = Math.min(limit, text.length() - 1);
-        for (int i = end; i >= 8; i--) {
+        int floor = Math.max(1, minIndex);
+        for (int i = end; i >= floor; i--) {
             char ch = text.charAt(i);
             if (ch == '，' || ch == ',' || ch == '、') {
                 return i;

@@ -82,6 +82,8 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
     private Thread uplinkThread;
     private final ScoTakeoverAudio takeoverAudio = new ScoTakeoverAudio(this::onLocalMicFrame);
     private final AmbientNoiseMixer ambientMixer = new AmbientNoiseMixer();
+    private volatile String ambientBgAudio = "";
+    private volatile int ambientBgVolume;
 
     enum ChunkKind {
         AI_SPEECH,
@@ -162,6 +164,7 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
                 roundAudible = false;
                 uplinkFlushGeneration++;
             }
+            ambientMixer.configure(ambientBgAudio, ambientBgVolume, scoSampleRate);
             ambientMixer.resetCursor();
             callActive = true;
             workerRunning = true;
@@ -217,8 +220,20 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
         boolean wasTakeover = humanTakeover;
         humanTakeover = false;
         takeoverAudio.stopAll(wasTakeover);
+        ambientBgAudio = "";
+        ambientBgVolume = 0;
         ambientMixer.configure("", 0, scoSampleRate);
         Logger.i(TAG, "stop call audio");
+    }
+
+    @Override
+    public void configureAmbientAudio(String bgAudio, int bgVolume) {
+        this.ambientBgAudio = bgAudio == null ? "" : bgAudio;
+        this.ambientBgVolume = bgVolume;
+        ambientMixer.configure(this.ambientBgAudio, bgVolume,
+                scoSampleRate > 0 ? scoSampleRate : DEFAULT_SCO_SAMPLE_RATE);
+        Logger.i(TAG, "ambient audio configured enabled=" + ambientMixer.isEnabled()
+                + " profile=" + this.ambientBgAudio + " vol=" + bgVolume);
     }
 
     /** 下行：客户声音（SCO 8kHz PCM 负载，可能不是整帧）。 */

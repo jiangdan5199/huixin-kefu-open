@@ -36,6 +36,7 @@ final class SpeechOutputGate {
     private volatile boolean ungroundedFactGuard;
     private volatile boolean ungroundedTripped;
     private volatile String guardedFallbackReply = "";
+    private boolean firstClauseFlushed;
     private long activeRoundGen = 1L;
 
     SpeechOutputGate(BailianTtsClient ttsClient, BargeInSpeechTracker speechTracker, Sink sink) {
@@ -66,6 +67,7 @@ final class SpeechOutputGate {
             }
             guardedFallbackReply = "";
             ungroundedTripped = false;
+            firstClauseFlushed = false;
             replyInFlight = true;
             sentenceBuffer.setLength(0);
             dispatchedText.setLength(0);
@@ -174,12 +176,22 @@ final class SpeechOutputGate {
             while ((index = TtsTextSanitizer.indexOfSentenceEnd(sentenceBuffer)) >= 0) {
                 toEmit.add(sentenceBuffer.substring(0, index + 1));
                 sentenceBuffer.delete(0, index + 1);
+                firstClauseFlushed = true;
+            }
+            if (!firstClauseFlushed && sentenceBuffer.length() >= 10) {
+                int earlyCut = TtsTextSanitizer.lastCommaBefore(sentenceBuffer, 26, 5);
+                if (earlyCut >= 5) {
+                    toEmit.add(sentenceBuffer.substring(0, earlyCut + 1));
+                    sentenceBuffer.delete(0, earlyCut + 1);
+                    firstClauseFlushed = true;
+                }
             }
             if (sentenceBuffer.length() > MAX_TAIL_CHARS) {
                 int cut = TtsTextSanitizer.lastCommaBefore(sentenceBuffer, MAX_TAIL_CHARS);
                 if (cut > 0) {
                     toEmit.add(sentenceBuffer.substring(0, cut + 1));
                     sentenceBuffer.delete(0, cut + 1);
+                    firstClauseFlushed = true;
                 }
             }
         }

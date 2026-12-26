@@ -89,8 +89,8 @@ public final class TtsVoiceCatalog {
                     "女声",
                     "青年（26岁左右）",
                     "语速平稳自然",
-                    1.00f,
-                    "像熟人打电话一样随和自然的真人女声，语速平稳带呼吸停顿，完全不要播音腔或机械客服味。",
+                    0.99f,
+                    "熟人打电话的松弛随和口吻，语音柔和带轻重起伏与自然换气停顿。",
                     true),
             new Entry(
                     "沉稳男声·陈安",
@@ -100,7 +100,7 @@ public final class TtsVoiceCatalog {
                     "中青年（32岁左右）",
                     "语速沉稳实在",
                     0.96f,
-                    "自然平和的真人男声顾问，语气真诚接地气、像朋友聊天一样实在，不端着不背稿。",
+                    "自然平和的真人男声顾问，语气松弛实在、像平时朋友聊天。",
                     false),
             new Entry(
                     "亲切客服·周晴",
@@ -109,8 +109,8 @@ public final class TtsVoiceCatalog {
                     "女声",
                     "青年（25岁左右）",
                     "语速温和亲切",
-                    0.99f,
-                    "自然邻家感的真人聊天口吻，语气放松亲切、带真实生活呼吸感，绝不拿腔拿调像客服机器人。",
+                    0.98f,
+                    "邻家熟人聊家常般的松弛说话口吻，语调轻重有起伏、自然停顿、平稳柔和。",
                     false),
             new Entry(
                     "活力女声·小欣",
@@ -119,8 +119,8 @@ public final class TtsVoiceCatalog {
                     "女声",
                     "青年（23岁左右）",
                     "语速偏快利落",
-                    1.05f,
-                    "轻快接地气的真人聊天语气，口语停顿自然，像朋友在电话里聊日常。",
+                    1.03f,
+                    "轻快接地气的电话日常沟通口吻，口语停顿自然，像熟人聊天。",
                     false),
             new Entry(
                     "播音女声·标准",
@@ -129,8 +129,8 @@ public final class TtsVoiceCatalog {
                     "女声",
                     "青年（29岁左右）",
                     "发音清晰平稳",
-                    1.00f,
-                    "咬字清楚但语气松弛自然的电话沟通口吻，像真人日常交流一样平稳真实。",
+                    0.99f,
+                    "咬字清晰但松弛自然的电话聊天口吻，语气温和实在。",
                     false),
             new Entry(
                     "磁性男声·商务",
@@ -140,7 +140,7 @@ public final class TtsVoiceCatalog {
                     "成熟商务（35岁左右）",
                     "语速偏沉稳干脆",
                     0.95f,
-                    "稳重接地气的商务熟人通话口吻，干脆实在、不念书面套话。",
+                    "稳重接地气的熟人商务通话口吻，干脆实在、语调沉稳。",
                     false)
     ));
 
@@ -244,10 +244,10 @@ public final class TtsVoiceCatalog {
             pitch = 0.99f;
         } else if (stageName != null && (stageName.contains("算账") || stageName.contains("权益") || stageName.contains("政策"))) {
             rate = 0.97f;
-            pitch = 1.01f;
+            pitch = 0.99f;
         } else {
-            rate = 1.04f;
-            pitch = 1.02f;
+            rate = 1.00f;
+            pitch = 0.98f;
         }
         float adjustedRate = Math.max(0.5f, Math.min(2.0f, rate * (baseRate > 0f ? baseRate : 1.0f)));
         return new float[]{adjustedRate, Math.max(0.5f, Math.min(2.0f, pitch))};
@@ -271,9 +271,9 @@ public final class TtsVoiceCatalog {
             return "语气笃定实在，像熟人帮对方算清楚省钱账。";
         }
         if (stageName != null && stageName.contains("确认")) {
-            return "语调自然微扬，像随口确认一声。";
+            return "语调柔和随口一问，尾音略轻。";
         }
-        return "";
+        return "日常熟人通话的松弛语气，断句间留轻微换气感。";
     }
 
     private static boolean containsNonAscii(String value) {

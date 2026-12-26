@@ -177,8 +177,7 @@ final class IntentRoutingHelper {
         }
         if (aiConfig != null) {
             for (AiRuntimeConfig.SystemIntent sys : aiConfig.systemIntents()) {
-                if (sys != null && StageIntentOrchestrator.ACTION_HUMAN_HANDOFF.equals(sys.actionType)
-                        && matchesTriggerExamples(normalized, sys.triggerExamples)) {
+                if (sys != null && matchesTriggerExamples(normalized, sys.triggerExamples)) {
                     AgentGlobalIntentEntity hit = new AgentGlobalIntentEntity();
                     hit.intentName = sys.name;
                     hit.actionType = sys.actionType;
@@ -189,6 +188,25 @@ final class IntentRoutingHelper {
             }
         }
         return null;
+    }
+
+    /**
+     * 判断该轮是否需要先关闭播报闸门等待分类器裁决（仅在短句、敷衍、异议/挂断歧义词时等待，
+     * 明确的正向口语答复直接边生成边吐音，削减 500ms+ 死寂等待）。
+     */
+    static boolean shouldGateForClassification(String userText) {
+        if (userText == null) {
+            return true;
+        }
+        String compact = BargeInSpeechTracker.normalizeForBargeIn(userText);
+        if (compact.length() <= 4) {
+            return true;
+        }
+        return compact.contains("不用") || compact.contains("不需") || compact.contains("不考虑")
+                || compact.contains("再见") || compact.contains("拜拜") || compact.contains("别打")
+                || compact.contains("在忙") || compact.contains("开车") || compact.contains("开会")
+                || compact.contains("打错") || compact.contains("人工") || compact.contains("微信")
+                || compact.contains("太贵") || compact.contains("考虑") || compact.contains("不方便");
     }
 
     private static boolean matchesTriggerExamples(String normalizedText, String triggerExamples) {

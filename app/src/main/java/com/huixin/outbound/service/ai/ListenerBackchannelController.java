@@ -20,14 +20,15 @@ import okhttp3.OkHttpClient;
 public final class ListenerBackchannelController {
 
     private static final String TAG = "ListenerClip";
-    private static final long MIN_CUSTOMER_SPEECH_MS = 900L;
-    private static final long MIN_CLIP_INTERVAL_MS = 5000L;
-    private static final long BARGE_IN_ACK_COOLDOWN_MS = 3000L;
-    private static final int MAX_CLIPS_PER_CALL = 20;
-    private static final double BACKCHANNEL_GAIN = 0.50d; // 约 -6dB
-    private static final double BARGE_IN_ACK_GAIN = 0.85d;
-    private static final String[] BACKCHANNEL_PROMPTS = {"嗯。", "对。"};
-    private static final String BARGE_IN_ACK_PROMPT = "哎，您说。";
+    private static final long MIN_CUSTOMER_SPEECH_MS = 2800L;
+    private static final int MIN_PARTIAL_CHARS = 16;
+    private static final long MIN_CLIP_INTERVAL_MS = 10_000L;
+    private static final long BARGE_IN_ACK_COOLDOWN_MS = 5000L;
+    private static final int MAX_CLIPS_PER_CALL = 8;
+    private static final double BACKCHANNEL_GAIN = 0.25d; // 约 -12dB 极轻聆听底音
+    private static final double BARGE_IN_ACK_GAIN = 0.55d;
+    private static final String[] BACKCHANNEL_PROMPTS = {"嗯。"};
+    private static final String BARGE_IN_ACK_PROMPT = "您说。";
 
     private final BailianConfig config;
     private final OkHttpClient httpClient;
@@ -175,7 +176,12 @@ public final class ListenerBackchannelController {
             utteranceStartWallMs = now;
             return;
         }
-        if (text.length() < 6 || CustomerCallProfile.isPickupGreeting(text) || endsWithTerminalPunct(text)) {
+        if (text.length() < MIN_PARTIAL_CHARS
+                || CustomerCallProfile.isPickupGreeting(text)
+                || CustomerCallProfile.isHardRefusalOrGoodbye(text)
+                || CustomerCallProfile.looksLikeMildDecline(text)
+                || containsNonBackchannelCue(text)
+                || endsWithTerminalPunct(text)) {
             return;
         }
         if (now - utteranceStartWallMs < MIN_CUSTOMER_SPEECH_MS) {
@@ -196,9 +202,20 @@ public final class ListenerBackchannelController {
         Logger.i(TAG, "injected listener backchannel #" + totalClipsPlayed);
     }
 
-    /** 在客户真实打断了 AI 发声后，立即注入“哎，您说”短反馈，消除冷场感。 */
+    /** 仅在确认客户不是在问“什么/哪位”或直接告别时，注入极轻的“您说”让位提示。 */
     void onAudibleBargeIn(BailianDuplexVoiceEngine.AudioFlushControl audioControl) {
+        onAudibleBargeIn(audioControl, "");
+    }
+
+    void onAudibleBargeIn(BailianDuplexVoiceEngine.AudioFlushControl audioControl, String partialText) {
         if (stopped || audioControl == null) {
+            return;
+        }
+        String text = partialText == null ? "" : partialText.trim();
+        if (text.length() < 3
+                || CustomerCallProfile.isHardRefusalOrGoodbye(text)
+                || CustomerCallProfile.looksLikeMildDecline(text)
+                || containsNonBackchannelCue(text)) {
             return;
         }
         long now = TurnMetrics.elapsedNowMs();
@@ -235,6 +252,12 @@ public final class ListenerBackchannelController {
 
     private String profileKey() {
         return activeVoice + "|" + activeInstruction;
+    }
+
+    private static boolean containsNonBackchannelCue(String text) {
+        return text.contains("不需要") || text.contains("不用") || text.contains("再见")
+                || text.contains("拜拜") || text.contains("什么") || text.contains("啥")
+                || text.contains("哪位") || text.contains("听不清") || text.contains("再说");
     }
 
     private static boolean endsWithTerminalPunct(String text) {

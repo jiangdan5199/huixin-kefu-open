@@ -268,7 +268,9 @@ public class BailianTtsClient {
             }
         }
         if (needConnect) {
-            TurnMetrics.noteTtsReconnect();
+            if (standbyEnabled) {
+                TurnMetrics.noteTtsReconnect();
+            }
             connect();
             return;
         }
@@ -353,7 +355,9 @@ public class BailianTtsClient {
                 handleSendFailure(promoted, null);
             }
         } else if (needConnect) {
-            TurnMetrics.noteTtsReconnect();
+            if (standbyEnabled) {
+                TurnMetrics.noteTtsReconnect();
+            }
             connect();
         }
     }
@@ -847,7 +851,9 @@ public class BailianTtsClient {
                 handleSendFailure(promoted, null);
             }
         } else if (needConnect) {
-            TurnMetrics.noteTtsReconnect();
+            if (standbyEnabled) {
+                TurnMetrics.noteTtsReconnect();
+            }
             connect();
         }
         return true;
