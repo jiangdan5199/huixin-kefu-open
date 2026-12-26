@@ -206,17 +206,38 @@
         </LinearLayout>
     </com.huixin.outbound.ui.common.BoundedNestedScrollView>
 
-    <TextView
-        android:id="@+id/crmDetailDial"
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="48dp"
+        android:layout_height="wrap_content"
         android:layout_marginStart="@dimen/space_l"
         android:layout_marginTop="@dimen/space_m"
         android:layout_marginEnd="@dimen/space_l"
-        android:background="@drawable/bg_btn_primary"
-        android:gravity="center"
-        android:text="立即拨打此客户"
-        android:textAppearance="@style/TextAppearance.HX.BodyLg"
-        android:textColor="@color/ink_on_brand" />
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/crmDetailEdit"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:layout_marginEnd="@dimen/space_s"
+            android:background="@drawable/bg_btn_neutral"
+            android:gravity="center"
+            android:minWidth="88dp"
+            android:paddingStart="@dimen/space_l"
+            android:paddingEnd="@dimen/space_l"
+            android:text="编辑资料"
+            android:textAppearance="@style/TextAppearance.HX.Label"
+            android:textColor="@color/neutral_action_text" />
+
+        <TextView
+            android:id="@+id/crmDetailDial"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_btn_primary"
+            android:gravity="center"
+            android:text="立即拨打此客户"
+            android:textAppearance="@style/TextAppearance.HX.BodyLg"
+            android:textColor="@color/ink_on_brand" />
+    </LinearLayout>
 
 </LinearLayout>

@@ -27,13 +27,16 @@ public final class CustomerImportSheet {
     private final BottomSheetDialog dialog;
     private final CrmSheetImportBinding binding;
     private final OnImportedListener listener;
+    private boolean lastFromPaste;
 
     private CustomerImportSheet(Context context, Runnable pickCsv, OnImportedListener listener) {
         this.context = context.getApplicationContext();
         this.listener = listener;
-        this.dialog = new HuixinBottomSheetDialog(context, R.style.Theme_HuixinOutbound_BottomSheet);
+        HuixinBottomSheetDialog bottomDialog = new HuixinBottomSheetDialog(context, R.style.Theme_HuixinOutbound_BottomSheet);
+        this.dialog = bottomDialog;
         this.binding = CrmSheetImportBinding.inflate(LayoutInflater.from(context));
         dialog.setContentView(binding.getRoot());
+        bottomDialog.expandOnShow();
         binding.crmImportResult.setText("尚未选择文件");
         binding.crmImportPick.setOnClickListener(v -> {
             if (pickCsv != null) {
@@ -86,6 +89,7 @@ public final class CustomerImportSheet {
     }
 
     private void importRows(CustomerBatchHelper.ParsedCsv parsed) {
+        lastFromPaste = false;
         binding.crmImportResult.setText("解析到 " + parsed.rows.size() + " 位有效客户，正在入库…");
         importRows(parsed.rows);
     }
@@ -99,6 +103,7 @@ public final class CustomerImportSheet {
             binding.crmImportResult.setText("未发现可导入的新手机号");
             return;
         }
+        lastFromPaste = true;
         binding.crmImportResult.setText("解析到 " + rows.size() + " 位有效客户，正在入库…");
         importRows(rows);
     }
@@ -112,6 +117,9 @@ public final class CustomerImportSheet {
                                 ? new CustomerRepository.ImportResult() : result;
                         binding.crmImportResult.setText("成功 " + stats.inserted + " 位 · 重复 "
                                 + stats.skippedDuplicate + " 位 · 无效 " + stats.invalid + " 位");
+                        if (lastFromPaste && stats.inserted > 0 && binding.crmImportPaste != null) {
+                            binding.crmImportPaste.setText("");
+                        }
                         if (listener != null) {
                             listener.onImported(stats);
                         }

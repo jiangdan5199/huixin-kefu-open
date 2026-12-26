@@ -42,11 +42,20 @@ public final class CustomerDetailSheet {
         void onOpenRecord(long recordId);
     }
 
+    public interface OnEditedListener {
+        void onEdited(CustomerEntity customer);
+    }
+
     private CustomerDetailSheet() {
     }
 
     public static void show(Context context, CustomerEntity customer, OnDialListener dialListener,
                             OnOpenRecordListener recordListener) {
+        show(context, customer, dialListener, recordListener, null);
+    }
+
+    public static void show(Context context, CustomerEntity customer, OnDialListener dialListener,
+                            OnOpenRecordListener recordListener, OnEditedListener editedListener) {
         if (context == null || customer == null) {
             return;
         }
@@ -136,6 +145,19 @@ public final class CustomerDetailSheet {
         });
 
         binding.crmDetailClose.setOnClickListener(v -> dialog.dismiss());
+        boolean blocked = com.huixin.outbound.service.call.CustomerDncPolicy.isBlocked(customer);
+        if (blocked) {
+            binding.crmDetailDial.setBackgroundResource(R.drawable.bg_btn_neutral);
+            binding.crmDetailDial.setText("已禁呼（点编辑可恢复）");
+            binding.crmDetailDial.setTextColor(context.getColor(R.color.semantic_danger));
+        }
+        binding.crmDetailEdit.setOnClickListener(v ->
+                CustomerFormSheet.show(context, customer, savedId -> {
+                    dialog.dismiss();
+                    if (editedListener != null) {
+                        editedListener.onEdited(customer);
+                    }
+                }));
         binding.crmDetailDial.setOnClickListener(v -> {
             dialog.dismiss();
             if (dialListener != null) {

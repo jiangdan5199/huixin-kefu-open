@@ -80,8 +80,15 @@ class CrmCustomerAdapter extends RecyclerView.Adapter<CrmCustomerAdapter.Holder>
 
         holder.binding.crmLastCall.setText(customer.lastCallAt > 0
                 ? TimeUtil.formatRelative(customer.lastCallAt) : "未拨打");
-        // 与设计稿一致：号码 · 城市 · 标签 单行展示，预算与备注留在客户档案里
+        // 与设计稿一致：跟进/禁呼徽标 + 号码 · 城市 · 标签 单行展示，预算与备注留在客户档案里
+        bindFollowChip(holder.binding.crmFollowChip, customer);
         holder.binding.crmPhoneLine.setText(metaLine(customer));
+        boolean blocked = com.huixin.outbound.service.call.CustomerDncPolicy.isBlocked(customer);
+        holder.binding.crmDial.setBackgroundResource(
+                blocked ? R.drawable.bg_action_neutral : R.drawable.bg_btn_pill);
+        holder.binding.crmDial.setText(blocked ? "已禁呼" : "拨打");
+        holder.binding.crmDial.setTextColor(holder.itemView.getContext().getColor(
+                blocked ? R.color.semantic_danger : R.color.ink_on_brand));
 
         holder.binding.crmCheck.setVisibility(batchMode ? View.VISIBLE : View.GONE);
         holder.binding.crmCheck.setOnCheckedChangeListener(null);
@@ -125,6 +132,38 @@ class CrmCustomerAdapter extends RecyclerView.Adapter<CrmCustomerAdapter.Holder>
             builder.append(" · ").append(customer.tag.trim());
         }
         return builder.toString();
+    }
+
+    private static void bindFollowChip(android.widget.TextView chip, CustomerEntity customer) {
+        if (customer == null) {
+            chip.setVisibility(View.GONE);
+            return;
+        }
+        boolean blocked = com.huixin.outbound.service.call.CustomerDncPolicy.isBlocked(customer);
+        String status = customer.followStatus == null ? "" : customer.followStatus.trim();
+        if (blocked) {
+            chip.setVisibility(View.VISIBLE);
+            chip.setText(status.isEmpty() ? "禁止外呼" : "禁呼·" + status);
+            chip.setBackgroundResource(R.drawable.bg_chip_danger);
+            chip.setTextColor(chip.getContext().getColor(R.color.semantic_danger));
+            return;
+        }
+        if (status.isEmpty()) {
+            chip.setVisibility(View.GONE);
+            return;
+        }
+        chip.setVisibility(View.VISIBLE);
+        chip.setText(status);
+        if ("待加微信".equals(status) || "已约面谈".equals(status)) {
+            chip.setBackgroundResource(R.drawable.bg_chip_green);
+            chip.setTextColor(chip.getContext().getColor(R.color.semantic_green));
+        } else if ("待核实信息".equals(status) || "待回访".equals(status)) {
+            chip.setBackgroundResource(R.drawable.bg_chip_amber);
+            chip.setTextColor(chip.getContext().getColor(R.color.semantic_amber));
+        } else {
+            chip.setBackgroundResource(R.drawable.bg_chip_neutral);
+            chip.setTextColor(chip.getContext().getColor(R.color.ink_secondary));
+        }
     }
 
     static final class Holder extends RecyclerView.ViewHolder {

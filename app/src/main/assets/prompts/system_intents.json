@@ -37,6 +37,7 @@
     "callbackReasonPrefix": "通话中约定回拨（",
     "callbackReasonSuffix": "）",
     "rejectFollowStatus": "拒绝联系",
-    "wrongNumberFollowStatus": "错号/非本人"
+    "wrongNumberFollowStatus": "错号/非本人",
+    "phoneAssistant": "对方目前是手机电话助手代接，机主正在通过屏幕实时文字决定是否接起。请仅用一句简短大白话（22字以内）说清你是谁以及联系事由（方便机主决定是否接听），严禁发问、严禁追问称呼或继续推销。"
   }
 }

@@ -269,6 +269,41 @@ public class StageIntentOrchestrator {
         mainlineTurn(userText, initExtra, turnId, softDeclinePreset);
     }
 
+    /**
+     * 检测到手机来电助手/电话秘书代接时，仅用一句简短陈述说明身份与来意（供机主看屏幕转写决定是否接起），
+     * 不推进业务阶段、不向助手发问、不触发推销或软拒绝挽留。
+     */
+    public void onPhoneAssistantDetected(String assistantText) {
+        if (stopped || assistantText == null || assistantText.trim().isEmpty()) {
+            return;
+        }
+        String text = assistantText.trim();
+        final long turnId;
+        synchronized (turnLock) {
+            history.add(BailianLlmClient.Message.user("（电话助手代接）" + text));
+            trimHistoryLocked();
+            turnId = ++turnSeq;
+            turnAdvanceHint = false;
+            turnStageAdvanced = false;
+            turnMainlineCompleted = false;
+            turnSuppressAdvance = true;
+            turnAutoClosingArmed = false;
+            turnClassified = true;
+            activeRoundTurnId = turnId;
+            activeRoundHistoryIdx = -1;
+            activeRoundAutoAdvanced = false;
+            activeRoundPostOpeningPreset = false;
+            activeRoundRetentionPreset = false;
+            preRoundLastAiSentence = lastAiSentence;
+        }
+        engine.setSpeechGate(true);
+        mainHandler.removeCallbacks(gateOpenRunnable);
+        String instruction = aiConfig.instruction("phoneAssistant",
+                "对方目前是手机电话助手代接，机主正看着屏幕实时转写。请仅用一句简短陈述（22字以内）说清我是谁以及联系事由（方便机主决定是否接起），严禁发问、严禁追问称呼或继续推销。");
+        notifyBanner("电话助手代接 · 说明来意等待机主");
+        runRagReply(text, instruction, false, false, false, turnId);
+    }
+
     private void scheduleGateOpen() {
         mainHandler.removeCallbacks(gateOpenRunnable);
         mainHandler.postDelayed(gateOpenRunnable, GATE_OPEN_TIMEOUT_MS);

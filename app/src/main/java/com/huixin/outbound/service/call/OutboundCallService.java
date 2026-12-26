@@ -674,6 +674,11 @@ public class OutboundCallService extends Service {
     private void postAnalyze() {
         TaskQueueItemEntity item = currentItem;
         currentItem = null;
+        if (item != null && CallSessionManager.get().wasLastCallInvalidNumber()) {
+            TaskQueueOutcomeHelper.skipItem(
+                    this, currentTask, item, "运营商提示空号或停机", this::finishPostAnalyze);
+            return;
+        }
         boolean connected = CallSessionManager.get().wasLastCallConnected();
         TaskQueueOutcomeHelper.settleAttempt(
                 this, currentTask, item, connected, prefs.getMaxRetry(), this::finishPostAnalyze);

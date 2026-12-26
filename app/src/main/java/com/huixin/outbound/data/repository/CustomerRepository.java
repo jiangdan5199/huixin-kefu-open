@@ -324,6 +324,10 @@ public final class CustomerRepository {
                     entity.phone = phone;
                     entity.intentGrade = safe(item.intentGrade);
                     entity.followStatus = safe(item.followStatus);
+                    if (com.huixin.outbound.service.call.CustomerDncPolicy.isDncStatus(entity.followStatus)) {
+                        entity.doNotCall = true;
+                        entity.dncReason = entity.followStatus.trim();
+                    }
                     entity.tag = safe(item.tag);
                     entity.customVarsJson = item.customVarsJson == null || item.customVarsJson.isEmpty()
                             ? "{}" : item.customVarsJson;

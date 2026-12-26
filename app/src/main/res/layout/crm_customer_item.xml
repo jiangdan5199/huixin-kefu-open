@@ -64,16 +64,37 @@
                 android:textColor="@color/ink_muted" />
         </LinearLayout>
 
-        <TextView
-            android:id="@+id/crmPhoneLine"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:ellipsize="end"
-            android:fontFeatureSettings="tnum"
-            android:maxLines="1"
-            android:textAppearance="@style/TextAppearance.HX.Body"
-            android:textColor="@color/ink_secondary" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/crmFollowChip"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:maxLines="1"
+                android:paddingStart="6dp"
+                android:paddingTop="1dp"
+                android:paddingEnd="6dp"
+                android:paddingBottom="1dp"
+                android:textAppearance="@style/TextAppearance.HX.Caption"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/crmPhoneLine"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFeatureSettings="tnum"
+                android:maxLines="1"
+                android:textAppearance="@style/TextAppearance.HX.Body"
+                android:textColor="@color/ink_secondary" />
+        </LinearLayout>
 
         <View
             android:layout_width="match_parent"

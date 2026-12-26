@@ -47,7 +47,13 @@ public final class CustomerDetailSheet {
         binding.csdPhone.setText(PhoneUtil.mask(customer.phone));
         String status = TextUtils.isEmpty(customer.followStatus) ? "未跟进" : customer.followStatus;
         String tag = TextUtils.isEmpty(customer.tag) ? "" : " · " + customer.tag;
-        binding.csdStatus.setText("跟进状态：" + status + tag);
+        boolean blocked = com.huixin.outbound.service.call.CustomerDncPolicy.isBlocked(customer);
+        binding.csdStatus.setText((blocked ? "外呼状态：禁止外呼 · " : "跟进状态：") + status + tag);
+        if (blocked) {
+            binding.csdDial.setBackgroundResource(R.drawable.bg_btn_neutral);
+            binding.csdDial.setText("已禁止外呼");
+            binding.csdDial.setTextColor(context.getColor(R.color.semantic_danger));
+        }
 
         Map<String, String> vars = CallJsonParser.parseSlots(customer.customVarsJson);
         binding.csdVars.removeAllViews();

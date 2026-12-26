@@ -31,16 +31,20 @@ public interface CustomerDao {
     List<CustomerEntity> loadByIds(List<Long> ids);
 
     /**
-     * 分页查询：关键词匹配姓名/手机号/标签，意向等级可空。
+     * 分页查询：关键词匹配姓名/手机号/标签/跟进状态/自定义变量，意向等级可空。
      */
     @Query("SELECT * FROM customers WHERE "
-            + "(:keyword = '' OR name LIKE '%' || :keyword || '%' OR phone LIKE '%' || :keyword || '%' OR tag LIKE '%' || :keyword || '%') "
+            + "(:keyword = '' OR name LIKE '%' || :keyword || '%' OR phone LIKE '%' || :keyword || '%' "
+            + "OR tag LIKE '%' || :keyword || '%' OR followStatus LIKE '%' || :keyword || '%' "
+            + "OR customVarsJson LIKE '%' || :keyword || '%') "
             + "AND (:grade = '' OR intentGrade = :grade) "
             + "ORDER BY createdAt DESC LIMIT :limit OFFSET :offset")
     List<CustomerEntity> loadPage(String keyword, String grade, int limit, int offset);
 
     @Query("SELECT COUNT(*) FROM customers WHERE "
-            + "(:keyword = '' OR name LIKE '%' || :keyword || '%' OR phone LIKE '%' || :keyword || '%' OR tag LIKE '%' || :keyword || '%') "
+            + "(:keyword = '' OR name LIKE '%' || :keyword || '%' OR phone LIKE '%' || :keyword || '%' "
+            + "OR tag LIKE '%' || :keyword || '%' OR followStatus LIKE '%' || :keyword || '%' "
+            + "OR customVarsJson LIKE '%' || :keyword || '%') "
             + "AND (:grade = '' OR intentGrade = :grade)")
     int countPage(String keyword, String grade);
 

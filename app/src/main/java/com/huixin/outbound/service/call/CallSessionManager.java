@@ -80,7 +80,13 @@ public class CallSessionManager {
     /** 本通拨号起始时间；接通或结束后清零，供拨号看门狗使用。 */
     private volatile long dialStartedAtMs;
     private volatile boolean lastCallConnected;
+    private volatile boolean lastCallInvalidNumber;
     private volatile int lastCallDurationSec;
+    private volatile String nonHumanMissReason = "";
+    private volatile boolean nonHumanInvalidNumber;
+    private volatile boolean nonHumanAbortArmed;
+    private volatile boolean phoneAssistantActive;
+    private volatile int realHumanTurnCount;
     private volatile long lastCustomerSpeechAtMs;
     /** 本通电话已做的静默探测次数（客户一开口即归零）。 */
     private volatile int silenceProbeCount;
@@ -227,6 +233,24 @@ public class CallSessionManager {
                 silenceFinalHangupArmed = false;
                 silenceForceEndDeadlineMs = now + 5000L;
                 CallController.get().hangup(appContext);
+            }
+            return;
+        }
+        if (phoneAssistantActive) {
+            int assistantTimeoutSec = Math.max(4, Math.min(8, prefs.getSilenceCheckSec() > 0 ? prefs.getSilenceCheckSec() : 6));
+            BailianDuplexVoiceEngine eng = voiceEngine;
+            if (eng != null) {
+                eng.recoverStalledSynthesisIfNeeded();
+            }
+            if (eng != null && (eng.isSpeaking() || eng.hasPendingTurn())) {
+                lastCustomerSpeechAtMs = now;
+                return;
+            }
+            if (now - lastCustomerSpeechAtMs >= assistantTimeoutSec * 1000L) {
+                Logger.i(TAG, "phone assistant timeout without human pickup, end call as missed");
+                abortNonHumanCall(new com.huixin.outbound.service.ai.CallAnsweringDetector.Detection(
+                        com.huixin.outbound.service.ai.CallAnsweringDetector.Kind.PHONE_ASSISTANT_END,
+                        "电话助手代接，超时未转本人"), false);
             }
             return;
         }
@@ -491,6 +515,13 @@ public class CallSessionManager {
             deferredMidSpeechAnswer = "";
             connectedAtMs = 0L;
             dialStartedAtMs = System.currentTimeMillis();
+            lastCallConnected = false;
+            lastCallInvalidNumber = false;
+            nonHumanMissReason = "";
+            nonHumanInvalidNumber = false;
+            nonHumanAbortArmed = false;
+            phoneAssistantActive = false;
+            realHumanTurnCount = 0;
             lastCustomerSpeechAtMs = System.currentTimeMillis();
             lastSilenceCheckAtMs = 0L;
             silenceProbeCount = 0;
@@ -543,6 +574,11 @@ public class CallSessionManager {
             long now = System.currentTimeMillis();
             connectedAtMs = now;
             dialStartedAtMs = 0L;
+            nonHumanMissReason = "";
+            nonHumanInvalidNumber = false;
+            nonHumanAbortArmed = false;
+            phoneAssistantActive = false;
+            realHumanTurnCount = 0;
             lastCustomerSpeechAtMs = now;
             lastSilenceCheckAtMs = now;
             silenceProbeCount = 0;
@@ -607,8 +643,15 @@ public class CallSessionManager {
         long endedAt = System.currentTimeMillis();
         int durationSec = connectedAtMs > 0L ? (int) ((endedAt - connectedAtMs) / 1000L) : 0;
         String recordingPath = recordingFile == null ? "" : recordingFile.getAbsolutePath();
-        lastCallConnected = connectedAtMs > 0L;
-        lastCallDurationSec = durationSec;
+        boolean physicallyConnected = connectedAtMs > 0L;
+        boolean wasNonHuman = nonHumanAbortArmed || phoneAssistantActive;
+        boolean effectiveConnected = physicallyConnected && !wasNonHuman;
+        boolean invalidNumberDetected = nonHumanInvalidNumber;
+        String effectiveMissReason = (!effectiveConnected && !nonHumanMissReason.isEmpty())
+                ? nonHumanMissReason : missReason;
+        lastCallConnected = effectiveConnected;
+        lastCallInvalidNumber = invalidNumberDetected;
+        lastCallDurationSec = effectiveConnected ? durationSec : 0;
 
         List<TranscriptLine> lines = CallSession.get().transcript();
         CallSession.Snapshot snapshot = CallSession.get().current();
@@ -623,23 +666,28 @@ public class CallSessionManager {
         }
         activeRecordId = 0L;
         activeAttemptId = 0L;
-        boolean wasConnected = connectedAtMs > 0L;
         final BailianDuplexVoiceEngine engineForAnalysis = voiceEngine;
         long[] usageStats = engineForAnalysis != null
                 ? engineForAnalysis.getUsageStats() : new long[]{0L, 0L, 0L};
         int estimatedCostMilliYuan = CallCostEstimator.estimateMilliYuan(
-                wasConnected ? durationSec : 0, usageStats[0], usageStats[1], usageStats[2]);
+                physicallyConnected ? durationSec : 0, usageStats[0], usageStats[1], usageStats[2]);
         int recordedBargeIns = bargeInCount;
         int recordedSilenceProbes = totalSilenceProbes;
         int recordedSilenceRecoveries = silenceRecoveredCount;
         int recordedCustomerTurns = customerTurnCount;
         StageIntentOrchestrator orchestratorBeforeStop = orchestrator;
-        String pendingTodoNote = orchestratorBeforeStop != null
+        String pendingTodoNote = effectiveConnected && orchestratorBeforeStop != null
                 ? orchestratorBeforeStop.buildPendingTodoNote() : "";
 
         stopAudioAndEngine();
+        if (invalidNumberDetected && customerId > 0L) {
+            com.huixin.outbound.data.repository.CustomerRepository.get(appContext).updateIntentGradeAndDnc(
+                    customerId, "D", CustomerDncPolicy.STATUS_INVALID_NUMBER,
+                    true, effectiveMissReason, null);
+        }
         CallPostProcessor.finishCall(appContext, prefs, engineForAnalysis, recordId, attemptId,
-                customerId, customerName, phone, wasConnected, durationSec, recordingPath, missReason, lines,
+                customerId, customerName, phone, effectiveConnected,
+                physicallyConnected ? durationSec : 0, recordingPath, effectiveMissReason, lines,
                 recordedBargeIns, recordedSilenceProbes, recordedSilenceRecoveries,
                 recordedCustomerTurns, estimatedCostMilliYuan, pendingTodoNote);
         CallSession.get().end();
@@ -690,7 +738,31 @@ public class CallSessionManager {
 
         @Override
         public void onAsrPartial(String text) {
-            if (!callActive) return;
+            if (!callActive || nonHumanAbortArmed) return;
+            if (!CallSession.get().current().humanTakeover) {
+                long elapsed = connectedAtMs > 0L ? Math.max(0L, System.currentTimeMillis() - connectedAtMs) : 0L;
+                if (phoneAssistantActive) {
+                    com.huixin.outbound.service.ai.CallAnsweringDetector.Detection follow =
+                            com.huixin.outbound.service.ai.CallAnsweringDetector.detectFollowUpInAssistantMode(text);
+                    if (follow.isCarrierOrVoicemail()) {
+                        abortNonHumanCall(follow, false);
+                        return;
+                    }
+                } else {
+                    com.huixin.outbound.service.ai.CallAnsweringDetector.Detection early =
+                            com.huixin.outbound.service.ai.CallAnsweringDetector.detectInitial(
+                                    text, realHumanTurnCount, elapsed, false);
+                    if (early.isCarrierOrVoicemail()) {
+                        abortNonHumanCall(early, false);
+                        return;
+                    }
+                    if (openingCoordinator.isPending()
+                            && com.huixin.outbound.service.ai.CallAnsweringDetector.looksLikeAssistantPartial(
+                                    text, realHumanTurnCount, elapsed)) {
+                        openingCoordinator.reset();
+                    }
+                }
+            }
             if (openingCoordinator.onPartial(text)) {
                 Logger.i(TAG, "greet deadline reached while customer speaking, yield opening");
             }
@@ -702,7 +774,9 @@ public class CallSessionManager {
             }
             CallSession.get().updateSpeaking(false, true);
             BailianDuplexVoiceEngine eng = voiceEngine;
-            if (eng != null) eng.maybePlayListenerBackchannel(text, openingCoordinator.isPending());
+            if (eng != null && !phoneAssistantActive) {
+                eng.maybePlayListenerBackchannel(text, openingCoordinator.isPending());
+            }
         }
 
         @Override
@@ -721,7 +795,7 @@ public class CallSessionManager {
 
         @Override
         public void onAsrFinal(String text, long beginMs, long endMs) {
-            if (!callActive) return;
+            if (!callActive || nonHumanAbortArmed) return;
             deferredMidSpeechAnswer = "";
             lastCustomerSpeechAtMs = System.currentTimeMillis();
             silenceProbeCount = 0;
@@ -736,6 +810,54 @@ public class CallSessionManager {
             CallSession.get().updateSpeaking(false, false);
             CallSession.get().appendTranscript(new TranscriptLine(
                     TranscriptLine.ROLE_CUSTOMER, text, relativeMs(beginMs), resolveMarker(text)));
+
+            if (!CallSession.get().current().humanTakeover) {
+                long elapsed = connectedAtMs > 0L ? Math.max(0L, System.currentTimeMillis() - connectedAtMs) : 0L;
+                if (phoneAssistantActive) {
+                    com.huixin.outbound.service.ai.CallAnsweringDetector.Detection follow =
+                            com.huixin.outbound.service.ai.CallAnsweringDetector.detectFollowUpInAssistantMode(text);
+                    if (follow.kind != com.huixin.outbound.service.ai.CallAnsweringDetector.Kind.HUMAN) {
+                        boolean briefGoodbye = follow.kind
+                                == com.huixin.outbound.service.ai.CallAnsweringDetector.Kind.PHONE_ASSISTANT_END
+                                && !follow.reason.contains("拒接");
+                        abortNonHumanCall(follow, briefGoodbye);
+                        return;
+                    }
+                    phoneAssistantActive = false;
+                    nonHumanMissReason = "";
+                    realHumanTurnCount++;
+                    CallSession.get().updateIntentBanner("");
+                    CallSession.get().appendTranscript(new TranscriptLine(
+                            TranscriptLine.ROLE_SYSTEM, "机主已接入通话，恢复正常对话",
+                            relativeMs(0L), TranscriptLine.MARKER_NONE));
+                } else {
+                    com.huixin.outbound.service.ai.CallAnsweringDetector.Detection det =
+                            com.huixin.outbound.service.ai.CallAnsweringDetector.detectInitial(
+                                    text, realHumanTurnCount, elapsed, true);
+                    if (det.kind == com.huixin.outbound.service.ai.CallAnsweringDetector.Kind.PHONE_ASSISTANT_PICKUP) {
+                        openingCoordinator.reset();
+                        phoneAssistantActive = true;
+                        nonHumanMissReason = det.reason;
+                        CallSession.get().updateIntentBanner("电话助手代接 · 说明来意等待机主");
+                        CallSession.get().appendTranscript(new TranscriptLine(
+                                TranscriptLine.ROLE_SYSTEM, "识别为电话助手代接，仅说明来意等待机主接入",
+                                relativeMs(0L), TranscriptLine.MARKER_NONE));
+                        StageIntentOrchestrator current = orchestrator;
+                        if (current != null) current.onPhoneAssistantDetected(text);
+                        return;
+                    }
+                    if (det.isNonHumanTermination()) {
+                        abortNonHumanCall(det, false);
+                        return;
+                    }
+                    if (!CustomerCallProfile.isPickupGreeting(text)
+                            && !CustomerCallProfile.isPureMinimalFiller(text)
+                            && text != null && text.trim().length() >= 2) {
+                        realHumanTurnCount++;
+                    }
+                }
+            }
+
             boolean speakingNow = voiceEngine != null && voiceEngine.isSpeaking();
             if (openingCoordinator.consumeFinalIfHandled(text, speakingNow)) {
                 return;
@@ -947,9 +1069,50 @@ public class CallSessionManager {
         return callActive;
     }
 
+    private void abortNonHumanCall(com.huixin.outbound.service.ai.CallAnsweringDetector.Detection det,
+                                   boolean speakBriefGoodbye) {
+        synchronized (lock) {
+            if (!callActive || nonHumanAbortArmed || det == null) {
+                return;
+            }
+            nonHumanAbortArmed = true;
+            nonHumanMissReason = det.reason;
+            nonHumanInvalidNumber = det.kind
+                    == com.huixin.outbound.service.ai.CallAnsweringDetector.Kind.CARRIER_INVALID_NUMBER;
+            phoneAssistantActive = false;
+        }
+        openingCoordinator.reset();
+        deferredMidSpeechAnswer = "";
+        silenceFinalHangupArmed = false;
+        Logger.i(TAG, "abort non-human call kind=" + det.kind + " reason=" + det.reason);
+        BailianDuplexVoiceEngine eng = voiceEngine;
+        if (eng != null) {
+            eng.cancelAndFlushReply();
+        }
+        CallSession.get().updateIntentBanner(det.reason);
+        CallSession.get().appendTranscript(new TranscriptLine(
+                TranscriptLine.ROLE_SYSTEM, "识别为「" + det.reason + "」，按未接通结算并自动挂断",
+                relativeMs(0L), TranscriptLine.MARKER_NONE));
+
+        mainHandler.removeCallbacks(hangupRunnable);
+        if (speakBriefGoodbye && eng != null) {
+            eng.speakFixed("好，麻烦您转告一声，谢谢！");
+            mainHandler.postDelayed(hangupRunnable, 1800L);
+            silenceForceEndDeadlineMs = System.currentTimeMillis() + 3500L;
+        } else {
+            mainHandler.post(hangupRunnable);
+            silenceForceEndDeadlineMs = System.currentTimeMillis() + 2000L;
+        }
+    }
+
     /** 上一通通话是否真正接通（供批量调度判定接通/未接）。 */
     public boolean wasLastCallConnected() {
         return lastCallConnected;
+    }
+
+    /** 上一通是否被识别为空号/停机等永久无效号码。 */
+    public boolean wasLastCallInvalidNumber() {
+        return lastCallInvalidNumber;
     }
 
     /** 上一通通话的接通时长（秒）。 */

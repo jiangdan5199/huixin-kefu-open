@@ -102,7 +102,8 @@ public class CrmFragment extends BaseFragment {
                             if (nav() != null) {
                                 nav().openCallDetail(recordId);
                             }
-                        });
+                        },
+                        edited -> reload());
             }
 
             @Override
@@ -317,6 +318,9 @@ public class CrmFragment extends BaseFragment {
         setVisible(binding.crmEmpty, empty);
         // 空态下隐藏分页条，避免占位留白
         setVisible(binding.crmPager, !empty);
+        if (empty && batchMode) {
+            setBatchMode(false);
+        }
         if (empty) {
             boolean filtering = !keyword.trim().isEmpty() || !gradeCode.isEmpty() || !followStatus.isEmpty();
             binding.crmEmpty.bind(R.drawable.ic_users,
@@ -401,6 +405,7 @@ public class CrmFragment extends BaseFragment {
             binding.crmFollowFilter.setImageTintList(android.content.res.ColorStateList.valueOf(
                     requireContext().getColor(followStatus.isEmpty()
                             ? R.color.ink_secondary : R.color.brand_primary)));
+            updateBanner();
             page = 1;
             reload();
         });
@@ -464,6 +469,7 @@ public class CrmFragment extends BaseFragment {
                             public void onSuccess(Boolean result) {
                                 selectedIds.clear();
                                 adapter.setSelectedIds(selectedIds);
+                                setBatchMode(false);
                                 toast("已批量删除 " + count + " 位客户");
                                 reload();
                             }
@@ -510,15 +516,36 @@ public class CrmFragment extends BaseFragment {
 
     private void enqueueToTask(long taskId, String taskName) {
         Context context = requireContext();
-        List<Long> ids = new ArrayList<>(selectedIds);
-        TaskRepository.get(context).enqueueCustomers(taskId, ids, new RepositoryCallback<Integer>() {
+        java.util.Map<Long, CustomerEntity> byId = new java.util.HashMap<>();
+        for (CustomerEntity c : allCustomers) {
+            byId.put(c.id, c);
+        }
+        List<Long> allowedIds = new ArrayList<>();
+        int skippedDnc = 0;
+        for (Long id : selectedIds) {
+            CustomerEntity customer = byId.get(id);
+            if (customer != null && com.huixin.outbound.service.call.CustomerDncPolicy.isBlocked(customer)) {
+                skippedDnc++;
+            } else {
+                allowedIds.add(id);
+            }
+        }
+        if (allowedIds.isEmpty()) {
+            toast("所选客户均为禁止外呼状态，已拦截入队");
+            setBatchMode(false);
+            return;
+        }
+        final int skippedCount = skippedDnc;
+        TaskRepository.get(context).enqueueCustomers(taskId, allowedIds, new RepositoryCallback<Integer>() {
             @Override
             public void onSuccess(Integer added) {
                 int count = added == null ? 0 : added;
-                toast("已加入任务「" + taskName + "」" + count + " 位客户");
-                selectedIds.clear();
-                adapter.setSelectedIds(selectedIds);
-                refreshBatchBar();
+                String msg = "已加入任务「" + taskName + "」" + count + " 位客户";
+                if (skippedCount > 0) {
+                    msg += "（自动跳过 " + skippedCount + " 位禁呼）";
+                }
+                toast(msg);
+                setBatchMode(false);
             }
 
             @Override
@@ -623,7 +650,8 @@ public class CrmFragment extends BaseFragment {
                 highIntent++;
             }
         }
-        binding.crmBannerTitle.setText("共 " + allCustomers.size() + " 位客户 · 高意向 " + highIntent + " 位");
+        String suffix = followStatus.isEmpty() ? "" : " · 跟进：" + followStatus;
+        binding.crmBannerTitle.setText("共 " + allCustomers.size() + " 位客户 · 高意向 " + highIntent + " 位" + suffix);
     }
 
     private int dp(int value) {
