@@ -18,7 +18,7 @@ public final class CallbackTimeParser {
             "(半|\\d{1,3}|[一二两三四五六七八九十]+)\\s*(个?小时|分钟|分)[之以]?后");
     private static final Pattern DAY_OFFSET = Pattern.compile("(今天|明天|后天|大后天)");
     private static final Pattern PERIOD = Pattern.compile("(上午|早上|凌晨|中午|下午|傍晚|晚上|夜里)");
-    private static final Pattern WEEKDAY = Pattern.compile("(?:下|本|这)?(?:周[一二三四五六日天]|星期[一二三四五六日天])");
+    private static final Pattern WEEKDAY = Pattern.compile("(下下|下|本|这)?(?:周|星期)([一二三四五六日天])");
 
     private CallbackTimeParser() {
     }
@@ -54,9 +54,12 @@ public final class CallbackTimeParser {
         calendar.setTimeInMillis(nowMs);
 
         int dayOffset = 0;
+        boolean hasExplicitDay = false;
+        boolean hasExplicitWeekday = false;
         if (text != null) {
             Matcher dayMatcher = DAY_OFFSET.matcher(text);
             if (dayMatcher.find()) {
+                hasExplicitDay = true;
                 switch (dayMatcher.group(1)) {
                     case "明天":
                         dayOffset = 1;
@@ -70,6 +73,13 @@ public final class CallbackTimeParser {
                     default:
                         dayOffset = 0;
                         break;
+                }
+            } else {
+                Matcher weekMatcher = WEEKDAY.matcher(text);
+                if (weekMatcher.find()) {
+                    hasExplicitDay = true;
+                    hasExplicitWeekday = true;
+                    dayOffset = computeWeekdayOffset(calendar, weekMatcher.group(1), weekMatcher.group(2));
                 }
             }
         }
@@ -119,6 +129,8 @@ public final class CallbackTimeParser {
         if (hour < 0) {
             if (period >= 0) {
                 hour = period == 0 ? 10 : (period == 12 ? 14 : 19);
+            } else if (hasExplicitDay) {
+                hour = 10;
             } else {
                 // 无法解析：默认 2 小时后
                 return nowMs + 2 * 60 * 60 * 1000L;
@@ -142,9 +154,45 @@ public final class CallbackTimeParser {
 
         long result = calendar.getTimeInMillis();
         if (result <= nowMs) {
-            result += 24 * 60 * 60 * 1000L;
+            result += (hasExplicitWeekday ? 7L : 1L) * 24L * 60L * 60L * 1000L;
         }
         return result;
+    }
+
+    static int computeWeekdayOffset(Calendar base, String prefix, String dayChar) {
+        int targetIso = weekdayToIso(dayChar);
+        if (targetIso <= 0 || base == null) {
+            return 0;
+        }
+        int todayIso = ((base.get(Calendar.DAY_OF_WEEK) + 5) % 7) + 1;
+        int diff = targetIso - todayIso;
+        if ("下下".equals(prefix)) {
+            return diff + 14;
+        }
+        if ("下".equals(prefix)) {
+            return diff + 7;
+        }
+        if (diff < 0) {
+            diff += 7;
+        }
+        return diff;
+    }
+
+    private static int weekdayToIso(String dayChar) {
+        if (dayChar == null) {
+            return -1;
+        }
+        switch (dayChar) {
+            case "一": return 1;
+            case "二": return 2;
+            case "三": return 3;
+            case "四": return 4;
+            case "五": return 5;
+            case "六": return 6;
+            case "日":
+            case "天": return 7;
+            default: return -1;
+        }
     }
 
     /** 用于展示的兜底文案。 */

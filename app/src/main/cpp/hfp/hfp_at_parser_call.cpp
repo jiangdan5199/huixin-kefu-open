@@ -62,6 +62,16 @@ void HfpStackEngine::handleCallIndicators(
         return normalized;
     };
 
+    auto maskNumberForLog = [](const std::string& num) -> std::string {
+        if (num.size() >= 11) {
+            return num.substr(0, 3) + "****" + num.substr(num.size() - 4);
+        }
+        if (num.size() >= 7) {
+            return num.substr(0, 2) + "****" + num.substr(num.size() - 2);
+        }
+        return num;
+    };
+
     auto emitCallPartyNumber = [&](const std::string& raw, const std::string& prefix, const std::string& source) {
         const std::string normalized = normalizeCallerNumber(raw);
         if (normalized.empty()) {
@@ -71,7 +81,7 @@ void HfpStackEngine::handleCallIndicators(
         emitStatus(
             out,
             STAGE_READY,
-            prefix + normalized + " source=" + source
+            prefix + maskNumberForLog(normalized) + " source=" + source
         );
     };
 
@@ -121,52 +131,52 @@ void HfpStackEngine::handleCallIndicators(
     }
 
     auto parseCiev = [&](size_t& parsePos, int& indicator, int& value) -> bool {
-        const size_t tagPos = text.find("+CIEV", parsePos);
+        const size_t tagPos = upperText.find("+CIEV", parsePos);
         if (tagPos == std::string::npos) {
             return false;
         }
 
-        size_t pos = text.find(':', tagPos);
+        size_t pos = upperText.find(':', tagPos);
         if (pos == std::string::npos) {
             parsePos = tagPos + 5;
             return false;
         }
         pos++;
 
-        while (pos < text.size() && std::isspace(static_cast<unsigned char>(text[pos]))) {
+        while (pos < upperText.size() && std::isspace(static_cast<unsigned char>(upperText[pos]))) {
             pos++;
         }
-        if (pos >= text.size() || !std::isdigit(static_cast<unsigned char>(text[pos]))) {
+        if (pos >= upperText.size() || !std::isdigit(static_cast<unsigned char>(upperText[pos]))) {
             parsePos = pos;
             return false;
         }
 
         int idx = 0;
-        while (pos < text.size() && std::isdigit(static_cast<unsigned char>(text[pos]))) {
-            idx = idx * 10 + (text[pos] - '0');
+        while (pos < upperText.size() && std::isdigit(static_cast<unsigned char>(upperText[pos]))) {
+            idx = idx * 10 + (upperText[pos] - '0');
             pos++;
         }
 
-        while (pos < text.size() && std::isspace(static_cast<unsigned char>(text[pos]))) {
+        while (pos < upperText.size() && std::isspace(static_cast<unsigned char>(upperText[pos]))) {
             pos++;
         }
-        if (pos >= text.size() || text[pos] != ',') {
+        if (pos >= upperText.size() || upperText[pos] != ',') {
             parsePos = pos;
             return false;
         }
         pos++;
 
-        while (pos < text.size() && std::isspace(static_cast<unsigned char>(text[pos]))) {
+        while (pos < upperText.size() && std::isspace(static_cast<unsigned char>(upperText[pos]))) {
             pos++;
         }
-        if (pos >= text.size() || !std::isdigit(static_cast<unsigned char>(text[pos]))) {
+        if (pos >= upperText.size() || !std::isdigit(static_cast<unsigned char>(upperText[pos]))) {
             parsePos = pos;
             return false;
         }
 
         int val = 0;
-        while (pos < text.size() && std::isdigit(static_cast<unsigned char>(text[pos]))) {
-            val = val * 10 + (text[pos] - '0');
+        while (pos < upperText.size() && std::isdigit(static_cast<unsigned char>(upperText[pos]))) {
+            val = val * 10 + (upperText[pos] - '0');
             pos++;
         }
 
@@ -177,11 +187,11 @@ void HfpStackEngine::handleCallIndicators(
     };
 
     size_t parsePos = 0;
-    while (parsePos < text.size()) {
+    while (parsePos < upperText.size()) {
         int indicator = 0;
         int value = 0;
         if (!parseCiev(parsePos, indicator, value)) {
-            size_t next = text.find("+CIEV", parsePos);
+            size_t next = upperText.find("+CIEV", parsePos);
             if (next == std::string::npos) {
                 break;
             }
@@ -193,6 +203,10 @@ void HfpStackEngine::handleCallIndicators(
         if (indicator == callIndicatorIndex_) {
             callIndicatorValue_ = value;
             callActive_ = value > 0;
+            if (callActive_) {
+                scoReason19VerifyPending_ = false;
+                scoReason19ClccSent_ = false;
+            }
         } else if (indicator == callSetupIndicatorIndex_) {
             if (value == 1 && localOutgoingPending_ && !context.sawRing && !context.sawClip) {
                 callSetupIndicatorValue_ = 3;
@@ -227,15 +241,16 @@ void HfpStackEngine::handleCallIndicators(
 
     bool clccSeen = false;
     bool clccHasActive = false;
+    bool clccHasHeld = false;
     int clccSetupValue = 0;
     size_t clccScanPos = 0;
-    while (clccScanPos < text.size()) {
-        const size_t tagPos = text.find("+CLCC", clccScanPos);
+    while (clccScanPos < upperText.size()) {
+        const size_t tagPos = upperText.find("+CLCC", clccScanPos);
         if (tagPos == std::string::npos) {
             break;
         }
 
-        const size_t colonPos = text.find(':', tagPos);
+        const size_t colonPos = upperText.find(':', tagPos);
         if (colonPos == std::string::npos) {
             clccScanPos = tagPos + 5;
             continue;
@@ -281,8 +296,11 @@ void HfpStackEngine::handleCallIndicators(
                 }
             }
 
-            if (status == 0 || status == 1) {
+            // 3GPP TS 27.007: status=0 Active, status=1 Held（保持通话不可误算成已接通）
+            if (status == 0) {
                 clccHasActive = true;
+            } else if (status == 1) {
+                clccHasHeld = true;
             } else if (status == 2) {
                 clccSetupValue = std::max(clccSetupValue, 2);
             } else if (status == 3) {
@@ -302,16 +320,23 @@ void HfpStackEngine::handleCallIndicators(
             callSetupActive_ = false;
             callIndicatorValue_ = 1;
             callSetupIndicatorValue_ = 0;
+            if (scoReason19VerifyPending_) {
+                scoReason19VerifyPending_ = false;
+                scoReason19ClccSent_ = false;
+                emitStatus(out, STAGE_READY, "HFP call event sco_audio_preempted");
+            }
         } else if (clccSetupValue > 0) {
             callActive_ = false;
             callSetupActive_ = true;
             callIndicatorValue_ = 0;
             callSetupIndicatorValue_ = clccSetupValue;
-        } else {
+        } else if (!clccHasHeld) {
             callActive_ = false;
             callSetupActive_ = false;
             callIndicatorValue_ = 0;
             callSetupIndicatorValue_ = 0;
+            scoReason19VerifyPending_ = false;
+            scoReason19ClccSent_ = false;
         }
 
         emitStatus(
@@ -324,6 +349,7 @@ void HfpStackEngine::handleCallIndicators(
         // Keep media path stable when AG CLCC is stale but SCO voice already confirmed connected.
         if (
             !clccHasActive &&
+            !clccHasHeld &&
             clccSetupValue > 0 &&
             scoActive_ &&
             callEverConnected_ &&
@@ -337,6 +363,19 @@ void HfpStackEngine::handleCallIndicators(
             callSetupIndicatorValue_ = 0;
             emitStatus(out, STAGE_READY, "HFP call state latch active by SCO");
         }
+    } else if (
+        scoReason19VerifyPending_ &&
+        scoReason19ClccSent_ &&
+        upperText.find("OK") != std::string::npos
+    ) {
+        // AT+CLCC 返回空列表（OK 且无 +CLCC 项）→ 远端确实已挂断
+        context.observedCallSignal = true;
+        callActive_ = false;
+        callSetupActive_ = false;
+        callIndicatorValue_ = 0;
+        callSetupIndicatorValue_ = 0;
+        scoReason19VerifyPending_ = false;
+        scoReason19ClccSent_ = false;
     }
 }
 

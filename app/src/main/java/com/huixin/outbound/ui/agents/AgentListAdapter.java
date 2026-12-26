@@ -88,6 +88,7 @@ class AgentListAdapter extends RecyclerView.Adapter<AgentListAdapter.Holder> {
 
         holder.binding.agentAudition.setOnClickListener(v -> listener.onAudition(agent));
         holder.binding.agentEdit.setOnClickListener(v -> listener.onEdit(agent));
+        holder.binding.agentDial.setAlpha(agent.enabled ? 1.0f : 0.45f);
         holder.binding.agentDial.setOnClickListener(v -> listener.onDial(agent));
         holder.binding.agentMore.setOnClickListener(v -> listener.onMore(agent));
     }

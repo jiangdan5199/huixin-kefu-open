@@ -65,6 +65,7 @@ public class DialerFragment extends BaseFragment {
     private final List<AgentEntity> agents = new ArrayList<>();
     private final LiveStagePills stagePills = new LiveStagePills();
     private int lastTranscriptSize;
+    private boolean dialPending;
     private final LiveTagBinder tagBinder = new LiveTagBinder();
 
     private final Handler timerHandler = new Handler(Looper.getMainLooper());
@@ -178,12 +179,45 @@ public class DialerFragment extends BaseFragment {
         observeState();
         loadAgents();
         loadRecentNumbers();
+        if (savedInstanceState != null) {
+            selectedAgentId = savedInstanceState.getLong("dial_agent_id", selectedAgentId);
+            long savedCid = savedInstanceState.getLong("dial_customer_id", 0L);
+            String savedName = savedInstanceState.getString("dial_customer_name", "");
+            String savedCPhone = savedInstanceState.getString("dial_customer_phone", "");
+            String savedInputPhone = savedInstanceState.getString("dial_input_phone", "");
+            String savedNote = savedInstanceState.getString("dial_note", "");
+            if (!CallSession.get().current().isActive()) {
+                if (savedCid > 0L) {
+                    prefillCustomer(savedCid, savedName, savedCPhone);
+                } else if (!savedInputPhone.isEmpty()) {
+                    binding.dialNumberInput.setText(savedInputPhone);
+                }
+                if (!savedNote.isEmpty()) {
+                    binding.dialNoteInput.setText(savedNote);
+                }
+            }
+        }
         updateDialButtonState();
+    }
+
+    @Override
+    public void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putLong("dial_agent_id", selectedAgentId);
+        outState.putLong("dial_customer_id", selectedCustomerId);
+        outState.putString("dial_customer_name", selectedCustomerName);
+        outState.putString("dial_customer_phone", selectedCustomerPhone);
+        if (binding != null) {
+            outState.putString("dial_input_phone", binding.dialNumberInput.getText() == null
+                    ? "" : binding.dialNumberInput.getText().toString());
+            outState.putString("dial_note", binding.dialNoteInput.getText() == null
+                    ? "" : binding.dialNoteInput.getText().toString());
+        }
     }
 
     /**
      * 预填客户与号码（供工作台「体验拨打」等入口调用）。
-     * 只预填不自动起呼，避免误拨。
+     * 只预填不自动起呼，避免误拨；必须先同步 selectedCustomerPhone，防止 setText 触发 afterTextChanged 把客户清零。
      */
     public void prefillCustomer(long customerId, String customerName, String phone) {
         if (binding == null) {
@@ -191,10 +225,13 @@ public class DialerFragment extends BaseFragment {
         }
         selectedCustomerId = customerId;
         selectedCustomerName = customerName == null ? "" : customerName;
+        selectedCustomerPhone = phone == null ? "" : PhoneUtil.normalize(phone);
         binding.dialCustomerText.setText(selectedCustomerId > 0 ? "已选客户：" + selectedCustomerName : "未选择客户（可直接输入号码）");
         if (phone != null && !phone.trim().isEmpty()) {
             binding.dialNumberInput.setText(phone.trim());
-            binding.dialNumberInput.setSelection(phone.trim().length());
+            binding.dialNumberInput.setSelection(binding.dialNumberInput.getText().length());
+        } else {
+            binding.dialNumberInput.setText("");
         }
         updateDialButtonState();
     }
@@ -362,19 +399,19 @@ public class DialerFragment extends BaseFragment {
     }
 
     private void showAgentPicker() {
-        if (agents.isEmpty()) {
-            toast("请先创建并启用智能体");
-            return;
-        }
         List<ActionSheetPickerDialog.Option> options = new ArrayList<>();
         for (AgentEntity agent : agents) {
-            if (agent == null) {
+            if (agent == null || !agent.enabled) {
                 continue;
             }
             String desc = (agent.scenario == null ? "" : agent.scenario)
                     + " · " + (agent.dialect == null ? "" : agent.dialect);
             options.add(new ActionSheetPickerDialog.Option(String.valueOf(agent.id), agent.name,
-                    desc, agent.enabled));
+                    desc, true));
+        }
+        if (options.isEmpty()) {
+            toast("请先在智能体页启用至少一位顾问");
+            return;
         }
         ActionSheetPickerDialog.show(requireContext(), "切换拨打智能体",
                 "选择本次执行拨号与对话的 AI 顾问", options, String.valueOf(selectedAgentId), option -> {
@@ -470,7 +507,7 @@ public class DialerFragment extends BaseFragment {
         DialPreflight.Result preflight = DialPreflight.manual(requireContext(), digits);
 
         boolean systemMode = preflight.mode == DialPreflight.Mode.SYSTEM;
-        boolean enabled = !digits.isEmpty() && !inCall && preflight.canDial();
+        boolean enabled = !digits.isEmpty() && !inCall && !dialPending && preflight.canDial();
         binding.dialCallBtn.setEnabled(enabled);
         binding.dialCallBtn.setBackgroundResource(enabled
                 ? (systemMode ? R.drawable.bg_btn_neutral_pill : R.drawable.bg_btn_primary_pill)
@@ -496,7 +533,7 @@ public class DialerFragment extends BaseFragment {
     }
 
     private void startCall() {
-        if (binding == null) {
+        if (binding == null || dialPending) {
             return;
         }
         String raw = binding.dialNumberInput.getText() == null
@@ -508,8 +545,12 @@ public class DialerFragment extends BaseFragment {
         }
         String note = binding.dialNoteInput.getText() == null
                 ? "" : binding.dialNoteInput.getText().toString().trim();
+        dialPending = true;
+        updateDialButtonState();
         OutboundDialHelper.dialWithAgent(requireContext(), selectedAgentId, selectedCustomerId,
                 selectedCustomerName, phone, note, (success, message) -> {
+                    dialPending = false;
+                    updateDialButtonState();
                     // 系统直拨成功时带上回执文案（无 AI 与录音）；AI 模式成功时 message 为空
                     if (success && (message == null || message.isEmpty())) {
                         return;
@@ -548,7 +589,7 @@ public class DialerFragment extends BaseFragment {
                             chip.recentNumberChip.setOnClickListener(v -> {
                                 selectedCustomerId = record.customerId;
                                 selectedCustomerName = record.customerName;
-                                selectedCustomerPhone = record.phone;
+                                selectedCustomerPhone = PhoneUtil.normalize(record.phone);
                                 binding.dialCustomerText.setText(TextUtils.isEmpty(record.customerName)
                                         ? "输入或选择号码" : "已选客户：" + record.customerName);
                                 binding.dialNumberInput.setText(record.phone);
@@ -607,6 +648,9 @@ public class DialerFragment extends BaseFragment {
             binding.liveIntentBanner.setVisibility(View.VISIBLE);
             binding.liveIntentBanner.setText(snapshot.intentBanner);
         }
+        boolean recEnabled = com.huixin.outbound.data.prefs.SecurePrefsManager
+                .get(requireContext()).isAutoSaveRecordingEnabled();
+        binding.liveTranscriptTitle.setText(recEnabled ? "实时对话转写（自动录音中）" : "实时对话转写（未开启录音）");
 
         binding.liveWave.setSpeaking(snapshot.aiSpeaking || snapshot.customerSpeaking);
         binding.liveSpeakingText.setText(speakingText(snapshot));
@@ -696,6 +740,7 @@ public class DialerFragment extends BaseFragment {
 
     private void onCallEnded() {
         stopTimers();
+        dialPending = false;
         lastTranscriptSize = 0;
         stagePills.reset();
         tagBinder.reset();
@@ -703,12 +748,14 @@ public class DialerFragment extends BaseFragment {
             transcriptAdapter.submit(new ArrayList<>());
         }
         if (binding != null) {
+            binding.dialNoteInput.setText("");
             binding.liveWave.setSpeaking(false);
             binding.liveTagRow.removeAllViews();
             binding.liveStageRow.removeAllViews();
             setVisible(binding.liveTagScroll, false);
             setVisible(binding.liveTranscriptEmpty, true);
             setVisible(binding.liveTranscriptList, false);
+            updateDialButtonState();
         }
         loadRecentNumbers();
     }

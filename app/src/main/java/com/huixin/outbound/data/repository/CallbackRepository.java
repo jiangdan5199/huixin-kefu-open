@@ -65,6 +65,7 @@ public final class CallbackRepository {
                 }
             }
             long id = callbackDao.insert(reminder);
+            CallScheduleManager.clearCallbackNotified(appContext, id);
             CallScheduleManager.rescheduleNextCallback(appContext);
             return id;
         }, cb);
@@ -73,6 +74,7 @@ public final class CallbackRepository {
     public void markDone(long id, RepositoryCallback<Boolean> cb) {
         Repositories.run(() -> {
             callbackDao.markDone(id);
+            CallScheduleManager.clearCallbackNotified(appContext, id);
             CallScheduleManager.rescheduleNextCallback(appContext);
         }, cb);
     }
@@ -83,6 +85,7 @@ public final class CallbackRepository {
                 throw new IllegalArgumentException("回拨提醒不能为空");
             }
             callbackDao.delete(reminder);
+            CallScheduleManager.clearCallbackNotified(appContext, reminder.id);
             CallScheduleManager.rescheduleNextCallback(appContext);
         }, cb);
     }

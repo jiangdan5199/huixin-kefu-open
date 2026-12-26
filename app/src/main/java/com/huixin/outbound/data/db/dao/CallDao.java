@@ -41,6 +41,9 @@ public interface CallDao {
     @Query("DELETE FROM call_records WHERE id = :id")
     void deleteRecord(long id);
 
+    @Query("UPDATE call_records SET customerName = :name, phone = :newPhone WHERE phone = :oldPhone OR phone = :newPhone")
+    void syncCustomerInfo(String oldPhone, String newPhone, String name);
+
     // ---------------- 多次呼叫明细 ----------------
 
     @Query("SELECT * FROM call_attempts WHERE recordId = :recordId ORDER BY seqNo ASC")
@@ -70,6 +73,9 @@ public interface CallDao {
 
     @Query("DELETE FROM call_attempts WHERE id = :id")
     void deleteAttempt(long id);
+
+    @Query("UPDATE call_attempts SET recordingPath = '' WHERE recordingPath = :path")
+    void clearRecordingPath(String path);
 
     // ---------------- 统计 ----------------
 

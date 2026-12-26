@@ -219,6 +219,22 @@ public class BailianDuplexVoiceEngineBehaviorTest {
         engine.stop();
     }
 
+    @Test
+    public void acousticEchoDetectionAndShortPlanAliasesWorkCleanly() {
+        Assert.assertTrue(BailianDuplexVoiceEngine.isLikelyAcousticEcho(
+                "您好我是慧欣的周晴",
+                "您好，我是慧欣的周晴，想回访下最近的使用情况。"));
+        Assert.assertFalse(BailianDuplexVoiceEngine.isLikelyAcousticEcho(
+                "你们加盟费多少钱",
+                "您好，我是慧欣的周晴，想回访下最近的使用情况。"));
+
+        TurnPlan shortPlan = TurnPlan.parseHeader(
+                "@plan{act=EMPATHY,tone=正常,sent=neg,conc=费用偏高,gap=无,adv=false,end=false,chk=先共情}");
+        Assert.assertEquals("EMPATHY", shortPlan.act);
+        Assert.assertEquals("neg", shortPlan.sentiment);
+        Assert.assertEquals("费用偏高", shortPlan.concern);
+    }
+
     private static final class BailianConfigTestHelper {
         static BailianConfig sample() {
             return BailianConfig.createForTest("test-key", "cn-beijing",

@@ -22,7 +22,8 @@ public class BootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         String action = intent == null ? null : intent.getAction();
-        if (!Intent.ACTION_BOOT_COMPLETED.equals(action)) {
+        if (!Intent.ACTION_BOOT_COMPLETED.equals(action)
+                && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
             return;
         }
         if (!UserManagerCompat.isUserUnlocked(context)) {
@@ -37,8 +38,10 @@ public class BootReceiver extends BroadcastReceiver {
                 dongle.refreshState();
                 CallScheduleManager.rescheduleNextCallback(app);
                 if (!AppDatabase.get(app).taskDao().loadRunning().isEmpty()) {
-                    Logger.i(TAG, "boot completed with running tasks, starting scheduler");
-                    OutboundCallService.start(app);
+                    // 开机/覆盖安装后 USB/HFP 尚在握手，不立刻抢起 connectedDevice/microphone 前台服务以免触发后台限流或被 DialPreflight 误暂停；
+                    // 优先安排一次短延时唤醒等待适配器就绪后自然恢复调度。
+                    Logger.i(TAG, "boot/update with running tasks, schedule delayed task wake");
+                    CallScheduleManager.scheduleTaskWake(app, System.currentTimeMillis() + 8000L);
                 } else {
                     Logger.i(TAG, "boot completed: no running tasks, skip foreground service");
                 }

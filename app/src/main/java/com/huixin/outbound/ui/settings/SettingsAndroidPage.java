@@ -37,7 +37,6 @@ final class SettingsAndroidPage implements SettingsSubPageFragment.Page {
     private static final String TAG = "SettingsAndroid";
     private static final int KIND_PERMISSION = 0;
     private static final int KIND_BATTERY = 1;
-    private static final int KIND_OVERLAY = 2;
     private static final int KIND_BLUETOOTH = 3;
 
     private final SettingsSubPageFragment host;
@@ -158,12 +157,6 @@ final class SettingsAndroidPage implements SettingsSubPageFragment.Page {
         } else {
             todo.add("电池优化白名单（去设置）");
         }
-        total++;
-        if (PermissionHelper.canDrawOverlays(context)) {
-            granted++;
-        } else {
-            todo.add("悬浮耳语窗权限（去设置）");
-        }
         BluetoothStateHelper.Status btStatus = BluetoothStateHelper.getStatus(context);
         total++;
         if (btStatus == BluetoothStateHelper.Status.ENABLED_NOT_DISCOVERABLE
@@ -200,9 +193,6 @@ final class SettingsAndroidPage implements SettingsSubPageFragment.Page {
         boolean battery = PermissionHelper.isIgnoringBatteryOptimizations(context);
         rows.add(new Row("电池优化白名单", "Android 7.0–15 锁屏保活不中断", battery,
                 battery ? "已加入" : "去设置", KIND_BATTERY, null));
-        boolean overlay = PermissionHelper.canDrawOverlays(context);
-        rows.add(new Row("悬浮耳语窗权限", "通话界面实时显示耳语指令", overlay,
-                overlay ? "已开启" : "去设置", KIND_OVERLAY, null));
         BluetoothStateHelper.Status btStatus = BluetoothStateHelper.getStatus(context);
         boolean btEnabled = btStatus == BluetoothStateHelper.Status.ENABLED_NOT_DISCOVERABLE
                 || btStatus == BluetoothStateHelper.Status.READY_DISCOVERABLE;
@@ -253,9 +243,6 @@ final class SettingsAndroidPage implements SettingsSubPageFragment.Page {
             case KIND_BATTERY:
                 SecurePrefsManager.get(context).setBatteryOptimizationPrompted(true);
                 PermissionHelper.openBatteryOptimizationSettings(context);
-                break;
-            case KIND_OVERLAY:
-                openOverlaySettings(context);
                 break;
             case KIND_BLUETOOTH:
                 if (BluetoothStateHelper.getStatus(context) == BluetoothStateHelper.Status.PERMISSION_MISSING) {

@@ -15,7 +15,8 @@ public final class PhoneUtil {
     }
 
     /**
-     * 归一化：仅保留数字（去除空格、短横线、加号与括号）。
+     * 归一化：去除符号并剥离常见国内前缀（+86 / 0086 / 86 / 长途 0），统一为标准 11 位手机号或座机数字串，
+     * 防止同一客户因格式差异绕过 CRM 去重、DNC 禁呼与跨通话记忆。
      */
     public static String normalize(String phone) {
         if (phone == null) {
@@ -28,7 +29,20 @@ public final class PhoneUtil {
                 digits.append(c);
             }
         }
-        return digits.toString();
+        String raw = digits.toString();
+        if (raw.length() == 15 && raw.startsWith("0086")
+                && MOBILE_PATTERN.matcher(raw.substring(4)).matches()) {
+            return raw.substring(4);
+        }
+        if (raw.length() == 13 && raw.startsWith("86")
+                && MOBILE_PATTERN.matcher(raw.substring(2)).matches()) {
+            return raw.substring(2);
+        }
+        if (raw.length() == 12 && raw.startsWith("0")
+                && MOBILE_PATTERN.matcher(raw.substring(1)).matches()) {
+            return raw.substring(1);
+        }
+        return raw;
     }
 
     /**

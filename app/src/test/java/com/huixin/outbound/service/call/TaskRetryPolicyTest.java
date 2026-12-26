@@ -43,4 +43,22 @@ public class TaskRetryPolicyTest {
         Assert.assertEquals(25, fallback[0]);
         Assert.assertEquals(25, fallback[1]);
     }
+
+    @Test
+    public void snapsNextDayRetryIntoScheduleWindowWhen24HoursLandsOutside() {
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.set(java.util.Calendar.HOUR_OF_DAY, 19);
+        cal.set(java.util.Calendar.MINUTE, 30);
+        cal.set(java.util.Calendar.SECOND, 0);
+        cal.set(java.util.Calendar.MILLISECOND, 0);
+        long nowOutsideWindow = cal.getTimeInMillis();
+
+        OutboundTaskEntity task = new OutboundTaskEntity();
+        task.retryPolicy = "未接通次日重呼 1 次";
+        task.scheduleWindow = "09:00-18:00";
+
+        long nextRetryAt = TaskRetryPolicy.computeNextRetryAtMs(task, nowOutsideWindow);
+        Assert.assertTrue(nextRetryAt > nowOutsideWindow);
+        Assert.assertTrue(com.huixin.outbound.util.TimeUtil.isWithinWindow("09:00-18:00", nextRetryAt));
+    }
 }

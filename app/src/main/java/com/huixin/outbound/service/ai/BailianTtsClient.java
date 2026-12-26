@@ -490,9 +490,11 @@ public class BailianTtsClient {
             parameters.addProperty("rate", roundRate);
             parameters.addProperty("pitch", roundPitch);
             parameters.addProperty("seed", roundSeed);
-            JsonArray langHints = new JsonArray();
-            langHints.add("zh");
-            parameters.add("language_hints", langHints);
+            if (!TtsVoiceCatalog.isCosyVoiceModel(config.getTtsModel())) {
+                JsonArray langHints = new JsonArray();
+                langHints.add("zh");
+                parameters.add("language_hints", langHints);
+            }
             parameters.addProperty("enable_markdown_filter", true);
             parameters.addProperty("word_timestamp_enabled", true);
             String baseInstr = instructionOverride != null && !instructionOverride.isEmpty()
@@ -927,7 +929,9 @@ public class BailianTtsClient {
             units = nextUnits;
             int charLen = Character.charCount(cp);
             endIdx = i + charLen;
-            if (cp == '。' || cp == '，' || cp == '；' || cp == '.' || cp == ',' || cp == ';') {
+            if (cp == '。' || cp == '，' || cp == '；' || cp == '、'
+                    || cp == '！' || cp == '？' || cp == '：'
+                    || cp == '.' || cp == ',' || cp == ';') {
                 lastPunctEnd = endIdx;
             }
             i = endIdx;

@@ -117,15 +117,17 @@ public class StageIntentOrchestrator {
 
     /** 加载智能体、阶段与全局意图配置，异步预取客户过往记忆/CRM自定义变量并预热知识库到内存。 */
     public void prepare(Runnable onReady) {
-        CallMemoryLoader.loadAsyncWithVars(appContext, customerId, phoneHolder, data -> {
+        CallMemoryLoader.loadAsyncWithVars(appContext, agentId, customerId, phoneHolder, data -> {
             if (data == null) return;
             previousCallMemory = data.memoryBlock;
-            if (!data.customVars.isEmpty()) {
-                synchronized (turnLock) {
+            synchronized (turnLock) {
+                if (!data.customVars.isEmpty()) {
                     for (Map.Entry<String, String> entry : data.customVars.entrySet()) {
                         collectedSlots.putIfAbsent(entry.getKey(), entry.getValue());
                     }
                 }
+                AgentStageEntity stage = currentStageLocked();
+                customerProfile.seedCustomVars(data.customVars, stage == null ? "" : stage.targetSlots, collectedSlots);
             }
         });
         AgentBundleLoader.load(appContext, agentId, new AgentBundleLoader.Callback() {
@@ -155,8 +157,14 @@ public class StageIntentOrchestrator {
         if (stopped) return;
         if (!prepared || agent == null) { openingRequested = true; return; }
         openingRequested = false;
-        String opening = agent.openingText == null ? "" : agent.openingText.trim();
-        if (opening.isEmpty()) return;
+        String rawOpening = agent.openingText == null ? "" : agent.openingText.trim();
+        if (rawOpening.isEmpty()) return;
+        String opening = PromptTemplates.render(rawOpening, PromptTemplates.vars(
+                "ai_persona_name", agent.shortName == null ? "" : agent.shortName.trim(),
+                "customer_name", customerName == null ? "" : customerName.trim(),
+                "scenario", agent.scenario == null ? "" : agent.scenario.trim()));
+        if (opening.trim().isEmpty()) return;
+        opening = opening.trim();
         synchronized (turnLock) {
             preRoundLastAiSentence = lastAiSentence;
             lastAiSentence = opening;
@@ -181,6 +189,7 @@ public class StageIntentOrchestrator {
         String userText = text.trim();
         final long turnId;
         final boolean postOpeningGreeting;
+        final boolean proxyAnswererTurn;
         final boolean softDeclinePreset;
         synchronized (turnLock) {
             activeRoundPreSlots = new LinkedHashMap<>(collectedSlots);
@@ -190,11 +199,15 @@ public class StageIntentOrchestrator {
             trimHistoryLocked();
             AgentStageEntity stage = currentStageLocked();
             String slotsSpec = stage == null ? "" : stage.targetSlots;
-            SlotExtractor.update(collectedSlots, slotsSpec, userText);
+            if (!customerProfile.isProxyMode() && !CustomerCallProfile.looksLikeProxyAnswerer(userText)) {
+                SlotExtractor.update(collectedSlots, slotsSpec, userText);
+            }
             customerProfile.onCustomerSentence(userText, slotsSpec, collectedSlots);
             postOpeningGreeting = customerProfile.isPostOpeningGreetingOnly(userText);
+            proxyAnswererTurn = customerProfile.isProxyMode() && !CustomerCallProfile.isHardRefusalOrGoodbye(userText);
             boolean isLast = !stages.isEmpty() && stageIndex >= stages.size() - 1;
             softDeclinePreset = !postOpeningGreeting
+                    && !proxyAnswererTurn
                     && !conversationBrain.isCallerBusyMode()
                     && !conversationBrain.isVerificationBlocked()
                     && CustomerCallProfile.looksLikeMildDecline(userText)
@@ -242,6 +255,21 @@ public class StageIntentOrchestrator {
             }
             engine.setSpeechGate(true);
             mainlineTurn(userText, "对方只轻应了一句表示在听，请顺着当前沟通焦点说下一条有价值的内容，不重复上一句也不废话。",
+                    turnId, false);
+            return;
+        }
+        if (proxyAnswererTurn) {
+            Logger.i(TAG, "proxy answerer detected, suppressing stage advance/wrong-number DNC");
+            synchronized (turnLock) {
+                turnsInStage = activeRoundPreTurnsInStage;
+                turnSuppressAdvance = true;
+                turnClassified = true;
+            }
+            notifyBanner("他人代接 · 说明来意或询问转告");
+            engine.setSpeechGate(true);
+            mainHandler.removeCallbacks(gateOpenRunnable);
+            mainlineTurn(userText, aiConfig.instruction("proxyAnswerer",
+                    "对方目前是同事/家人/前台等他人代接，客户本人不在。禁止误记代接人性别/姓氏，也不要直接当成错号拒绝，简短说明来意问何时方便联系本人或请转告即可。"),
                     turnId, false);
             return;
         }
@@ -796,7 +824,7 @@ public class StageIntentOrchestrator {
         boolean publishRollback = false;
         if (activeRoundTurnId > 0L) {
             turnsInStage = Math.max(0, activeRoundPreTurnsInStage);
-            if (activeRoundAutoAdvanced && rollbackStageIfAutoAdvanced && stageIndex > activeRoundPreStageIndex) {
+            if (activeRoundAutoAdvanced && rollbackStageIfAutoAdvanced && stageIndex != activeRoundPreStageIndex) {
                 stageIndex = activeRoundPreStageIndex;
                 publishRollback = true;
             }
@@ -868,6 +896,7 @@ public class StageIntentOrchestrator {
             stageIndex = Math.max(0, Math.min(target, stages.size() - 1));
             turnsInStage = 0;
             turnStageAdvanced = true;
+            activeRoundAutoAdvanced = stageIndex != activeRoundPreStageIndex;
         }
         publishStage();
     }
@@ -1038,6 +1067,24 @@ public class StageIntentOrchestrator {
             return "待补齐资料后跟进：" + String.join("；", gaps);
         }
         return "";
+    }
+
+    /** 客户抢先挂断导致未等到 AI 播完时，补充落地尚未提交的拒绝/错号/明确回拨结果（不触发二次挂断）。 */
+    public void flushPendingHangupOnEarlyDisconnect() {
+        mainHandler.removeCallbacks(hangupFallbackRunnable);
+        if (hangupCommitted) {
+            return;
+        }
+        String reason = pendingHangupReason;
+        pendingHangupReason = null;
+        turnAutoClosingArmed = false;
+        if (reason != null && ("REJECT".equals(reason) || "WRONG_NUMBER".equals(reason)
+                || ("CALLBACK".equals(reason) && CallbackTimeParser.hasExplicitTime(pendingCallbackTimeText)))) {
+            hangupCommitted = true;
+            Logger.i(TAG, "flush pending hangup outcome on early disconnect reason=" + reason);
+            StageOutcomePersister.dispatchHangupOutcome(appContext, aiConfig, reason,
+                    customerId, customerName, phoneHolder, pendingCallbackTimeText, null);
+        }
     }
 
     public void stop() {

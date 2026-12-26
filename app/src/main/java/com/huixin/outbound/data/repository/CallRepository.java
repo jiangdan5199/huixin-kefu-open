@@ -51,6 +51,10 @@ public final class CallRepository {
         Repositories.exec(() -> callDao.loadRecordById(recordId), cb);
     }
 
+    public LiveData<CallRecordEntity> observeRecordById(long recordId) {
+        return callDao.observeRecordById(recordId);
+    }
+
     public void loadRecordByPhone(String phone, RepositoryCallback<CallRecordEntity> cb) {
         final String key = phoneKey(phone);
         Repositories.exec(() -> callDao.loadRecordByPhone(key), cb);

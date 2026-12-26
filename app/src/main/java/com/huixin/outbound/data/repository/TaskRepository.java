@@ -134,6 +134,10 @@ public final class TaskRepository {
                     if (customerId == null || customerId <= 0 || !queued.add(customerId)) {
                         continue;
                     }
+                    CustomerEntity customer = customerDao.loadById(customerId);
+                    if (com.huixin.outbound.service.call.CustomerDncPolicy.isBlocked(customer)) {
+                        continue;
+                    }
                     TaskQueueItemEntity item = new TaskQueueItemEntity();
                     item.id = 0;
                     item.taskId = taskId;
@@ -194,6 +198,10 @@ public final class TaskRepository {
         Repositories.exec(() -> taskDao.loadNextPending(taskId, nowMs), cb);
     }
 
+    public TaskQueueItemEntity loadNextPendingSync(long taskId, long nowMs) {
+        return taskDao.loadNextPending(taskId, nowMs);
+    }
+
     public void loadEarliestNextRetryAt(long taskId, long nowMs, RepositoryCallback<Long> cb) {
         Repositories.exec(() -> taskDao.loadEarliestNextRetryAt(taskId, nowMs), cb);
     }
@@ -227,15 +235,25 @@ public final class TaskRepository {
         }), cb);
     }
 
-    /** 刷新所有运行中任务的统计（用于挂断后异步意向分析入库同步高意向数）。 */
+    /** 刷新所有运行中及最近结束任务的统计（用于挂断后异步意向分析入库同步高意向数）。 */
     public void refreshRunningCounters() {
         AppExecutors.io().execute(() -> {
             try {
                 db.runInTransaction(() -> {
-                    List<OutboundTaskEntity> running = taskDao.loadRunning();
-                    if (running != null) {
-                        for (OutboundTaskEntity task : running) {
+                    List<OutboundTaskEntity> all = taskDao.loadAll();
+                    if (all == null) {
+                        return;
+                    }
+                    int recentNonRunning = 0;
+                    for (OutboundTaskEntity task : all) {
+                        if (task == null) {
+                            continue;
+                        }
+                        if (OutboundTaskEntity.STATUS_RUNNING.equals(task.status)) {
                             recomputeTaskCountersSync(task.id);
+                        } else if (recentNonRunning < 5) {
+                            recomputeTaskCountersSync(task.id);
+                            recentNonRunning++;
                         }
                     }
                 });

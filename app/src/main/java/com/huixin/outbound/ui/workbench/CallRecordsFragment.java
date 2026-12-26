@@ -145,7 +145,7 @@ public class CallRecordsFragment extends BaseFragment {
                 connected++;
             }
             String grade = IntentGradeChip.normalize(record.latestIntent);
-            if (IntentGradeChip.GRADE_A.equals(grade) || IntentGradeChip.GRADE_B.equals(grade)) {
+            if (IntentGradeChip.GRADE_A.equals(grade)) {
                 highIntent++;
             }
         }
@@ -173,7 +173,7 @@ public class CallRecordsFragment extends BaseFragment {
                 missed++;
             }
             String grade = IntentGradeChip.normalize(record.latestIntent);
-            if (IntentGradeChip.GRADE_A.equals(grade) || IntentGradeChip.GRADE_B.equals(grade)) {
+            if (IntentGradeChip.GRADE_A.equals(grade)) {
                 high++;
             }
         }
@@ -185,7 +185,7 @@ public class CallRecordsFragment extends BaseFragment {
         TabUnderlineHelper.addTab(context, binding.crFilterChips,
                 "未接通 " + missed, currentFilter == FILTER_MISSED, v -> selectFilter(FILTER_MISSED));
         TabUnderlineHelper.addTab(context, binding.crFilterChips,
-                "A/B高意向 " + high, currentFilter == FILTER_HIGH, v -> selectFilter(FILTER_HIGH));
+                "A类高意向 " + high, currentFilter == FILTER_HIGH, v -> selectFilter(FILTER_HIGH));
     }
 
     private void selectFilter(int filter) {
@@ -239,7 +239,7 @@ public class CallRecordsFragment extends BaseFragment {
         }
         if (currentFilter == FILTER_HIGH) {
             String grade = IntentGradeChip.normalize(record.latestIntent);
-            return IntentGradeChip.GRADE_A.equals(grade) || IntentGradeChip.GRADE_B.equals(grade);
+            return IntentGradeChip.GRADE_A.equals(grade);
         }
         return true;
     }

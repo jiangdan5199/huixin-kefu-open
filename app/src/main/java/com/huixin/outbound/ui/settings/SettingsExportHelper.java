@@ -1,12 +1,18 @@
 package com.huixin.outbound.ui.settings;
 
 import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
 
+import androidx.core.content.FileProvider;
+
+import com.huixin.outbound.data.db.AppDatabase;
+import com.huixin.outbound.data.db.entity.AgentEntity;
+import com.huixin.outbound.data.db.entity.CallAttemptEntity;
 import com.huixin.outbound.data.db.entity.CallRecordEntity;
+import com.huixin.outbound.data.db.entity.CallbackReminderEntity;
 import com.huixin.outbound.data.db.entity.CustomerEntity;
-import com.huixin.outbound.data.repository.CallRepository;
-import com.huixin.outbound.data.repository.CustomerRepository;
-import com.huixin.outbound.data.repository.RepositoryCallback;
+import com.huixin.outbound.data.db.entity.OutboundTaskEntity;
 import com.huixin.outbound.util.AppExecutors;
 import com.huixin.outbound.util.JsonUtil;
 import com.huixin.outbound.util.Logger;
@@ -23,7 +29,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 外呼数据与客户导出：把客户名单与通话记录写成 JSON 备份文件，落在应用私有外部目录。
+ * 外呼数据与客户完整导出：导出客户、通话主记录、每次呼叫明细/转写、预约回拨、外呼任务与智能体配置为 JSON，
+ * 并支持通过系统 FileProvider 分享转发到微信或系统文件管理。
  */
 final class SettingsExportHelper {
 
@@ -42,45 +49,33 @@ final class SettingsExportHelper {
 
     static void export(Context context, OnExportedListener listener) {
         final Context app = context.getApplicationContext();
-        CustomerRepository.get(app).loadPage("", "", 1, MAX_ROWS,
-                new RepositoryCallback<List<CustomerEntity>>() {
-                    @Override
-                    public void onSuccess(List<CustomerEntity> customers) {
-                        List<CustomerEntity> rows = customers == null ? new ArrayList<>() : customers;
-                        loadRecords(app, rows, listener);
-                    }
-
-                    @Override
-                    public void onError(Throwable error) {
-                        listener.onFailed(error);
-                    }
-                });
-    }
-
-    private static void loadRecords(Context app, List<CustomerEntity> customers,
-                                    OnExportedListener listener) {
-        CallRepository.get(app).loadRecentRecords(MAX_ROWS,
-                new RepositoryCallback<List<CallRecordEntity>>() {
-                    @Override
-                    public void onSuccess(List<CallRecordEntity> records) {
-                        List<CallRecordEntity> rows = records == null ? new ArrayList<>() : records;
-                        write(app, customers, rows, listener);
-                    }
-
-                    @Override
-                    public void onError(Throwable error) {
-                        listener.onFailed(error);
-                    }
-                });
-    }
-
-    private static void write(Context app, List<CustomerEntity> customers,
-                              List<CallRecordEntity> records, OnExportedListener listener) {
         AppExecutors.io().execute(() -> {
             try {
+                AppDatabase db = AppDatabase.get(app);
+                List<CustomerEntity> customers = db.customerDao().loadPage("", "", MAX_ROWS, 0);
+                if (customers == null) {
+                    customers = new ArrayList<>();
+                }
+                List<CallRecordEntity> records = db.callDao().loadRecentRecords(MAX_ROWS);
+                if (records == null) {
+                    records = new ArrayList<>();
+                }
+                List<CallAttemptEntity> attempts = new ArrayList<>();
+                for (CallRecordEntity rec : records) {
+                    if (rec != null && rec.id > 0) {
+                        List<CallAttemptEntity> sub = db.callDao().loadAttempts(rec.id);
+                        if (sub != null) {
+                            attempts.addAll(sub);
+                        }
+                    }
+                }
+                List<CallbackReminderEntity> callbacks = db.callbackDao().loadPending();
+                List<OutboundTaskEntity> tasks = db.taskDao().loadAll();
+                List<AgentEntity> agents = db.agentDao().loadAll();
+
                 File dir = app.getExternalFilesDir("exports");
                 if (dir == null) {
-                    throw new IOException("无法访问应用私有目录");
+                    dir = new File(app.getFilesDir(), "exports");
                 }
                 if (!dir.exists() && !dir.mkdirs()) {
                     throw new IOException("无法创建导出目录");
@@ -90,17 +85,49 @@ final class SettingsExportHelper {
                 payload.put("exportedAt", System.currentTimeMillis());
                 payload.put("customers", customers);
                 payload.put("callRecords", records);
+                payload.put("callAttempts", attempts);
+                payload.put("callbackReminders", callbacks == null ? new ArrayList<>() : callbacks);
+                payload.put("outboundTasks", tasks == null ? new ArrayList<>() : tasks);
+                payload.put("agents", agents == null ? new ArrayList<>() : agents);
                 String json = JsonUtil.toJson(payload);
                 try (Writer writer = new OutputStreamWriter(new FileOutputStream(target), StandardCharsets.UTF_8)) {
                     writer.write(json);
                 }
-                Logger.i(TAG, "export done, customers=" + customers.size() + " records=" + records.size());
-                AppExecutors.runOnMain(() ->
-                        listener.onExported(customers.size(), records.size(), target.getAbsolutePath()));
+                final int customerCount = customers.size();
+                final int recordCount = records.size();
+                final String path = target.getAbsolutePath();
+                Logger.i(TAG, "export done, customers=" + customerCount
+                        + " records=" + recordCount + " attempts=" + attempts.size());
+                AppExecutors.runOnMain(() -> listener.onExported(customerCount, recordCount, path));
             } catch (Throwable error) {
                 Logger.w(TAG, "导出失败", error);
                 AppExecutors.runOnMain(() -> listener.onFailed(error));
             }
         });
+    }
+
+    static boolean shareBackupFile(Context context, String path) {
+        if (context == null || path == null || path.trim().isEmpty()) {
+            return false;
+        }
+        File file = new File(path);
+        if (!file.isFile()) {
+            return false;
+        }
+        try {
+            Uri uri = FileProvider.getUriForFile(context, context.getPackageName() + ".fileprovider", file);
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("application/json");
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.putExtra(Intent.EXTRA_SUBJECT, file.getName());
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent chooser = Intent.createChooser(send, "分享或保存数据备份");
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(chooser);
+            return true;
+        } catch (Throwable error) {
+            Logger.w(TAG, "分享备份文件失败", error);
+            return false;
+        }
     }
 }

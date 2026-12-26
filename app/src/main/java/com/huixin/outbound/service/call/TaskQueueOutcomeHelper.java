@@ -23,7 +23,9 @@ final class TaskQueueOutcomeHelper {
             return false;
         }
         return message.contains("HFP") || message.contains("USB") || message.contains("API Key")
-                || message.contains("通话进行中") || message.contains("通话档案创建失败");
+                || message.contains("通话进行中") || message.contains("通话档案创建失败")
+                || message.contains("正在通话") || message.contains("释放上一通")
+                || message.contains("鉴权") || message.contains("额度") || message.contains("欠费");
     }
 
     static void settleAttempt(Context context, OutboundTaskEntity task, TaskQueueItemEntity item,
@@ -38,7 +40,7 @@ final class TaskQueueOutcomeHelper {
         if (!connected && item.retryCount < maxRetry) {
             item.retryCount++;
             item.callStatus = TaskQueueItemEntity.STATUS_PENDING;
-            item.nextRetryAt = System.currentTimeMillis() + TaskRetryPolicy.retryDelayMs(task);
+            item.nextRetryAt = TaskRetryPolicy.computeNextRetryAtMs(task, System.currentTimeMillis());
             item.sortOrder = item.sortOrder + 1000;
         }
         TaskRepository.get(context).updateQueueItem(item, new RepositoryCallback<Boolean>() {

@@ -295,6 +295,10 @@ final class CallLinkSupervisor {
                 } else if (attempt == 2) {
                     Logger.w(TAG, "SCO still 0 RX after USB alt recovery, forceScoReconnect");
                     hfpController.forceScoReconnect("zero_sco_rx");
+                } else {
+                    Logger.w(TAG, "SCO 0 RX persisted beyond attempt=" + attempt + ", cycle reconnect & reset probe");
+                    zeroRxRecoveryAttempts = 0;
+                    hfpController.forceScoReconnect("zero_sco_rx_persistent");
                 }
             }
         } else {

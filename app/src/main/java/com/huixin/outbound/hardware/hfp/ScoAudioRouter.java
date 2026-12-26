@@ -63,8 +63,10 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
 
     private byte[] downlinkTail = new byte[0];
     private byte[] uplinkTail = new byte[0];
+    private byte[] uplinkPreResampleTail = new byte[0];
     private short[] downlinkResampleState = PcmResampler.createUpsampleState();
     private short[] uplinkResampleState = PcmResampler.createDownsampleState();
+    private volatile boolean earlyMediaScreening;
     private long nextUplinkDeadlineNs;
     private long downlinkDropped;
     private long uplinkDropped;
@@ -129,6 +131,10 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
         return humanTakeover;
     }
 
+    public void setEarlyMediaScreening(boolean enabled) {
+        this.earlyMediaScreening = enabled;
+    }
+
     /** 启动通话音频：重置缓冲并拉起独立的下行/上行处理线程。 */
     public void startCallAudio(int scoRate) {
         synchronized (this) {
@@ -136,6 +142,7 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
                 Logger.i(TAG, "call audio already active");
                 return;
             }
+            earlyMediaScreening = false;
             scoSampleRate = scoRate > 0 ? scoRate : DEFAULT_SCO_SAMPLE_RATE;
             if (asrSampleRate <= 0) {
                 asrSampleRate = scoSampleRate;
@@ -150,6 +157,7 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
             }
             synchronized (uplinkLock) {
                 uplinkTail = new byte[0];
+                uplinkPreResampleTail = new byte[0];
                 uplinkQueue.clear();
                 uplinkResampleState = PcmResampler.createDownsampleState();
                 nextUplinkDeadlineNs = 0L;
@@ -202,6 +210,7 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
         synchronized (uplinkLock) {
             uplinkQueue.clear();
             uplinkTail = new byte[0];
+            uplinkPreResampleTail = new byte[0];
             nextUplinkDeadlineNs = 0L;
             pendingAiMs = 0L;
             roundSubmittedAiMs = 0L;
@@ -236,10 +245,22 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
                 + " profile=" + this.ambientBgAudio + " vol=" + bgVolume);
     }
 
-    /** 下行：客户声音（SCO 8kHz PCM 负载，可能不是整帧）。 */
+    /** 下行：客户声音（SCO 8kHz PCM 负载，可能不是整帧；也支持接通前早媒体筛查监听）。 */
     @Override
     public void onScoPacket(byte[] payload) {
-        if (payload == null || payload.length == 0 || !callActive) {
+        if (payload == null || payload.length == 0) {
+            return;
+        }
+        if (!callActive) {
+            if (earlyMediaScreening) {
+                DownlinkSink sink = downlinkSink;
+                if (sink != null) {
+                    try {
+                        sink.onDownlinkPcm(payload, scoSampleRate);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
             return;
         }
         synchronized (downlinkLock) {
@@ -359,6 +380,7 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
             boolean hadAiAudio = pendingAiMs > 0L || roundPlayedAiMs > 0L;
             uplinkQueue.clear();
             uplinkTail = new byte[0];
+            uplinkPreResampleTail = new byte[0];
             pendingAiMs = 0L;
             roundPlayedAiMs = 0L;
             roundSubmittedAiMs = 0L;
@@ -581,10 +603,7 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
     }
 
     private void handleUplinkChunk(UplinkChunk chunk, long flushGenSnapshot) {
-        byte[] pcm = chunk.sampleRate == scoSampleRate
-                ? chunk.pcm
-                : PcmResampler.resampleToStateful(
-                        chunk.pcm, chunk.sampleRate, scoSampleRate, uplinkResampleState);
+        byte[] pcm = resampleUplinkPcm(chunk.pcm, chunk.sampleRate);
         if (pcm.length == 0) {
             return;
         }
@@ -653,9 +672,7 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
     void processUplinkChunkForTest(byte[] pcm, int sampleRate, ChunkKind kind) {
         boolean fromMic = kind == ChunkKind.LOCAL_MIC;
         boolean aiSpeech = kind == ChunkKind.AI_SPEECH;
-        byte[] resampled = sampleRate == scoSampleRate
-                ? pcm
-                : PcmResampler.resampleToStateful(pcm, sampleRate, scoSampleRate, uplinkResampleState);
+        byte[] resampled = resampleUplinkPcm(pcm, sampleRate);
         for (byte[] frame : cutFrames(resampled, false)) {
             dispatchUplinkFrame(frame, kind);
             if (aiSpeech) {
@@ -672,6 +689,38 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
                 }
             }
         }
+    }
+
+    /**
+     * 对上行 AI 音频做重采样；16k→8kHz 时将不足 4 字节（不成对的奇数样本）暂存至下一片，避免丢尾丢样本。
+     */
+    private byte[] resampleUplinkPcm(byte[] raw, int sourceRate) {
+        if (raw == null || raw.length == 0 || sourceRate == scoSampleRate) {
+            return raw == null ? new byte[0] : raw;
+        }
+        if (sourceRate == 16000 && scoSampleRate == 8000) {
+            byte[] merged;
+            synchronized (uplinkLock) {
+                if (uplinkPreResampleTail.length > 0) {
+                    merged = new byte[uplinkPreResampleTail.length + raw.length];
+                    System.arraycopy(uplinkPreResampleTail, 0, merged, 0, uplinkPreResampleTail.length);
+                    System.arraycopy(raw, 0, merged, uplinkPreResampleTail.length, raw.length);
+                } else {
+                    merged = raw;
+                }
+                int usable = merged.length & ~3;
+                if (usable < merged.length) {
+                    uplinkPreResampleTail = Arrays.copyOfRange(merged, usable, merged.length);
+                    merged = usable > 0 ? Arrays.copyOfRange(merged, 0, usable) : new byte[0];
+                } else {
+                    uplinkPreResampleTail = new byte[0];
+                }
+            }
+            return merged.length == 0
+                    ? merged
+                    : PcmResampler.resampleToStateful(merged, sourceRate, scoSampleRate, uplinkResampleState);
+        }
+        return PcmResampler.resampleToStateful(raw, sourceRate, scoSampleRate, uplinkResampleState);
     }
 
     /** 把分块拼到尾部缓存上并切成 20ms 帧；尾部残留留到下一块。 */

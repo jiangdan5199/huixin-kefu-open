@@ -60,7 +60,10 @@ public class CallScheduleReceiver extends BroadcastReceiver {
                     if (reminderId > 0) {
                         CallbackReminderEntity entity = AppDatabase.get(app).callbackDao().loadById(reminderId);
                         if (entity != null && !entity.isDone) {
+                            CallScheduleManager.markCallbackNotified(app, entity.id, entity.remindAt);
                             postCallbackNotification(app, entity);
+                        } else {
+                            CallScheduleManager.clearCallbackNotified(app, reminderId);
                         }
                     }
                 } catch (Throwable error) {
@@ -80,6 +83,8 @@ public class CallScheduleReceiver extends BroadcastReceiver {
             return;
         }
         Intent launch = new Intent(context, MainActivity.class)
+                .putExtra(CallScheduleManager.EXTRA_OPEN_CALLBACKS, true)
+                .putExtra(CallScheduleManager.EXTRA_REMINDER_ID, reminder.id)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

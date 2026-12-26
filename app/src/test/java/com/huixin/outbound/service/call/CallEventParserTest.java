@@ -19,5 +19,12 @@ public class CallEventParserTest {
 
         Assert.assertEquals(CallEventParser.Type.IDLE_CLEANUP_SESSION,
                 CallEventParser.parse(HfpNativeEvent.Stage.READY, "call=0 setup=0", false, false).type);
+
+        Assert.assertEquals(CallEventParser.Type.INCOMING_COLLISION,
+                CallEventParser.parse(HfpNativeEvent.Stage.READY,
+                        "HFP call event incoming_ringing", true, false).type);
+        Assert.assertEquals(CallEventParser.Type.SCO_PREEMPTED,
+                CallEventParser.parse(HfpNativeEvent.Stage.READY,
+                        "HFP call event sco_audio_preempted", true, true).type);
     }
 }

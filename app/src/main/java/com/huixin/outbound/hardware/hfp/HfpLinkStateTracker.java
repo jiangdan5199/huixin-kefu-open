@@ -22,15 +22,21 @@ final class HfpLinkStateTracker {
     }
 
     private boolean hfpConnected;
+    private boolean peerPhoneBusy;
     private int effectiveStage = HfpNativeEvent.Stage.IDLE;
 
     synchronized void reset() {
         hfpConnected = false;
+        peerPhoneBusy = false;
         effectiveStage = HfpNativeEvent.Stage.IDLE;
     }
 
     synchronized boolean isHfpConnected() {
         return hfpConnected;
+    }
+
+    synchronized boolean isPeerPhoneBusy() {
+        return peerPhoneBusy;
     }
 
     synchronized Snapshot current() {
@@ -40,6 +46,7 @@ final class HfpLinkStateTracker {
     synchronized Snapshot onNativeStatus(int rawStage, String rawMessage) {
         String message = rawMessage == null ? "" : rawMessage;
         String lower = message.toLowerCase(Locale.US);
+        updatePeerPhoneBusyLocked(rawStage, lower);
 
         if (isExplicitDisconnectOrReset(rawStage, lower)) {
             if (hfpConnected && (rawStage == HfpNativeEvent.Stage.SCO_ACTIVE
@@ -228,5 +235,34 @@ final class HfpLinkStateTracker {
             }
         }
         return hasOutbound ? null : "HFP 拨号指令未下发，请检查蓝牙连接状态";
+    }
+
+    private void updatePeerPhoneBusyLocked(int rawStage, String lower) {
+        if (lower.contains("call state idle")
+                || lower.contains("call=0 setup=0")
+                || lower.contains("remote_hangup")
+                || lower.contains("local_hangup_connected")
+                || lower.contains("local_cancel")
+                || lower.contains("setup_cleared")
+                || lower.contains("rejected_or_failed")
+                || lower.contains("acl disconnected")
+                || lower.contains("usb 适配器已断开")
+                || lower.contains("链路已关闭")
+                || rawStage == HfpNativeEvent.Stage.IDLE) {
+            peerPhoneBusy = false;
+            return;
+        }
+        if (lower.contains("incoming_ringing")
+                || lower.contains("incoming ring detected")
+                || lower.contains("outgoing_dialing")
+                || lower.contains("outgoing_alerting")
+                || lower.contains("call=1")
+                || lower.contains("setup=1")
+                || lower.contains("setup=2")
+                || lower.contains("setup=3")
+                || lower.contains("active=1")
+                || lower.contains("sco_audio_preempted")) {
+            peerPhoneBusy = true;
+        }
     }
 }

@@ -19,6 +19,11 @@ final class HfpCallLinkImpl implements CallController.HfpCallLink {
     }
 
     @Override
+    public boolean isPeerPhoneBusy() {
+        return controller.isPeerPhoneBusy();
+    }
+
+    @Override
     public void dial(String phone, CallController.DialResultCallback callback) {
         if (phone == null || phone.trim().isEmpty()) {
             callback.onResult(false, "号码为空");
@@ -40,6 +45,11 @@ final class HfpCallLinkImpl implements CallController.HfpCallLink {
     @Override
     public void hangup() {
         controller.sendAtCommand("AT+CHUP\r");
+    }
+
+    @Override
+    public String hangupChecked() {
+        return controller.sendAtCommandChecked("AT+CHUP\r");
     }
 
     @Override

@@ -142,4 +142,43 @@ public class CustomerCallProfileTest {
         Assert.assertTrue(CustomerCallProfile.isPickupGreeting("喂，你好"));
         Assert.assertFalse(CustomerCallProfile.isPickupGreeting("请问哪位？"));
     }
+
+    @Test
+    public void proxyPickupAndThirdPersonMentionsIsolateCustomerIdentity() {
+        // 第三人称及停止词不得污染客户性别或姓氏
+        CustomerCallProfile thirdParty = new CustomerCallProfile();
+        Map<String, String> slots = new LinkedHashMap<>();
+        thirdParty.onCustomerSentence("找周小姐，我不知道姓什么，我姓陈", "客户称呼", slots);
+        Assert.assertEquals("陈", thirdParty.getSurname());
+        Assert.assertEquals(CustomerCallProfile.Gender.UNKNOWN, thirdParty.getGender());
+        Assert.assertEquals("", thirdParty.getConfirmedTitle());
+
+        // “不是本人，他在开会”视为代接态，不等同于硬拒呼，也不记录代接人身份给客户
+        Assert.assertTrue(CustomerCallProfile.looksLikeProxyAnswerer("不是本人，他在开会呢"));
+        Assert.assertFalse(CustomerCallProfile.isHardRefusalOrGoodbye("不是本人，他在开会呢"));
+        Assert.assertFalse(CustomerCallProfile.looksLikeProxyAnswerer("打错了，没有这个人"));
+
+        CustomerCallProfile proxyProfile = new CustomerCallProfile();
+        proxyProfile.onCustomerSentence("我是他同事，王先生不在", "客户称呼", new LinkedHashMap<>());
+        Assert.assertTrue(proxyProfile.isProxyMode());
+        Assert.assertEquals("", proxyProfile.getSurname());
+        Assert.assertTrue(proxyProfile.formatCompactLedgerLine(false).contains("他人代接"));
+
+        // CRM 自定义变量性别回填应同步生效
+        CustomerCallProfile crmSeeded = new CustomerCallProfile();
+        Map<String, String> customVars = new LinkedHashMap<>();
+        customVars.put("性别", "男");
+        customVars.put("称呼", "张总");
+        crmSeeded.seedCustomVars(customVars, "客户称呼", new LinkedHashMap<>());
+        Assert.assertEquals(CustomerCallProfile.Gender.MALE, crmSeeded.getGender());
+        Assert.assertEquals("张总", crmSeeded.getConfirmedTitle());
+
+        // 挂断后 actionable followStatus 映射验证
+        com.huixin.outbound.service.ai.dto.PostCallAnalysis wx =
+                new com.huixin.outbound.service.ai.dto.PostCallAnalysis();
+        wx.intentGrade = "A";
+        wx.slots = new LinkedHashMap<>();
+        wx.slots.put("下一步动作", "同意加微信发城市测算表");
+        Assert.assertEquals("待加微信", PostCallIntentAnalyzer.deriveActionableFollowStatus(wx, ""));
+    }
 }

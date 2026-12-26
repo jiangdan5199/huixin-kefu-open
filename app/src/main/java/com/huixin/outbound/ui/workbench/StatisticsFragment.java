@@ -103,6 +103,8 @@ public class StatisticsFragment extends BaseFragment {
         setupBarChart();
         buildRangeTabs();
         loadStats();
+        com.huixin.outbound.data.repository.CallRepository.get(context)
+                .observeAllRecords().observe(getViewLifecycleOwner(), records -> loadStats());
     }
 
     @Override

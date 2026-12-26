@@ -35,8 +35,22 @@ final class RecordingStorageCleaner {
                 return;
             }
             File dir = new File(baseDir, "recordings");
-            int removed = pruneDirectory(dir, activeRecordingPath,
-                    System.currentTimeMillis(), MAX_AGE_MS, MAX_TOTAL_BYTES);
+            java.util.List<String> deletedPaths = new java.util.ArrayList<>();
+            int removed = pruneDirectoryCollecting(dir, activeRecordingPath,
+                    System.currentTimeMillis(), MAX_AGE_MS, MAX_TOTAL_BYTES, deletedPaths);
+            if (!deletedPaths.isEmpty()) {
+                try {
+                    com.huixin.outbound.data.db.AppDatabase db =
+                            com.huixin.outbound.data.db.AppDatabase.get(context);
+                    db.runInTransaction(() -> {
+                        for (String path : deletedPaths) {
+                            db.callDao().clearRecordingPath(path);
+                        }
+                    });
+                } catch (Throwable error) {
+                    Logger.w(TAG, "clear expired recording paths failed", error);
+                }
+            }
             if (removed > 0) {
                 Logger.i(TAG, "pruned old recordings count=" + removed);
             }
@@ -45,6 +59,12 @@ final class RecordingStorageCleaner {
 
     static int pruneDirectory(File dir, String activeRecordingPath, long nowMs,
                               long maxAgeMs, long maxTotalBytes) {
+        return pruneDirectoryCollecting(dir, activeRecordingPath, nowMs, maxAgeMs, maxTotalBytes, null);
+    }
+
+    static int pruneDirectoryCollecting(File dir, String activeRecordingPath, long nowMs,
+                                        long maxAgeMs, long maxTotalBytes,
+                                        java.util.List<String> deletedPaths) {
         if (dir == null || !dir.isDirectory()) {
             return 0;
         }
@@ -71,9 +91,13 @@ final class RecordingStorageCleaner {
                 continue;
             }
             long size = file.length();
+            String path = file.getAbsolutePath();
             if (file.delete()) {
                 deleted++;
                 remainingBytes = Math.max(0L, remainingBytes - size);
+                if (deletedPaths != null) {
+                    deletedPaths.add(path);
+                }
             }
         }
         return deleted;

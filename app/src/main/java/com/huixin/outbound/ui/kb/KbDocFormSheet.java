@@ -91,14 +91,8 @@ public final class KbDocFormSheet {
                         @Override
                         public void onSuccess(List<KnowledgeChunkEntity> chunks) {
                             if (contentInput.getText().length() == 0 && chunks != null && !chunks.isEmpty()) {
-                                StringBuilder builder = new StringBuilder();
-                                for (KnowledgeChunkEntity chunk : chunks) {
-                                    if (builder.length() > 0) {
-                                        builder.append("\n\n");
-                                    }
-                                    builder.append(chunk.chunkText);
-                                }
-                                contentInput.setText(builder.toString());
+                                String joined = KbChunkFactory.joinChunksForEditing(chunks, "FAQ".equals(docType));
+                                contentInput.setText(joined);
                             }
                             hintView.setText("已载入 " + (chunks == null ? 0 : chunks.size()) + " 个切片，保存后重新切分");
                         }

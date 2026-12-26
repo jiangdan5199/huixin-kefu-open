@@ -252,6 +252,15 @@ final class OrchestratorPromptBuilder {
             renderedMain = PromptTemplates.render(defaultTemplate, vars);
         }
         renderedMain = stripRedundantDirectionSection(renderedMain);
+        if (agentTemplate != null && !agentTemplate.isEmpty()
+                && !agentTemplate.contains("{{ai_persona_name}}")
+                && agent != null && agent.shortName != null
+                && !agent.shortName.trim().isEmpty()
+                && !"周晴".equals(agent.shortName.trim())
+                && renderedMain.contains("周晴")) {
+            renderedMain = renderedMain.replace("我是周晴", "我是" + agent.shortName.trim())
+                    .replace("慧欣的周晴", "慧欣的" + agent.shortName.trim());
+        }
 
         String voiceId = agent == null ? "" : agent.voiceId;
         TtsVoiceCatalog.VoiceProfile voiceProfile = TtsVoiceCatalog.resolveVoiceProfile(voiceId, ttsModel);
@@ -279,11 +288,19 @@ final class OrchestratorPromptBuilder {
         String systemPrompt;
         if (thinkPlanEnabled) {
             String[] split = splitStaticAndDynamicSections(renderedMain);
+            String ragAndWhisper = split[1];
+            if (!"无".equals(whisper) && !ragAndWhisper.contains(whisper) && !split[0].contains(whisper)) {
+                ragAndWhisper = (ragAndWhisper.isEmpty() ? "" : ragAndWhisper + "\n\n")
+                        + "# 人工耳语\n" + whisper;
+            }
             String dynamicTail = buildJoinedDynamicTail(
-                    split[1], factLedgerBlock, userProfileBlock, brainSection, footer);
+                    ragAndWhisper, factLedgerBlock, userProfileBlock, brainSection, footer);
             systemPrompt = assemblePrefixCachePrompt(split[0], dialectHint, thinkBlock, dynamicTail);
         } else {
+            String extraWhisper = (!"无".equals(whisper) && !renderedMain.contains(whisper))
+                    ? "\n\n# 人工耳语\n" + whisper : "";
             systemPrompt = renderedMain
+                    + extraWhisper
                     + dialectHint
                     + factLedgerBlock
                     + userProfileBlock
@@ -432,7 +449,7 @@ final class OrchestratorPromptBuilder {
         StringBuilder sb = new StringBuilder();
         sb.append("# 输出格式（先思后说，必须严格遵守）\n");
         sb.append("每次先输出一行内部推理，换行写 >>>，再输出自然口语（内部推理绝不读出声）：\n");
-        sb.append("@plan{act=动作,tone=限制(忙碌克制/质疑直答/正常),gap=缺失前提或无,commit=本轮新承诺或无,adv=true或false,end=false或true,intent=意图名或无,cb_time=回拨时间或无,chk=不重说承诺不违前提的因果自检}\n");
+        sb.append("@plan{act=动作,tone=限制(忙碌克制/质疑直答/正常),sent=pos|neu|neg,conc=客户主关切或无,gap=缺失前提或无,commit=本轮新承诺或无,adv=true或false,end=false或true,intent=意图名或无,cb_time=回拨时间或无,chk=不重说承诺不违前提的因果自检}\n");
         sb.append(">>>\n");
         sb.append("正文（1~2句大白话，>>> 后只输出可直读口语）\n");
         sb.append("- act：ANSWER(直答)|VERIFY(前提缺失核实)|EMPATHY(共情)|EXPLAIN(讲通用条件)|ADVANCE(推进)|WAIT(对方只嗯哦轻接)|SMALL_TALK(闲聊拉回)|CALLBACK(约回拨挂断)|REJECT(明确拒接挂断)|HANDOFF(转人工)|WRONG_NUM(错号)|END(礼貌收尾)\n");
@@ -554,15 +571,21 @@ final class OrchestratorPromptBuilder {
         if (renderedMain == null || renderedMain.isEmpty()) {
             return "";
         }
-        int start = renderedMain.indexOf("# 本轮方向");
-        if (start < 0) {
-            return renderedMain;
+        String current = renderedMain;
+        for (int i = 0; i < 4; i++) {
+            int start = current.indexOf("# 本轮方向");
+            if (start < 0) {
+                break;
+            }
+            int nextHeader = current.indexOf("\n# ", start + 5);
+            if (nextHeader < 0) {
+                current = current.substring(0, start).trim();
+            } else {
+                current = (current.substring(0, start).trim() + "\n\n"
+                        + current.substring(nextHeader + 1).trim()).trim();
+            }
         }
-        int nextHeader = renderedMain.indexOf("\n# ", start + 5);
-        if (nextHeader < 0) {
-            return renderedMain.substring(0, start).trim();
-        }
-        return (renderedMain.substring(0, start).trim() + "\n\n" + renderedMain.substring(nextHeader + 1).trim()).trim();
+        return current;
     }
 
     static String buildHardGuardrailsBlock(AgentStageEntity stage, String collectedSlotsText, boolean closing) {

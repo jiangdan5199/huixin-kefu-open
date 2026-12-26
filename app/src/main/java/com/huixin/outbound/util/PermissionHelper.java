@@ -149,14 +149,11 @@ public final class PermissionHelper {
             if (isIgnoringBatteryOptimizations(context)) {
                 granted++;
             }
-            if (canDrawOverlays(context)) {
-                granted++;
-            }
             if (BluetoothStateHelper.isBluetoothEnabled(context)) {
                 granted++;
             }
         }
-        return new int[]{granted, required.length + 3};
+        return new int[]{granted, required.length + 2};
     }
 
     /**

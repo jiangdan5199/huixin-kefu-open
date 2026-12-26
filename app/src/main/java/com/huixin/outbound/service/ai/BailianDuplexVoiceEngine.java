@@ -169,6 +169,9 @@ public class BailianDuplexVoiceEngine {
     private volatile ReplyCallback activeReplyCallback;
     private volatile boolean audioReceived;
     private volatile boolean started;
+    private volatile boolean earlyMediaAsrStarted;
+    private volatile String recentAiSpokenForEcho = "";
+    private volatile long lastAiEchoWindowMs;
     private final BargeInSpeechTracker speechTracker = new BargeInSpeechTracker();
     private final TurnCoalescer turnCoalescer = new TurnCoalescer();
     private final java.util.concurrent.atomic.AtomicReference<String> pendingTurnReasoning =
@@ -367,6 +370,19 @@ public class BailianDuplexVoiceEngine {
         asrClient.setMaxSentenceSilenceMs(ms);
     }
 
+    /** 拨号振铃阶段仅预开 ASR 识别通道，用于捕获 VoLTE SIP 183 早媒体空号/停机/忙音公告。 */
+    public void startEarlyMediaAsrOnly() {
+        if (started || earlyMediaAsrStarted || !config.isConfigured()) {
+            return;
+        }
+        earlyMediaAsrStarted = true;
+        asrClient.start();
+    }
+
+    public boolean hasEarlyMediaAsr() {
+        return earlyMediaAsrStarted;
+    }
+
     public void start() {
         if (started) {
             return;
@@ -377,14 +393,20 @@ public class BailianDuplexVoiceEngine {
         ttsClient.resetUsageStats();
         int callSeed = ttsClient.resetCallSeed();
         listenerBackchannel.resetCall(callSeed);
-        asrClient.start();
+        if (!earlyMediaAsrStarted) {
+            asrClient.start();
+        }
+        earlyMediaAsrStarted = false;
         ttsClient.connect();
         listenerBackchannel.prewarmIfConfigured();
     }
 
     public void stop() {
         started = false;
+        earlyMediaAsrStarted = false;
         ipuActive = false;
+        recentAiSpokenForEcho = "";
+        lastAiEchoWindowMs = 0L;
         TurnMetrics.reset();
         listenerBackchannel.stop();
         scheduler.removeCallbacks(dispatchTurnRunnable);
@@ -440,9 +462,15 @@ public class BailianDuplexVoiceEngine {
         return control != null && control.isAiAudibleNow();
     }
 
-    /** 推送一帧下行音频（客户声音）。 */
+    /** 推送一帧下行音频（客户声音；也兼容振铃早媒体仅开 ASR 识别通道）。 */
     public void pushDownlinkAudio(byte[] pcmFrame) {
-        if (!started || pcmFrame == null || pcmFrame.length == 0) {
+        if (pcmFrame == null || pcmFrame.length == 0) {
+            return;
+        }
+        if (!started) {
+            if (earlyMediaAsrStarted) {
+                asrClient.sendAudio(pcmFrame);
+            }
             return;
         }
         asrClient.sendAudio(pcmFrame);
@@ -507,6 +535,11 @@ public class BailianDuplexVoiceEngine {
             Logger.i(TAG, "barge-in confirmed by stop cue: " + normalized);
             lastTimeoutBargeInAtMs = 0L;
             bargeIn();
+            return;
+        }
+        if (isWithinAiEchoWindow() && isLikelyAcousticEcho(normalized, recentAiTextSnapshot())) {
+            Logger.i(TAG, "barge-in ignored, likely acoustic echo: " + normalized);
+            closeBargeInWindow(false);
             return;
         }
         if (BargeInSpeechTracker.isBackchannel(backchannelLists.combined, normalized)) {
@@ -595,6 +628,12 @@ public class BailianDuplexVoiceEngine {
         int baseTokens = maxTokensOverride > 0 ? Math.min(cfgTokens, maxTokensOverride) : cfgTokens;
         int effectiveMaxTokens = useThinkPlan ? Math.max(baseTokens + 55, 150) : baseTokens;
         final StringBuilder spokenBuffer = new StringBuilder();
+        streamReplyAttempt(messages, effectiveMaxTokens, useThinkPlan, gen, spokenBuffer, callback, false);
+    }
+
+    private void streamReplyAttempt(List<BailianLlmClient.Message> messages, int effectiveMaxTokens,
+                                    boolean useThinkPlan, long gen, StringBuilder spokenBuffer,
+                                    ReplyCallback callback, boolean retriedPlanEmpty) {
         final ThinkingStreamFilter thinkFilter = new ThinkingStreamFilter(useThinkPlan,
                 new ThinkingStreamFilter.Listener() {
                     @Override
@@ -654,16 +693,25 @@ public class BailianDuplexVoiceEngine {
                                 || !speechGate.isReplyInFlight()) {
                             return;
                         }
+                        String cleanFull = useThinkPlan
+                                ? (spokenBuffer.length() > 0 ? spokenBuffer.toString().trim()
+                                        : TurnPlan.stripHeader(fullText))
+                                : (fullText == null ? "" : fullText.trim());
+                        if (useThinkPlan && cleanFull.isEmpty() && !retriedPlanEmpty) {
+                            Logger.w(TAG, "llm emitted @plan header without spoken body, retrying direct speech once");
+                            List<BailianLlmClient.Message> retryMessages = new ArrayList<>(messages);
+                            retryMessages.add(BailianLlmClient.Message.system(
+                                    "刚才仅生成了思维头未输出正文，现在请直接输出1~2句自然口语回复，不要再写@plan或>>>。"));
+                            streamReplyAttempt(retryMessages, effectiveMaxTokens, false, gen,
+                                    spokenBuffer, callback, true);
+                            return;
+                        }
                         speechGate.flushTail();
                         if (gen != activeReplyRoundGen || speechGate.isUngroundedTripped()) {
                             return;
                         }
                         scheduler.removeCallbacks(fillerRunnable);
                         lastSynthesisActivityWallMs = TurnMetrics.elapsedNowMs();
-                        String cleanFull = useThinkPlan
-                                ? (spokenBuffer.length() > 0 ? spokenBuffer.toString().trim()
-                                        : TurnPlan.stripHeader(fullText))
-                                : (fullText == null ? "" : fullText.trim());
                         currentRoundFullReply = cleanFull;
                         speechGate.finishReplyStream();
                         ReplyCallback cb = activeReplyCallback;
@@ -809,7 +857,15 @@ public class BailianDuplexVoiceEngine {
         public void onPartial(String text) {
             markAsrFirstResult();
             lastAsrPartial = text == null ? "" : text.trim();
+            if (!started) {
+                if (listener != null) listener.onAsrPartial(text);
+                return;
+            }
             String norm = BargeInSpeechTracker.normalizeForBargeIn(text);
+            if (!norm.isEmpty() && !IMMEDIATE_INTERRUPT_CUE.matcher(norm).matches()
+                    && isWithinAiEchoWindow() && isLikelyAcousticEcho(norm, recentAiTextSnapshot())) {
+                return;
+            }
             if (!norm.isEmpty() && !ipuActive) {
                 ipuActive = true;
                 TurnMetrics.onCustomerIpuStart();
@@ -833,8 +889,19 @@ public class BailianDuplexVoiceEngine {
             markAsrFirstResult();
             ipuActive = false;
             lastAsrPartial = "";
+            if (!started) {
+                if (listener != null) listener.onAsrFinal(text, beginMs, endMs);
+                return;
+            }
             listenerBackchannel.resetUtterance();
             String normalized = BargeInSpeechTracker.normalizeForBargeIn(text);
+            if (!normalized.isEmpty() && !IMMEDIATE_INTERRUPT_CUE.matcher(normalized).matches()
+                    && isWithinAiEchoWindow() && isLikelyAcousticEcho(normalized, recentAiTextSnapshot())) {
+                Logger.i(TAG, "ignore probable acoustic echo final: " + text);
+                closeBargeInWindow(false);
+                TurnMetrics.disarm();
+                return;
+            }
             BargeInSpeechTracker.BackchannelKind bcKind =
                     BargeInSpeechTracker.classifyBackchannelRaw(backchannelLists, text);
             long sinceExemptMs = System.currentTimeMillis() - lastBackchannelExemptedAtMs;
@@ -908,6 +975,7 @@ public class BailianDuplexVoiceEngine {
                 return;
             }
             audioReceived = true;
+            lastAiEchoWindowMs = System.currentTimeMillis() + 450L;
             lastSynthesisActivityWallMs = TurnMetrics.elapsedNowMs();
             if (currentRoundFirstAudibleWallMs <= 0L) {
                 currentRoundFirstAudibleWallMs = TurnMetrics.elapsedNowMs();
@@ -1015,7 +1083,48 @@ public class BailianDuplexVoiceEngine {
         lastSynthesisActivityWallMs = currentRoundStartWallMs;
         currentRoundFirstAudibleWallMs = 0L;
         currentRoundFullReply = TtsTextSanitizer.sanitize(text);
+        recentAiSpokenForEcho = currentRoundFullReply;
+        lastAiEchoWindowMs = System.currentTimeMillis() + 600L;
         speechGate.speakFixed(text, gen);
+    }
+
+    private boolean isWithinAiEchoWindow() {
+        return hasAudibleAiPlayback() || System.currentTimeMillis() <= lastAiEchoWindowMs;
+    }
+
+    private String recentAiTextSnapshot() {
+        String current = currentRoundFullReply;
+        if (current != null && !current.isEmpty()) {
+            return current;
+        }
+        return recentAiSpokenForEcho;
+    }
+
+    /** 比对 ASR 文本与 AI 刚播报内容，识别免提/线路耦合引起的上行回声自打断。 */
+    static boolean isLikelyAcousticEcho(String asrText, String aiText) {
+        String normAsr = BargeInSpeechTracker.normalizeForBargeIn(asrText);
+        String normAi = BargeInSpeechTracker.normalizeForBargeIn(aiText);
+        if (normAsr.length() < 4 || normAi.length() < 4) {
+            return false;
+        }
+        if (normAi.contains(normAsr)) {
+            return true;
+        }
+        if (normAsr.length() > normAi.length() + 4) {
+            return false;
+        }
+        int matchedBigrams = 0;
+        int totalBigrams = normAsr.length() - 1;
+        if (totalBigrams <= 0) {
+            return false;
+        }
+        for (int i = 0; i < totalBigrams; i++) {
+            String bi = normAsr.substring(i, i + 2);
+            if (normAi.contains(bi)) {
+                matchedBigrams++;
+            }
+        }
+        return (matchedBigrams * 1.0d / totalBigrams) >= 0.72d;
     }
 
     long getActiveReplyRoundGenForTest() {

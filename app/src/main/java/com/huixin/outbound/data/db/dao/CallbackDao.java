@@ -41,4 +41,7 @@ public interface CallbackDao {
 
     @Query("UPDATE callback_reminders SET isDone = 1 WHERE id = :id")
     void markDone(long id);
+
+    @Query("UPDATE callback_reminders SET customerName = :name, phone = :phone WHERE customerId = :customerId")
+    void syncCustomerInfo(long customerId, String name, String phone);
 }

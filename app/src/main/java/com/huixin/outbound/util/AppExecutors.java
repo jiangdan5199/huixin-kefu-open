@@ -15,11 +15,12 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class AppExecutors {
 
-    private static final int IO_POOL_SIZE = 4;
+    private static final int IO_POOL_SIZE = 6;
     private static final int AUDIO_POOL_SIZE = 2;
 
     private static volatile ExecutorService ioExecutor;
     private static volatile ExecutorService audioExecutor;
+    private static volatile ExecutorService networkExecutor;
     private static volatile ExecutorService singleExecutor;
     private static volatile Handler mainHandler;
 
@@ -29,6 +30,7 @@ public final class AppExecutors {
     public static void init() {
         io();
         audio();
+        network();
         single();
         main();
     }
@@ -53,6 +55,18 @@ public final class AppExecutors {
             }
         }
         return audioExecutor;
+    }
+
+    /** 网络 HTTP 专用线程池：与本地数据库 IO 池隔离，避免同步探测在弱网下饿死 Room 查询。 */
+    public static ExecutorService network() {
+        if (networkExecutor == null) {
+            synchronized (AppExecutors.class) {
+                if (networkExecutor == null) {
+                    networkExecutor = Executors.newCachedThreadPool(namedFactory("hx-net-"));
+                }
+            }
+        }
+        return networkExecutor;
     }
 
     /** 单线程顺序执行器：用于通话状态机、任务调度等必须串行的逻辑。 */

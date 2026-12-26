@@ -129,7 +129,11 @@ public final class SlotExtractor {
             }
             if (rule.pattern != null) {
                 Matcher matcher = rule.pattern.matcher(text);
-                return matcher.find() ? matcher.group(0) : null;
+                String lastMatch = null;
+                while (matcher.find()) {
+                    lastMatch = matcher.group(0);
+                }
+                return lastMatch;
             }
         }
         return null;
@@ -144,24 +148,24 @@ public final class SlotExtractor {
         return false;
     }
 
-    /** 批量更新已采集槽位。 */
+    /** 批量更新已采集槽位（同一通电话中客户改口/纠偏时允许覆盖最新值）。 */
     public static void update(Map<String, String> collected, String slotsSpec, String customerText) {
         if (collected == null || slotsSpec == null || customerText == null) {
             return;
         }
         for (String slot : slotsSpec.split("[,，、\\s]+")) {
             String name = slot.trim();
-            if (name.isEmpty() || collected.containsKey(name)) {
+            if (name.isEmpty()) {
                 continue;
             }
             String value = extract(name, customerText);
-            if (value != null) {
-                collected.put(name, value);
+            if (value != null && !value.trim().isEmpty()) {
+                collected.put(name, value.trim());
             }
         }
     }
 
-    /** 判断当前阶段的必填槽位是否已全部采集。 */
+    /** 判断当前阶段的必填槽位是否已全部采集（支持“城市/所在城市”等常见别名归一化匹配）。 */
     public static boolean allCollected(String slotsSpec, Map<String, String> collected) {
         if (slotsSpec == null || slotsSpec.trim().isEmpty()) {
             return true;
@@ -169,11 +173,31 @@ public final class SlotExtractor {
         Map<String, String> safe = collected == null ? new LinkedHashMap<>() : collected;
         for (String slot : slotsSpec.split("[,，、\\s]+")) {
             String name = slot.trim();
-            if (!name.isEmpty() && !safe.containsKey(name)) {
+            if (!name.isEmpty() && !hasSlotMatch(safe, name)) {
                 return false;
             }
         }
         return true;
+    }
+
+    private static boolean hasSlotMatch(Map<String, String> safe, String requiredSlot) {
+        String direct = safe.get(requiredSlot);
+        if (direct != null && !direct.trim().isEmpty()) {
+            return true;
+        }
+        for (Map.Entry<String, String> entry : safe.entrySet()) {
+            String key = entry.getKey();
+            String val = entry.getValue();
+            if (key == null || val == null || val.trim().isEmpty()) {
+                continue;
+            }
+            if ((key.contains("城市") && requiredSlot.contains("城市"))
+                    || (key.contains("预算") && requiredSlot.contains("预算"))
+                    || (key.contains("称呼") && requiredSlot.contains("称呼"))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 把已采集槽位格式化为 Prompt 变量。 */

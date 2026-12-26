@@ -18,9 +18,9 @@ public final class PcmResampler {
         return new short[7];
     }
 
-    /** 创建 8kHz→16kHz 多分片连续上采样的滤波器状态（1 个末尾样本）。 */
+    /** 创建 8kHz→16kHz 多分片连续上采样的滤波器状态（[上一帧末样本, 已初始化标志]）。 */
     public static short[] createUpsampleState() {
-        return new short[1];
+        return new short[2];
     }
 
     /** 8kHz → 16kHz：2 倍线性插值，输出长度 = 2 × 输入长度。 */
@@ -28,13 +28,25 @@ public final class PcmResampler {
         return upsample8kTo16k(src, null);
     }
 
-    /** 带跨分片状态的多段 8kHz → 16kHz 上采样，避免分片边界台阶失真。 */
+    /** 带跨分片状态的多段 8kHz → 16kHz 上采样，消除分片边界重复采样台阶失真。 */
     public static short[] upsample8kTo16k(short[] src, short[] state) {
         if (src == null || src.length == 0) {
             return new short[0];
         }
         int count = src.length;
         short[] out = new short[count * 2];
+        if (state != null && state.length >= 2) {
+            int prev = state[1] != 0 ? state[0] : src[0];
+            for (int i = 0; i < count; i++) {
+                int curr = src[i];
+                out[2 * i] = (short) ((prev + curr) >> 1);
+                out[2 * i + 1] = (short) curr;
+                prev = curr;
+            }
+            state[0] = src[count - 1];
+            state[1] = 1;
+            return out;
+        }
         for (int i = 0; i < count; i++) {
             int current = src[i];
             int next = i + 1 < count ? src[i + 1] : current;

@@ -41,4 +41,19 @@ public class PcmResamplerTest {
         Assert.assertEquals(0, PcmResampler.upsample8kTo16k(new short[0]).length);
         Assert.assertEquals(0, PcmResampler.resampleTo(null, 16000, 8000).length);
     }
+
+    @Test
+    public void upsampleChunkBoundaryIsContinuousWithStatefulResampler() {
+        short[] chunk1 = new short[]{100, 200};
+        short[] chunk2 = new short[]{400, 600};
+        short[] state = PcmResampler.createUpsampleState();
+
+        short[] out1 = PcmResampler.upsample8kTo16k(chunk1, state);
+        short[] out2 = PcmResampler.upsample8kTo16k(chunk2, state);
+        Assert.assertEquals(4, out1.length);
+        Assert.assertEquals(4, out2.length);
+        // After chunk1 ends at 200, state transitions smoothly to 400 -> [300, 400, 500, ...] instead of jumping from 0
+        Assert.assertEquals(300, out2[0]);
+        Assert.assertEquals(400, out2[1]);
+    }
 }

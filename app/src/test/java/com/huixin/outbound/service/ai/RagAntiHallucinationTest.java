@@ -53,6 +53,9 @@ public class RagAntiHallucinationTest {
         String promptBlock = LocalRagEngine.formatForPrompt(Collections.emptyList(), true, false);
         Assert.assertTrue(promptBlock.contains("警告：未召回到任何相关知识条目"));
         Assert.assertTrue(UngroundedReplyGuard.containsUngroundedCommitment("我们的违约金一般是5000元，三个工作日退。"));
+        Assert.assertTrue(UngroundedReplyGuard.containsUngroundedCommitment("大概百分之三十左右"));
+        Assert.assertTrue(UngroundedReplyGuard.containsUngroundedCommitment("一般三五个月回本"));
+        Assert.assertFalse(UngroundedReplyGuard.SAFE_FALLBACK.endsWith("？"));
     }
 
     @Test
@@ -166,5 +169,19 @@ public class RagAntiHallucinationTest {
         List<KnowledgeChunkEntity> disabledHits = KnowledgeRepository.rankAndSelect(
                 "月费多少钱", Collections.singletonList(doc), Collections.singletonList(updatedText), 3, t1 + 7000L);
         Assert.assertTrue(disabledHits.isEmpty());
+    }
+
+    @Test
+    public void scenario8_strongMatchBlocksGenericGramAndJoinDedupRemovesOverlap() {
+        KnowledgeChunkEntity unrelatedHowChunk = makeChunk(40L, 0, "年底怎么续费最划算。", "续费 活动");
+        Assert.assertFalse("通用疑问词 '怎么' 不得误判为直接命中违约金提问",
+                KnowledgeRepository.chunkStrongMatchesQuery(unrelatedHowChunk, "合同违约金怎么赔偿？"));
+
+        String original = "第一段介绍核心合作政策与售后服务内容，确保每位加盟商都可以快速上手运营。"
+                + "这是第二段补充的区域保护规则以及日常督导支持细则，全文清晰完整无重复。";
+        List<String> split = com.huixin.outbound.ui.kb.KbChunkFactory.splitText(original);
+        List<KnowledgeChunkEntity> entities = com.huixin.outbound.ui.kb.KbChunkFactory.build(split);
+        String rejoined = com.huixin.outbound.ui.kb.KbChunkFactory.joinChunksForEditing(entities, false);
+        Assert.assertEquals(original, rejoined);
     }
 }

@@ -58,7 +58,6 @@ public class KnowledgeBaseFragment extends BaseFragment implements KbDocAdapter.
     private static final String[] UPLOAD_MIME_TYPES = {
             "application/pdf",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            "application/msword",
             "text/csv",
             "text/plain",
             "text/markdown"

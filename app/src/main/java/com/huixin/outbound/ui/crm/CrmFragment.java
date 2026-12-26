@@ -646,7 +646,7 @@ public class CrmFragment extends BaseFragment {
         }
         int highIntent = 0;
         for (CustomerEntity customer : allCustomers) {
-            if (CrmOptions.GRADE_A.equals(customer.intentGrade) || CrmOptions.GRADE_B.equals(customer.intentGrade)) {
+            if (CrmOptions.GRADE_A.equals(customer.intentGrade)) {
                 highIntent++;
             }
         }

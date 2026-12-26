@@ -398,6 +398,7 @@ final class ScoTakeoverAudio {
     }
 
     private void runCaptureLoop() {
+        AppExecutors.boostThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO, Thread.MAX_PRIORITY);
         AudioRecord record = localRecord;
         if (record == null) {
             captureRunning = false;

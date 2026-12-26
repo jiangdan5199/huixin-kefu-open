@@ -25,7 +25,10 @@ final class CallEventParser {
         END_LOCAL_HANGUP,
         END_REMOTE_HANGUP,
         END_SETUP_CLEARED,
-        END_IDLE_TEXT
+        END_IDLE_TEXT,
+        INCOMING_COLLISION,
+        SCO_PREEMPTED,
+        IDLE_INCOMING_RING
     }
 
     static final class Outcome {
@@ -51,6 +54,12 @@ final class CallEventParser {
     static Outcome parse(int stage, String rawMessage, boolean callActive, boolean wasConnected) {
         String message = rawMessage == null ? "" : rawMessage;
         if (!callActive) {
+            if (message.contains("HFP incoming ring detected") || message.contains("incoming_ringing")) {
+                return new Outcome(Type.IDLE_INCOMING_RING, "目标手机有来电呼入");
+            }
+            if (message.contains("HFP caller number=")) {
+                return new Outcome(Type.IDLE_INCOMING_RING, extractPartyDetail(message, "HFP caller number="));
+            }
             if (message.contains("call state idle") || message.contains("call=0 setup=0")
                     || message.contains("remote_hangup")) {
                 return new Outcome(Type.IDLE_CLEANUP_SESSION, "");
@@ -110,8 +119,11 @@ final class CallEventParser {
             case "outgoing_dialing":
                 return new Outcome(Type.UPDATE_DIALING, "正在拨号");
             case "outgoing_alerting":
-            case "incoming_ringing":
                 return new Outcome(Type.UPDATE_RINGING, "对方振铃中");
+            case "incoming_ringing":
+                return new Outcome(Type.INCOMING_COLLISION, "检测到另一路来电呼入");
+            case "sco_audio_preempted":
+                return new Outcome(Type.SCO_PREEMPTED, "目标手机通话音频被切换至听筒或其它应用，真实通话可能仍在继续");
             case "connected":
             case "connected_sco_rx":
                 return new Outcome(Type.ON_CONNECTED, "");
@@ -128,5 +140,16 @@ final class CallEventParser {
             default:
                 return null;
         }
+    }
+
+    private static String extractPartyDetail(String message, String prefix) {
+        int idx = message.indexOf(prefix);
+        if (idx < 0) {
+            return "目标手机有来电呼入";
+        }
+        String tail = message.substring(idx + prefix.length()).trim();
+        int spaceIdx = tail.indexOf(' ');
+        String masked = spaceIdx > 0 ? tail.substring(0, spaceIdx) : tail;
+        return masked.isEmpty() ? "目标手机有来电呼入" : ("目标手机有客户来电回拨（" + masked + "）");
     }
 }

@@ -18,7 +18,7 @@ public final class TurnPlan {
             Pattern.DOTALL);
 
     private static final Pattern KEY_SPLIT_PATTERN = Pattern.compile(
-            "\\s*(?:[,，|;；]\\s*|\\s+)(?=(?:act|action|tone|gap|commit|adv|end|intent|cb_time|cbTime|sentiment|concern|chk|check)\\s*[=:])");
+            "\\s*(?:[,，|;；]\\s*|\\s+)(?=(?:act|action|tone|gap|commit|adv|end|intent|cb_time|cbTime|sentiment|sent|concern|conc|chk|check)\\s*[=:])");
 
     public final String act;
     public final String tone;
@@ -123,9 +123,11 @@ public final class TurnPlan {
                     cbTime = val;
                     break;
                 case "sentiment":
+                case "sent":
                     sentiment = val;
                     break;
                 case "concern":
+                case "conc":
                     concern = val;
                     break;
                 case "chk":

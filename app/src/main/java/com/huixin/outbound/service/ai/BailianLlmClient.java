@@ -113,7 +113,11 @@ public class BailianLlmClient {
     BailianLlmClient(BailianConfig config, OkHttpClient httpClient,
                      String chatUrlOverride, long[] retryBackoffMs) {
         this.config = config;
-        this.httpClient = httpClient;
+        this.httpClient = httpClient == null ? null
+                : httpClient.newBuilder()
+                        .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
+                        .callTimeout(35, java.util.concurrent.TimeUnit.SECONDS)
+                        .build();
         this.chatUrlOverride = chatUrlOverride;
         this.retryBackoffMs = (retryBackoffMs == null || retryBackoffMs.length == 0)
                 ? RETRY_BACKOFF_MS : retryBackoffMs;
@@ -134,7 +138,7 @@ public class BailianLlmClient {
             notifyError(callback, new IllegalStateException("百炼密钥或业务空间包含非法字符"));
             return handle;
         }
-        AppExecutors.io().execute(() -> executeWithRetry(request, handle, callback));
+        AppExecutors.network().execute(() -> executeWithRetry(request, handle, callback));
         return handle;
     }
 
@@ -320,23 +324,28 @@ public class BailianLlmClient {
     }
 
     /** 非流式单次探测调用（不重试，用于连通测试与密钥校验快速返回错误码）。 */
-    public void completeOnce(List<Message> messages, float temperature, int maxTokens, Callback callback) {
-        executeComplete(messages, temperature, maxTokens, 1, callback);
+    public StreamHandle completeOnce(List<Message> messages, float temperature, int maxTokens, Callback callback) {
+        return executeComplete(messages, temperature, maxTokens, 1, callback);
     }
 
-    private void executeComplete(List<Message> messages, float temperature, int maxTokens,
-                                 int maxAttempts, Callback callback) {
+    private StreamHandle executeComplete(List<Message> messages, float temperature, int maxTokens,
+                                         int maxAttempts, Callback callback) {
+        StreamHandle handle = new StreamHandle();
         String body = buildNonStreamRequestBody(messages, temperature, maxTokens);
         Request request;
         try {
             request = buildChatRequest(body, false);
         } catch (IllegalArgumentException error) {
             notifyError(callback, new IllegalStateException("百炼密钥或业务空间包含非法字符"));
-            return;
+            return handle;
         }
-        AppExecutors.io().execute(() -> {
+        AppExecutors.network().execute(() -> {
             for (int attempt = 0; attempt < maxAttempts; attempt++) {
+                if (handle.isCancelled()) {
+                    return;
+                }
                 Call call = httpClient.newCall(request);
+                handle.attach(call);
                 try (Response response = call.execute()) {
                     if (isRetryable(response.code()) && attempt < maxAttempts - 1) {
                         long delay = retryBackoffMs[Math.min(attempt, retryBackoffMs.length - 1)];
@@ -351,11 +360,14 @@ public class BailianLlmClient {
                         return;
                     }
                     String content = extractMessageContent(text);
-                    if (callback != null) {
+                    if (callback != null && !handle.isCancelled()) {
                         AppExecutors.runOnMain(() -> callback.onComplete(content));
                     }
                     return;
                 } catch (Exception error) {
+                    if (handle.isCancelled() || call.isCanceled()) {
+                        return;
+                    }
                     if (attempt < maxAttempts - 1) {
                         long delay = retryBackoffMs[Math.min(attempt, retryBackoffMs.length - 1)];
                         Logger.w(TAG, "llm complete error, retry in " + delay + "ms: " + error.getMessage());
@@ -369,6 +381,7 @@ public class BailianLlmClient {
             }
             notifyError(callback, new IllegalStateException("LLM 重试次数已用尽"));
         });
+        return handle;
     }
 
     private String buildNonStreamRequestBody(List<Message> messages, float temperature, int maxTokens) {

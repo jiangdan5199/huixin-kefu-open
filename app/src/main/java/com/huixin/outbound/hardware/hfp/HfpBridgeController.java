@@ -210,6 +210,10 @@ public class HfpBridgeController {
         return linkStateTracker.isHfpConnected();
     }
 
+    public boolean isPeerPhoneBusy() {
+        return linkStateTracker.isPeerPhoneBusy();
+    }
+
     public String getBoundMac() {
         return prefs.getBoundMac();
     }

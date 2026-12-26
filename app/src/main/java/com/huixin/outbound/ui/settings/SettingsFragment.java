@@ -193,15 +193,26 @@ public class SettingsFragment extends BaseFragment {
 
     /** 导出客户名单与通话记录为 JSON 备份文件。 */
     private void exportData() {
-        toast("正在导出…");
+        toast("正在导出完整备份…");
         SettingsExportHelper.export(requireContext(), new SettingsExportHelper.OnExportedListener() {
             @Override
             public void onExported(int customerCount, int recordCount, String path) {
-                toast("已生成备份：" + customerCount + " 位客户、" + recordCount + " 条录音纪要");
+                if (!isAdded()) {
+                    return;
+                }
+                toast("已生成备份：" + customerCount + " 位客户、" + recordCount + " 条通话及明细");
                 if (binding != null) {
                     binding.setExportValue.setText("最近备份：" + customerCount + " 位客户 · "
-                            + recordCount + " 条录音纪要 · " + path);
+                            + recordCount + " 条通话 · " + path);
                 }
+                ConfirmDialog.show(requireContext(), "数据备份已生成",
+                        "已保存完整 JSON 备份（含客户、通话转写明细、回拨与任务）：\n" + path
+                                + "\n\n是否立即通过系统分享发送或另存为？",
+                        "分享/保存", false, () -> {
+                            if (!SettingsExportHelper.shareBackupFile(requireContext(), path)) {
+                                toast("未能调起分享，文件已保存在：" + path);
+                            }
+                        });
             }
 
             @Override

@@ -13,7 +13,10 @@ import java.util.List;
  */
 final class BatchCallWindowHelper {
 
+    private static final long WAKELOCK_TIMEOUT_MS = 10L * 60L * 1000L;
+    private static final long WAKELOCK_RENEW_INTERVAL_MS = 7L * 60L * 1000L;
     private PowerManager.WakeLock wakeLock;
+    private long wakeLockAcquiredAtMs;
 
     static OutboundTaskEntity pickNextRunning(List<OutboundTaskEntity> runningTasks, long lastTaskId) {
         int index = 0;
@@ -48,16 +51,21 @@ final class BatchCallWindowHelper {
     }
 
     synchronized void acquireWakeLock(Context context) {
-        if (wakeLock != null && wakeLock.isHeld()) {
+        long now = System.currentTimeMillis();
+        if (wakeLock != null && wakeLock.isHeld()
+                && (now - wakeLockAcquiredAtMs) < WAKELOCK_RENEW_INTERVAL_MS) {
             return;
         }
-        PowerManager powerManager = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
-        if (powerManager == null) {
-            return;
+        if (wakeLock == null) {
+            PowerManager powerManager = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+            if (powerManager == null) {
+                return;
+            }
+            wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "HuixinOutbound:CallService");
+            wakeLock.setReferenceCounted(false);
         }
-        wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "HuixinOutbound:CallService");
-        wakeLock.setReferenceCounted(false);
-        wakeLock.acquire(10 * 60 * 1000L);
+        wakeLock.acquire(WAKELOCK_TIMEOUT_MS);
+        wakeLockAcquiredAtMs = now;
     }
 
     synchronized void releaseWakeLock() {
@@ -65,5 +73,6 @@ final class BatchCallWindowHelper {
             wakeLock.release();
         }
         wakeLock = null;
+        wakeLockAcquiredAtMs = 0L;
     }
 }

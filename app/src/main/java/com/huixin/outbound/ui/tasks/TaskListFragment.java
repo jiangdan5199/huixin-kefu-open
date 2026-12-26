@@ -374,7 +374,11 @@ public class TaskListFragment extends BaseFragment {
                 repository.enqueueCustomers(newTaskId, customerIds, new RepositoryCallback<Integer>() {
                     @Override
                     public void onSuccess(Integer added) {
-                        toast("已复制任务并同步 " + (added == null ? 0 : added) + " 位客户");
+                        int count = added == null ? 0 : added;
+                        int filtered = customerIds.size() - count;
+                        String msg = "已复制任务并同步 " + count + " 位客户"
+                                + (filtered > 0 ? "（已自动跳过 " + filtered + " 位禁呼/重复客户）" : "");
+                        toast(msg);
                     }
 
                     @Override

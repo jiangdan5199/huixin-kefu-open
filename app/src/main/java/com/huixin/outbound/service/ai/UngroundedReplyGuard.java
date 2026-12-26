@@ -9,13 +9,13 @@ import java.util.regex.Pattern;
 public final class UngroundedReplyGuard {
 
     public static final String SAFE_FALLBACK =
-            "具体的费用和政策标准我先帮您记下来，挂机后专员发准确文字明细给您核对，您看方便吗？";
+            "具体的费用和政策标准我先帮您记下来，挂机后专员发准确文字明细给您核对。";
 
     private static final Pattern DIGIT_COMMITMENT = Pattern.compile(
             "\\d+(?:\\.\\d+)?\\s*(?:元|块|块钱|万|万元|w|W|千|百|%|折|年|个月|天内)");
 
     private static final Pattern CHINESE_MONEY_COMMITMENT = Pattern.compile(
-            "(?:[一二两三四五六七八九十百千万几]+)[万千百块元折]");
+            "(?:[半一二两三四五六七八九十百千万几]+)[成万千百块元折个月年]|百分之[一二两三四五六七八九十百几]+");
 
     private static final Pattern ABSOLUTE_CLAIM = Pattern.compile(
             "(?:百分百|百分之百|零风险|保本|包赚|包回本|肯定赚钱|肯定回本|绝对不会亏|免费送|全额退|无条件退)");

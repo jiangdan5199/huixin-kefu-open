@@ -103,7 +103,15 @@ public final class CustomerRepository {
             if (customer.createdAt <= 0) {
                 customer.createdAt = now;
             }
-            customerDao.update(customer);
+            CustomerEntity previous = customerDao.loadById(customer.id);
+            String oldPhone = previous == null ? "" : PhoneUtil.normalize(previous.phone);
+            db.runInTransaction(() -> {
+                customerDao.update(customer);
+                String safeName = customer.name == null ? "" : customer.name.trim();
+                String targetOldPhone = oldPhone.isEmpty() ? customer.phone : oldPhone;
+                db.callDao().syncCustomerInfo(targetOldPhone, customer.phone, safeName);
+                db.callbackDao().syncCustomerInfo(customer.id, safeName, customer.phone);
+            });
             return customer.id;
         }, cb);
     }

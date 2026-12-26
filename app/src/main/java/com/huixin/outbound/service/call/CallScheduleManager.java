@@ -23,10 +23,17 @@ public final class CallScheduleManager {
     private static final String TAG = "CallSchedule";
     private static final int REQ_TASK_WAKE = 0x6201;
     private static final int REQ_CALLBACK_ALARM = 0x6202;
+    private static final String NOTIFIED_PREFS = "hx_callback_notified";
+    private static final String KEY_PREFIX = "rem_";
 
     static final String ACTION_WAKE_TASKS = "com.huixin.outbound.action.WAKE_TASKS";
     static final String ACTION_CALLBACK_DUE = "com.huixin.outbound.action.CALLBACK_DUE";
     static final String EXTRA_REMINDER_ID = "reminder_id";
+    public static final String EXTRA_OPEN_CALLBACKS = "open_callbacks";
+
+    interface NotifiedLookup {
+        long getNotifiedRemindAt(long reminderId);
+    }
 
     private CallScheduleManager() {
     }
@@ -60,7 +67,49 @@ public final class CallScheduleManager {
         manager.cancel(pendingBroadcast(app, REQ_TASK_WAKE, intent));
     }
 
-    /** 根据数据库中最近一条未完成预约回拨重新设置/取消系统闹钟。 */
+    /** 记录某条预约回拨已按当前 remindAt 弹出通知，避免逾期记录每 2~5 秒无限重设闹钟刷屏。 */
+    public static void markCallbackNotified(Context context, long reminderId, long remindAtMs) {
+        if (context == null || reminderId <= 0L) {
+            return;
+        }
+        context.getApplicationContext()
+                .getSharedPreferences(NOTIFIED_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putLong(KEY_PREFIX + reminderId, remindAtMs)
+                .apply();
+    }
+
+    /** 清理已完成或删除的预约提醒已通知标记。 */
+    public static void clearCallbackNotified(Context context, long reminderId) {
+        if (context == null || reminderId <= 0L) {
+            return;
+        }
+        context.getApplicationContext()
+                .getSharedPreferences(NOTIFIED_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_PREFIX + reminderId)
+                .apply();
+    }
+
+    static CallbackReminderEntity selectNextUnnotifiedReminder(
+            List<CallbackReminderEntity> pending, NotifiedLookup lookup) {
+        if (pending == null || pending.isEmpty()) {
+            return null;
+        }
+        for (CallbackReminderEntity item : pending) {
+            if (item == null || item.isDone) {
+                continue;
+            }
+            long notifiedForAt = lookup == null ? Long.MIN_VALUE : lookup.getNotifiedRemindAt(item.id);
+            if (notifiedForAt == item.remindAt) {
+                continue;
+            }
+            return item;
+        }
+        return null;
+    }
+
+    /** 根据数据库中最近一条尚未通知过的未完成预约回拨重新设置/取消系统闹钟。 */
     public static void rescheduleNextCallback(Context context) {
         if (context == null) {
             return;
@@ -73,12 +122,15 @@ public final class CallScheduleManager {
                 if (manager == null) {
                     return;
                 }
-                if (pending == null || pending.isEmpty()) {
+                android.content.SharedPreferences notifiedPrefs =
+                        app.getSharedPreferences(NOTIFIED_PREFS, Context.MODE_PRIVATE);
+                CallbackReminderEntity nearest = selectNextUnnotifiedReminder(
+                        pending, id -> notifiedPrefs.getLong(KEY_PREFIX + id, Long.MIN_VALUE));
+                if (nearest == null) {
                     Intent cancelIntent = new Intent(app, CallScheduleReceiver.class).setAction(ACTION_CALLBACK_DUE);
                     manager.cancel(pendingBroadcast(app, REQ_CALLBACK_ALARM, cancelIntent));
                     return;
                 }
-                CallbackReminderEntity nearest = pending.get(0);
                 long now = System.currentTimeMillis();
                 long triggerAt = Math.max(now + 2000L, nearest.remindAt);
                 Intent intent = new Intent(app, CallScheduleReceiver.class)

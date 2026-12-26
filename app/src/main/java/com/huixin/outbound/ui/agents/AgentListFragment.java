@@ -332,6 +332,10 @@ public class AgentListFragment extends BaseFragment {
     }
 
     private void showCustomerPicker(AgentEntity agent) {
+        if (agent == null || !agent.enabled) {
+            toast("该智能体已停用，请先开启右侧开关后再发起拨号");
+            return;
+        }
         AgentCustomerPickerSheet.show(requireContext(), agent, customer ->
                 OutboundDialHelper.dialWithAgent(requireContext(), agent.id, customer.id, customer.name,
                         customer.phone, (success, message) -> {

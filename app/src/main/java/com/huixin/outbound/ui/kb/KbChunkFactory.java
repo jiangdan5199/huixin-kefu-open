@@ -80,6 +80,51 @@ public final class KbChunkFactory {
         return chunks;
     }
 
+    /** 将切片列表还原为编辑文本框原文，自动去除非 FAQ 切片拼接时产生的 40 字 overlap 重叠片段。 */
+    public static String joinChunksForEditing(List<KnowledgeChunkEntity> chunks, boolean isFaq) {
+        if (chunks == null || chunks.isEmpty()) {
+            return "";
+        }
+        if (isFaq) {
+            StringBuilder builder = new StringBuilder();
+            for (KnowledgeChunkEntity chunk : chunks) {
+                if (chunk == null || chunk.chunkText == null || chunk.chunkText.trim().isEmpty()) {
+                    continue;
+                }
+                if (builder.length() > 0) {
+                    builder.append("\n\n");
+                }
+                builder.append(chunk.chunkText.trim());
+            }
+            return builder.toString();
+        }
+        StringBuilder merged = new StringBuilder();
+        for (KnowledgeChunkEntity chunk : chunks) {
+            if (chunk == null || chunk.chunkText == null) {
+                continue;
+            }
+            String piece = chunk.chunkText.trim();
+            if (piece.isEmpty()) {
+                continue;
+            }
+            if (merged.length() == 0) {
+                merged.append(piece);
+                continue;
+            }
+            int maxOverlap = Math.min(OVERLAP_CHARS + 20, Math.min(merged.length(), piece.length()));
+            int overlap = 0;
+            for (int len = maxOverlap; len >= 6; len--) {
+                if (merged.substring(merged.length() - len).equals(piece.substring(0, len))) {
+                    overlap = len;
+                    break;
+                }
+            }
+            String appendPart = overlap > 0 ? piece.substring(overlap) : ("\n\n" + piece);
+            merged.append(appendPart);
+        }
+        return merged.toString();
+    }
+
     /** 正文预览：取前 200 个字符。 */
     public static String previewOf(String text) {
         if (text == null) {

@@ -279,8 +279,7 @@ public final class CallStatsQuery {
                             String agentAvatar = cursor.getString(11);
 
                             boolean connected = CallAttemptEntity.STATUS_CONNECTED.equals(status);
-                            boolean highIntent = IntentGradeChip.GRADE_A.equals(grade)
-                                    || IntentGradeChip.GRADE_B.equals(grade);
+                            boolean highIntent = IntentGradeChip.GRADE_A.equals(grade);
                             totalCalls++;
                             totalBargeIns += bargeIns;
                             totalSilenceProbes += probes;

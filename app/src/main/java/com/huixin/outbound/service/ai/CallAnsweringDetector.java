@@ -18,6 +18,7 @@ public final class CallAnsweringDetector {
         CARRIER_INVALID_NUMBER,
         CARRIER_BUSY_OR_UNREACHABLE,
         VOICEMAIL,
+        CARRIER_RBT_WAIT,
         PHONE_ASSISTANT_PICKUP,
         PHONE_ASSISTANT_END
     }
@@ -84,6 +85,9 @@ public final class CallAnsweringDetector {
             "(?:(?:机主|主人|用户).{0,6}(?:已拒接|拒接了|不方便接听|让您先挂|说不需要)"
                     + "|(?:通话助手|电话助手|来电助手|小布|小艺|小爱).{0,12}(?:已拒接|拒接|挂断|挂机|已为您留言结束))");
 
+    private static final Pattern ENTERPRISE_RBT_WAIT_PATTERN = Pattern.compile(
+            "(?:欢迎致电|感谢致电|正在为您接通|正在为您转接|电话正在接通中|请不要挂机|请稍候|稍等片刻|来电彩铃|视频彩铃)");
+
     private static final Pattern IN_ASSISTANT_END_PATTERN = Pattern.compile(
             "(?:已(?:为您|帮您)?(?:记录|转告|传达|发送给机主|留言)"
                     + "|(?:转告|通知)(?:机主|主人).{0,8}(?:再联系|回复|回电)"
@@ -121,19 +125,24 @@ public final class CallAnsweringDetector {
         if (PRE_MODE_ASSISTANT_REJECT_PATTERN.matcher(norm).find()) {
             return new Detection(Kind.PHONE_ASSISTANT_END, "电话助手已拒接/结束");
         }
+        if (ENTERPRISE_RBT_WAIT_PATTERN.matcher(norm).find()) {
+            return new Detection(Kind.CARRIER_RBT_WAIT, "企业彩铃或等待接通提示");
+        }
         if (isFinal && ASSISTANT_PICKUP_PATTERN.matcher(norm).find()) {
             return new Detection(Kind.PHONE_ASSISTANT_PICKUP, "电话助手代接，未转本人");
         }
         return NONE;
     }
 
-    /** 仅用于流式 partial 快速判断是否为通话助手（用于在响铃后半段抑制真人开场白）。 */
+    /** 仅用于流式 partial 快速判断是否为通话助手或企业彩铃（用于在响铃后半段/接通初期抑制真人开场白）。 */
     public static boolean looksLikeAssistantPartial(String rawText, int realHumanTurns, long elapsedMs) {
         if (rawText == null || realHumanTurns > 0 || elapsedMs > MAX_CARRIER_DETECT_MS) {
             return false;
         }
         String norm = normalize(rawText);
-        return norm.length() >= 4 && ASSISTANT_PICKUP_PATTERN.matcher(norm).find();
+        return norm.length() >= 4
+                && (ASSISTANT_PICKUP_PATTERN.matcher(norm).find()
+                || ENTERPRISE_RBT_WAIT_PATTERN.matcher(norm).find());
     }
 
     /**

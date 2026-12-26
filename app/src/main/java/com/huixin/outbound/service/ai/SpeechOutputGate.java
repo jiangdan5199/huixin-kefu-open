@@ -233,9 +233,14 @@ final class SpeechOutputGate {
 
     void speakFixed(String text, long roundGen) {
         synchronized (lock) {
+            if (ttsRoundOpen) {
+                ttsClient.cancelRound();
+                ttsRoundOpen = false;
+            }
             this.activeRoundGen = roundGen;
             sentenceBuffer.setLength(0);
             dispatchedText.setLength(0);
+            gatedSentences.clear();
             if (roundGen > 0L) {
                 speechTracker.beginRound(roundGen);
             } else {

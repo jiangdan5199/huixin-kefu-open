@@ -12,7 +12,27 @@
 #include <sstream>
 #include <utility>
 
+#include <sys/types.h>
+#include <unistd.h>
+
 namespace hfp {
+
+namespace {
+
+std::string resolveLinkKeyDbPath() {
+    std::ifstream cmd("/proc/self/cmdline", std::ios::binary);
+    std::string pkg;
+    if (cmd.is_open()) {
+        std::getline(cmd, pkg, '\0');
+    }
+    if (!pkg.empty() && pkg.find('/') == std::string::npos) {
+        unsigned long userId = static_cast<unsigned long>(::getuid()) / 100000UL;
+        return "/data/user/" + std::to_string(userId) + "/" + pkg + "/files/dialer_link_keys.db";
+    }
+    return LINK_KEY_DB_FILE;
+}
+
+}  // namespace
 
 bool parseHexKey(const std::string& hex, std::array<uint8_t, 16>& out) {
     if (hex.size() != 32) {
@@ -42,7 +62,11 @@ std::string encodeHexKey(const std::array<uint8_t, 16>& key) {
 
 
 void loadPersistedLinkKeys(std::unordered_map<std::string, std::array<uint8_t, 16>>& db) {
-    std::ifstream in(LINK_KEY_DB_FILE);
+    const std::string path = resolveLinkKeyDbPath();
+    std::ifstream in(path);
+    if (!in.is_open() && path != LINK_KEY_DB_FILE) {
+        in.open(LINK_KEY_DB_FILE);
+    }
     if (!in.is_open()) {
         return;
     }
@@ -65,7 +89,11 @@ void loadPersistedLinkKeys(std::unordered_map<std::string, std::array<uint8_t, 1
 
 
 void savePersistedLinkKeys(const std::unordered_map<std::string, std::array<uint8_t, 16>>& db) {
-    std::ofstream out(LINK_KEY_DB_FILE, std::ios::trunc);
+    const std::string path = resolveLinkKeyDbPath();
+    std::ofstream out(path, std::ios::trunc);
+    if (!out.is_open() && path != LINK_KEY_DB_FILE) {
+        out.open(LINK_KEY_DB_FILE, std::ios::trunc);
+    }
     if (!out.is_open()) {
         return;
     }

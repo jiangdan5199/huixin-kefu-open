@@ -96,7 +96,11 @@ public final class OutboundDialHelper {
                             notifyResult(callback, false, dncReason);
                             return;
                         }
-                        proceedAfterDncCheck(context, agentId, customerId, customerName,
+                        long resolvedCustomerId = customerId > 0L
+                                ? customerId : (existing != null ? existing.id : 0L);
+                        String resolvedName = (customerName == null || customerName.trim().isEmpty())
+                                ? (existing != null ? existing.name : "") : customerName;
+                        proceedAfterDncCheck(context, agentId, resolvedCustomerId, resolvedName,
                                 normalizedPhone, note, preflight, callback);
                     }
 

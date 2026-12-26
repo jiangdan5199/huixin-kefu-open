@@ -102,6 +102,7 @@ public class IntentOverviewFragment extends BaseFragment {
             if (records != null) {
                 allRecords.addAll(records);
             }
+            loadTodayConnected();
             refreshAll();
         });
     }

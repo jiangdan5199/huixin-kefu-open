@@ -541,9 +541,10 @@
             android:padding="10dp">
 
             <TextView
+                android:id="@+id/liveTranscriptTitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="实时对话转写（自动录音中）"
+                android:text="实时对话转写"
                 android:textAppearance="@style/TextAppearance.HX.BodyLg"
                 android:textColor="@color/ink_primary"
                 android:textStyle="bold" />

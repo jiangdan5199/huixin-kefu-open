@@ -252,6 +252,48 @@ std::vector<NativeEvent> HfpStackEngine::tick(int64_t nowMs) {
         stage_ >= STAGE_RFCOMM_CONNECTED &&
         stage_ <= STAGE_READY;
 
+    if (scoReason19VerifyPending_) {
+        if (!scoReason19ClccSent_ && slcReadyForSco && rfcommDlciEstablished_ && rfcommRemoteCid_ != 0) {
+            const uint8_t dlci = static_cast<uint8_t>(rfcommChannel_ << 1);
+            const std::string clccCmd = "AT+CLCC\r";
+            const std::vector<uint8_t> info(clccCmd.begin(), clccCmd.end());
+            const std::vector<uint8_t> frame = rfcommBuildFrame(
+                rfcommAddressByte(dlci, true),
+                RFCOMM_CTRL_UIH_TX,
+                info,
+                std::optional<uint8_t>{7}
+            );
+            emitOutbound(
+                out,
+                EVENT_OUTBOUND_HCI,
+                STAGE_HFP_SLC,
+                0x2012,
+                aclL2capPacket(aclHandle_, rfcommRemoteCid_, frame),
+                "HFP reason=19 AT+CLCC verify"
+            );
+            emitStatus(out, STAGE_HFP_SLC, "runtime HFP AT sent: AT+CLCC (reason19 verify)");
+            scoReason19ClccSent_ = true;
+            lastClccPollAtMs_ = nowMs;
+        } else if (nowMs - scoReason19VerifySinceMs_ >= 1500) {
+            const bool hadEverConnected = callEverConnected_ || callActive_;
+            callActive_ = false;
+            callSetupActive_ = false;
+            callIndicatorValue_ = 0;
+            callSetupIndicatorValue_ = 0;
+            callStateUpdatedMs_ = nowMs;
+            scoReason19VerifyPending_ = false;
+            scoReason19ClccSent_ = false;
+            callEverConnected_ = false;
+            localOutgoingPending_ = false;
+            localHangupPending_ = false;
+            localAnswerPending_ = false;
+            emitStatus(out, STAGE_READY,
+                    hadEverConnected ? "HFP call event remote_hangup_connected" : "HFP call event setup_cleared");
+            emitStatus(out, STAGE_READY, "HFP call state idle");
+            emitStatus(out, STAGE_READY, "HFP call indicators call=0 setup=0");
+        }
+    }
+
     if (
         slcReadyForSco &&
         (localAnswerPending_ || localOutgoingPending_) &&

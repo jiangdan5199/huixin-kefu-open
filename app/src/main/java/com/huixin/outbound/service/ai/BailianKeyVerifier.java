@@ -26,8 +26,27 @@ public final class BailianKeyVerifier {
     private static final String TAG = "KeyVerifier";
     /** 单次校验超时（秒）。 */
     private static final long TIMEOUT_SEC = 10L;
-    /** 校验结果有效期：超过后下次拨号重新校验。 */
-    private static final long VALID_MS = 30 * 60 * 1000L;
+    /** 校验结果有效期：缩短至 5 分钟，欠费/吊销/异常后可更快发现。 */
+    private static final long VALID_MS = 5 * 60 * 1000L;
+
+    public static boolean isAuthOrQuotaError(String message) {
+        if (message == null || message.trim().isEmpty()) {
+            return false;
+        }
+        String lower = message.toLowerCase(java.util.Locale.US);
+        return lower.contains("401")
+                || lower.contains("403")
+                || lower.contains("429")
+                || lower.contains("invalidapikey")
+                || lower.contains("unauthorized")
+                || lower.contains("arrearage")
+                || lower.contains("quota")
+                || lower.contains("insufficient")
+                || lower.contains("forbidden")
+                || message.contains("额度")
+                || message.contains("欠费")
+                || message.contains("API Key");
+    }
 
     /** 校验结论。 */
     public static final class Result {
@@ -118,7 +137,7 @@ public final class BailianKeyVerifier {
         final String[] detail = {""};
         List<BailianLlmClient.Message> messages = new ArrayList<>();
         messages.add(BailianLlmClient.Message.user("ok"));
-        new BailianLlmClient(config, BailianAsrClient.defaultHttpClient())
+        BailianLlmClient.StreamHandle handle = new BailianLlmClient(config, BailianAsrClient.defaultHttpClient())
                 .completeOnce(messages, 0.0f, 8, new BailianLlmClient.Callback() {
                     @Override
                     public void onToken(String delta) {
@@ -139,8 +158,11 @@ public final class BailianKeyVerifier {
                     }
                 });
         try {
-            latch.await(TIMEOUT_SEC, TimeUnit.SECONDS);
+            if (!latch.await(TIMEOUT_SEC, TimeUnit.SECONDS)) {
+                handle.cancel();
+            }
         } catch (InterruptedException interrupted) {
+            handle.cancel();
             Thread.currentThread().interrupt();
         }
         if (ok.get()) {

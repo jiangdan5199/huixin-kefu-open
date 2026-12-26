@@ -176,6 +176,9 @@ public final class CustomerPickerSheet {
 
         private String buildMeta(CustomerEntity item) {
             StringBuilder builder = new StringBuilder(PhoneUtil.mask(item.phone));
+            if (com.huixin.outbound.service.call.CustomerDncPolicy.isBlocked(item)) {
+                builder.append(" · 已禁呼");
+            }
             Map<String, String> vars = CallJsonParser.parseSlots(item.customVarsJson);
             String city = vars.get("城市");
             if (city == null) {

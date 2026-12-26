@@ -86,6 +86,7 @@ bool UsbScoIsoTransport::Impl::queueOutboundScoPacket(const std::vector<uint8_t>
 }
 
 void UsbScoIsoTransport::Impl::runLoop() {
+    ::setpriority(PRIO_PROCESS, 0, -16);
     std::unordered_map<usbdevfs_urb*, std::unique_ptr<OwnedUrb>> inflight;
     bool inboundReady = false;
 
@@ -152,7 +153,11 @@ void UsbScoIsoTransport::Impl::runLoop() {
         }
 
         std::unique_lock<std::mutex> lock(queueMutex_);
-        cv_.wait_for(lock, std::chrono::milliseconds(2), [this]() {
+        // 当既无出站语音又尚未收到入站数据（空闲待命）时适度拉长等待周期，避免 500Hz 空轮询耗电
+        const auto waitMs = outboundQueue_.empty() && inboundEmptyUrbs_ >= 16
+                ? std::chrono::milliseconds(10)
+                : std::chrono::milliseconds(2);
+        cv_.wait_for(lock, waitMs, [this]() {
             return !running_ || !outboundQueue_.empty();
         });
     }

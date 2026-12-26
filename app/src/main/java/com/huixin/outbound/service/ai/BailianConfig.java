@@ -80,7 +80,7 @@ public final class BailianConfig {
                 ttsModel,
                 prefs.getTtsSampleRate(),
                 TtsVoiceCatalog.resolveApiVoice(prefs.getTtsVoice(), ttsModel),
-                "",
+                prefs.getTtsInstruction(),
                 prefs.getLlmTemperature(),
                 prefs.getLlmMaxTokens());
     }

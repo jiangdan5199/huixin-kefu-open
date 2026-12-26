@@ -48,6 +48,25 @@ public final class TaskRetryPolicy {
         return HOUR_MS;
     }
 
+    /**
+     * 计算下次允许重呼的时间戳：对于“次日”策略，若 24h 后恰好错过任务允许时段（例如 17:59 未接 +24h 落在 18:00 窗口外），
+     * 自动校准到次日第一个合法时段起点，防止顺延至第 3 天。
+     */
+    public static long computeNextRetryAtMs(OutboundTaskEntity task, long nowMs) {
+        String policy = task == null || task.retryPolicy == null ? "" : task.retryPolicy.trim();
+        long candidate = nowMs + retryDelayMs(task);
+        if (policy.contains("次日") && task != null && task.scheduleWindow != null
+                && com.huixin.outbound.util.TimeUtil.hasValidWindows(task.scheduleWindow)
+                && !com.huixin.outbound.util.TimeUtil.isWithinWindow(task.scheduleWindow, candidate)) {
+            long tomorrowStart = com.huixin.outbound.util.TimeUtil.nextWindowStart(
+                    task.scheduleWindow, com.huixin.outbound.util.TimeUtil.endOfToday());
+            if (tomorrowStart > nowMs) {
+                return tomorrowStart;
+            }
+        }
+        return candidate;
+    }
+
     /** 优先取任务级防频呼区间（秒），无效时回落到全局设置。 */
     public static int[] cooldownRangeSec(OutboundTaskEntity task, int globalMinSec, int globalMaxSec) {
         int fallbackMin = Math.max(1, globalMinSec);

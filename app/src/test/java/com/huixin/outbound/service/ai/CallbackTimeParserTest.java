@@ -79,4 +79,27 @@ public class CallbackTimeParserTest {
         Assert.assertTrue(CallbackTimeParser.hasExplicitTime("周五上午"));
         Assert.assertTrue(CallbackTimeParser.hasExplicitTime("下午"));
     }
+
+    @Test
+    public void parsesWeekdayAndDefaultsExplicitDayWithoutClockToTenAm() {
+        // 2026-05-11 is Monday 14:00
+        Calendar monday = Calendar.getInstance();
+        monday.set(2026, Calendar.MAY, 11, 14, 0, 0);
+        monday.set(Calendar.MILLISECOND, 0);
+
+        long friday = CallbackTimeParser.parse("本周五下午三点", monday.getTimeInMillis());
+        Calendar out = Calendar.getInstance();
+        out.setTimeInMillis(friday);
+        Assert.assertEquals(Calendar.FRIDAY, out.get(Calendar.DAY_OF_WEEK));
+        Assert.assertEquals(15, out.get(Calendar.DAY_OF_MONTH));
+        Assert.assertEquals(15, out.get(Calendar.HOUR_OF_DAY));
+
+        // Explicit day without clock ("明天") should default to 10:00 instead of 2h fallback
+        long tomorrowDefault = CallbackTimeParser.parse("明天", monday.getTimeInMillis());
+        Calendar tomorrowCal = Calendar.getInstance();
+        tomorrowCal.setTimeInMillis(tomorrowDefault);
+        Assert.assertEquals(12, tomorrowCal.get(Calendar.DAY_OF_MONTH));
+        Assert.assertEquals(10, tomorrowCal.get(Calendar.HOUR_OF_DAY));
+        Assert.assertEquals(0, tomorrowCal.get(Calendar.MINUTE));
+    }
 }

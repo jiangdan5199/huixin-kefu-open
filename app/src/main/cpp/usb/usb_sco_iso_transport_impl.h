@@ -20,7 +20,9 @@
 
 #include <linux/usbdevice_fs.h>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
 #include <unistd.h>
+#include <atomic>
 
 namespace hfp {
 

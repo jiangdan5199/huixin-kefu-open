@@ -151,6 +151,7 @@ public class MainActivity extends AppCompatActivity implements MainNavigator {
                 OnboardingDialog.show(this);
             }
             startCallServiceIfAllowed();
+            handleLaunchIntent(getIntent());
         } else {
             currentTab = savedInstanceState.getInt("currentTab", TAB_WORKBENCH);
             binding.bottomNav.setSelectedTab(currentTab);
@@ -205,6 +206,7 @@ public class MainActivity extends AppCompatActivity implements MainNavigator {
         refreshWorkbenchHeader();
         refreshMiniBar();
         updateBackCallbackEnabled();
+        startCallServiceIfAllowed();
     }
 
     @Override
@@ -274,6 +276,10 @@ public class MainActivity extends AppCompatActivity implements MainNavigator {
             getSupportFragmentManager().popBackStack();
             getSupportFragmentManager().executePendingTransactions();
             refreshChrome();
+            Fragment revealed = getSupportFragmentManager().findFragmentById(R.id.contentContainer);
+            if (revealed instanceof BaseFragment) {
+                ((BaseFragment) revealed).onPageShown();
+            }
         }
     }
 
@@ -618,6 +624,7 @@ public class MainActivity extends AppCompatActivity implements MainNavigator {
         if (request.isEmpty()) {
             return;
         }
+        SecurePrefsManager.get(this).markPermissionsRequested(request);
         permissionLauncher.launch(request.toArray(new String[0]));
     }
 
@@ -650,8 +657,24 @@ public class MainActivity extends AppCompatActivity implements MainNavigator {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (intent != null && intent.getBooleanExtra("open_dialer", false)) {
+        handleLaunchIntent(intent);
+    }
+
+    private void handleLaunchIntent(@Nullable Intent intent) {
+        if (intent == null) {
+            return;
+        }
+        if (intent.getBooleanExtra("open_dialer", false)) {
             selectTab(TAB_DIALER);
+            return;
+        }
+        if (intent.getBooleanExtra(com.huixin.outbound.service.call.CallScheduleManager.EXTRA_OPEN_CALLBACKS, false)) {
+            intent.removeExtra(com.huixin.outbound.service.call.CallScheduleManager.EXTRA_OPEN_CALLBACKS);
+            selectTab(TAB_WORKBENCH);
+            Fragment current = getSupportFragmentManager().findFragmentById(R.id.contentContainer);
+            if (current instanceof WorkbenchFragment) {
+                ticker.post(((WorkbenchFragment) current)::openCallbackReminders);
+            }
         }
     }
 

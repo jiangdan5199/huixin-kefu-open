@@ -99,8 +99,8 @@ public class LocalRagEngine {
         }
         String expandedUser = synonymExpander.expandQuery(rawUserText.trim(), lastAiSentence);
         for (KnowledgeChunkEntity chunk : chunks) {
-            if (KnowledgeRepository.chunkMatchesQuery(chunk, rawUserText)
-                    || KnowledgeRepository.chunkMatchesQuery(chunk, expandedUser)) {
+            if (KnowledgeRepository.chunkStrongMatchesQuery(chunk, rawUserText)
+                    || KnowledgeRepository.chunkStrongMatchesQuery(chunk, expandedUser)) {
                 return true;
             }
         }
@@ -148,6 +148,17 @@ public class LocalRagEngine {
             if (hitCache) {
                 List<KnowledgeChunkEntity> hits = KnowledgeRepository.rankAndSelect(
                         effectiveQuery, docsSnap, chunksSnap, limit, System.currentTimeMillis());
+                if (!hits.isEmpty()) {
+                    java.util.Set<Long> hitDocIds = new java.util.LinkedHashSet<>();
+                    for (KnowledgeChunkEntity h : hits) {
+                        if (h != null && h.docId > 0L) {
+                            hitDocIds.add(h.docId);
+                        }
+                    }
+                    for (Long docId : hitDocIds) {
+                        repository.increaseHit(docId);
+                    }
+                }
                 deliver(callback, hits, factual);
                 return;
             }

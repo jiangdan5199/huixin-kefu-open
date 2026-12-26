@@ -73,6 +73,8 @@ public class TaskFormFragment extends BaseFragment {
     private long taskId;
     private String crmKeyword = "";
     private int crmPage = 1;
+    private int currentStep = STEP_INFO;
+    private int currentImportTab = TAB_CRM;
     private boolean saving;
     private boolean queueLoading;
 
@@ -102,10 +104,35 @@ public class TaskFormFragment extends BaseFragment {
         } else {
             initNewDraft();
         }
-        showStep(STEP_INFO);
-        showImportTab(TAB_CRM);
+        if (savedInstanceState != null) {
+            currentStep = savedInstanceState.getInt("task_step", STEP_INFO);
+            currentImportTab = savedInstanceState.getInt("task_import_tab", TAB_CRM);
+            String savedName = savedInstanceState.getString("task_name");
+            if (savedName != null && binding.taskFormName.getText().length() == 0) {
+                binding.taskFormName.setText(savedName);
+            }
+            String savedNote = savedInstanceState.getString("task_note");
+            if (savedNote != null && binding.taskFormNote.getText().length() == 0) {
+                binding.taskFormNote.setText(savedNote);
+            }
+        }
+        showStep(currentStep);
+        showImportTab(currentImportTab);
         loadCrmPage();
         refreshPending();
+    }
+
+    @Override
+    public void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putInt("task_step", currentStep);
+        outState.putInt("task_import_tab", currentImportTab);
+        if (binding != null) {
+            outState.putString("task_name", binding.taskFormName.getText() == null
+                    ? "" : binding.taskFormName.getText().toString());
+            outState.putString("task_note", binding.taskFormNote.getText() == null
+                    ? "" : binding.taskFormNote.getText().toString());
+        }
     }
 
     @Override
@@ -570,6 +597,7 @@ public class TaskFormFragment extends BaseFragment {
     }
 
     private void showStep(int step) {
+        currentStep = step;
         if (binding == null) {
             return;
         }
@@ -584,6 +612,7 @@ public class TaskFormFragment extends BaseFragment {
     }
 
     private void showImportTab(int tab) {
+        currentImportTab = tab;
         if (binding == null) {
             return;
         }

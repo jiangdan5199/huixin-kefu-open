@@ -154,33 +154,39 @@ std::vector<NativeEvent> HfpStackEngine::handleHciDisconnectionComplete(const st
                     " reason=" + std::to_string(reason)
             );
 
-            // Some phones terminate SCO with reason=19 when remote party hangs up.
-            // If call/setup remains latched, clear it proactively so next incoming call
-            // can trigger a fresh auto-answer cycle without USB replug.
+            // Some phones terminate SCO with reason=19 when remote party hangs up OR when switching audio to Earpiece/WeChat.
+            // If local hangup was requested, clear immediately; otherwise poll AT+CLCC to confirm before treating as hung up.
             if (reason == 19 && (callActive_ || callSetupActive_)) {
-                const bool hadEverConnected = callEverConnected_ || callActive_;
-                callActive_ = false;
-                callSetupActive_ = false;
-                callSetupIndicatorValue_ = 0;
-                callIndicatorValue_ = 0;
-                callStateUpdatedMs_ = lastProgressMs_;
-
-                if (hadEverConnected) {
-                    emitStatus(out, STAGE_READY, "HFP call event remote_hangup_connected");
+                if (localHangupPending_) {
+                    const bool hadEverConnected = callEverConnected_ || callActive_;
+                    callActive_ = false;
+                    callSetupActive_ = false;
+                    callSetupIndicatorValue_ = 0;
+                    callIndicatorValue_ = 0;
+                    callStateUpdatedMs_ = lastProgressMs_;
+                    emitStatus(out, STAGE_READY,
+                            hadEverConnected ? "HFP call event local_hangup_connected" : "HFP call event local_cancel");
+                    emitStatus(out, STAGE_READY, "HFP call state idle");
+                    emitStatus(out, STAGE_READY, "HFP call indicators call=0 setup=0");
+                    scoRequested_ = false;
+                    scoRetryCount_ = 0;
+                    scoRetryBackoffUntilMs_ =
+                        std::max<int64_t>(scoRetryBackoffUntilMs_, lastProgressMs_ + 2500);
+                    callEverConnected_ = false;
+                    localOutgoingPending_ = false;
+                    localHangupPending_ = false;
+                    localAnswerPending_ = false;
+                    scoReason19VerifyPending_ = false;
+                    scoReason19ClccSent_ = false;
                 } else {
-                    emitStatus(out, STAGE_READY, "HFP call event setup_cleared");
+                    scoReason19VerifyPending_ = true;
+                    scoReason19ClccSent_ = false;
+                    scoReason19VerifySinceMs_ = lastProgressMs_;
+                    lastClccPollAtMs_ = 0;
+                    scoRetryBackoffUntilMs_ =
+                        std::max<int64_t>(scoRetryBackoffUntilMs_, lastProgressMs_ + 2000);
+                    emitStatus(out, STAGE_READY, "SCO reason=19 verify via AT+CLCC");
                 }
-                emitStatus(out, STAGE_READY, "HFP call state idle");
-                emitStatus(out, STAGE_READY, "HFP call indicators call=0 setup=0");
-
-                scoRequested_ = false;
-                scoRetryCount_ = 0;
-                scoRetryBackoffUntilMs_ =
-                    std::max<int64_t>(scoRetryBackoffUntilMs_, lastProgressMs_ + 2500);
-                callEverConnected_ = false;
-                localOutgoingPending_ = false;
-                localHangupPending_ = false;
-                localAnswerPending_ = false;
             }
         } else {
             emitStatus(

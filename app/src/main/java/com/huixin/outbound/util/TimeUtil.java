@@ -136,7 +136,7 @@ public final class TimeUtil {
         while (matcher.find()) {
             int start = parseMinutes(matcher.group(1));
             int end = parseMinutes(matcher.group(2));
-            if (start >= 0 && end >= 0) {
+            if (start >= 0 && end >= 0 && start != end) {
                 ranges.add(new int[]{start, end});
             }
         }

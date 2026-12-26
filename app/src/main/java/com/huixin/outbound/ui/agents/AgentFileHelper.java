@@ -99,4 +99,37 @@ final class AgentFileHelper {
         }
         return ".jpg";
     }
+
+    /** 若旧头像为本应用拷贝生成的本地自定义图片且无其他智能体引用，则从磁盘清理。 */
+    static void deleteAvatarIfOwnedAndUnused(Context context, String avatarUri,
+                                             java.util.List<com.huixin.outbound.data.db.entity.AgentEntity> agents,
+                                             long excludedAgentId) {
+        if (context == null || avatarUri == null || !avatarUri.startsWith("file://")) {
+            return;
+        }
+        if (agents != null) {
+            for (com.huixin.outbound.data.db.entity.AgentEntity other : agents) {
+                if (other != null && other.id != excludedAgentId && avatarUri.equals(other.avatarUri)) {
+                    return;
+                }
+            }
+        }
+        try {
+            File target = new File(Uri.parse(avatarUri).getPath());
+            if (!target.isFile()) {
+                return;
+            }
+            Context app = context.getApplicationContext();
+            File extDir = app.getExternalFilesDir(AVATAR_DIR);
+            File intDir = new File(app.getFilesDir(), AVATAR_DIR);
+            File parent = target.getParentFile();
+            if (parent != null && (parent.equals(extDir) || parent.equals(intDir))) {
+                if (!target.delete()) {
+                    Logger.w(TAG, "删除孤儿头像文件失败: " + target.getAbsolutePath());
+                }
+            }
+        } catch (Throwable error) {
+            Logger.w(TAG, "清理头像文件异常", error);
+        }
+    }
 }

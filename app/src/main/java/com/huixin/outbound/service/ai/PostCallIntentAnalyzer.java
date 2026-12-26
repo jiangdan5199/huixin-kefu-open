@@ -150,15 +150,23 @@ public class PostCallIntentAnalyzer {
             return;
         }
         final String grade = safeGrade(analysis.intentGrade);
-        String todoFollowStatus = (pendingTodoNote != null && !pendingTodoNote.trim().isEmpty())
-                ? "待核实信息" : "";
+        final String derivedStatus = deriveActionableFollowStatus(analysis, pendingTodoNote);
+        String noteToSave = pendingTodoNote == null ? "" : pendingTodoNote.trim();
+        if (noteToSave.isEmpty() && !derivedStatus.isEmpty()) {
+            String nextStep = analysis.safeSlots().get("下一步动作");
+            String actionDetail = (nextStep != null && !nextStep.trim().isEmpty())
+                    ? nextStep.trim()
+                    : safeText(analysis.summary);
+            noteToSave = derivedStatus + (actionDetail.isEmpty() ? "" : "：" + actionDetail);
+        }
         CustomerRepository.get(appContext).mergePostCallCustomerInfo(
                 customerId, grade, System.currentTimeMillis(),
-                analysis.safeSlots(), pendingTodoNote, todoFollowStatus,
+                analysis.safeSlots(), noteToSave, derivedStatus,
                 new RepositoryCallback<Boolean>() {
                     @Override
                     public void onSuccess(Boolean result) {
-                        Logger.i(TAG, "customer profile updated post-call: " + grade);
+                        Logger.i(TAG, "customer profile updated post-call: " + grade
+                                + (derivedStatus.isEmpty() ? "" : " status=" + derivedStatus));
                         com.huixin.outbound.data.repository.TaskRepository
                                 .get(appContext).refreshRunningCounters();
                     }
@@ -168,6 +176,31 @@ public class PostCallIntentAnalyzer {
                         Logger.w(TAG, "update customer profile failed", error);
                     }
                 });
+    }
+
+    static String deriveActionableFollowStatus(PostCallAnalysis analysis, String pendingTodoNote) {
+        String note = pendingTodoNote == null ? "" : pendingTodoNote.trim();
+        String nextStep = analysis == null || analysis.safeSlots().get("下一步动作") == null
+                ? "" : analysis.safeSlots().get("下一步动作").trim();
+        String summary = analysis == null ? "" : safeText(analysis.summary);
+        String grade = analysis == null ? "" : safeGrade(analysis.intentGrade);
+        String combined = (nextStep + " " + summary + " " + note);
+        if (!"D".equals(grade)) {
+            if (combined.contains("面谈") || combined.contains("邀约")
+                    || combined.contains("约访") || combined.contains("拜访")
+                    || (combined.contains("上门") && !combined.contains("核实"))) {
+                return "已约面谈";
+            }
+            if (combined.contains("加微信") || combined.contains("加微")
+                    || (combined.contains("微信") && (combined.contains("加") || combined.contains("通过")))) {
+                return "待加微信";
+            }
+            if (combined.contains("发资料") || combined.contains("发方案")
+                    || combined.contains("发测算") || combined.contains("文字明细")) {
+                return "待发资料";
+            }
+        }
+        return note.isEmpty() ? "" : "待核实信息";
     }
 
     private void insertReminder(PostCallAnalysis analysis, long customerId, String customerName, String phone) {

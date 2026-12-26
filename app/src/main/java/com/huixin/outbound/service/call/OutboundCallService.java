@@ -73,6 +73,10 @@ public class OutboundCallService extends Service {
     private volatile TaskQueueItemEntity currentItem;
     private volatile long dialStartedAtMs;
     private volatile long connectedAtMs;
+    private volatile long serviceStartedAtMs;
+    private volatile boolean startupResetDone;
+    private volatile String lastEngineErrorMsg = "";
+    private volatile boolean lastEngineErrorFatal;
     private volatile String lastNotifyTitle = "慧欣客服待命";
     private volatile String lastNotifyContent = "等待拨号指令";
 
@@ -90,6 +94,13 @@ public class OutboundCallService extends Service {
         @Override
         public void onError(String message) {
             Logger.e(TAG, "session error: " + message);
+            if (message != null && !message.trim().isEmpty()) {
+                lastEngineErrorMsg = message.trim();
+                if (BailianKeyVerifier.isAuthOrQuotaError(message)
+                        || message.contains("重连失败") || message.contains("信号突然")) {
+                    lastEngineErrorFatal = true;
+                }
+            }
         }
     };
 
@@ -160,18 +171,30 @@ public class OutboundCallService extends Service {
     public void onCreate() {
         super.onCreate();
         prefs = SecurePrefsManager.get(this);
+        serviceStartedAtMs = System.currentTimeMillis();
         CallSessionManager.get().init(this);
         CallSessionManager.get().setListener(sessionListener);
         UsbBtDongleManager.getInstance(this).addListener(usbListener);
         if (!CallSession.get().current().isActive()) {
-            TaskRepository.get(this).resetStuckDialingItems(null);
+            TaskRepository.get(this).resetStuckDialingItems(new RepositoryCallback<Boolean>() {
+                @Override public void onSuccess(Boolean result) {
+                    startupResetDone = true;
+                }
+
+                @Override public void onError(Throwable error) {
+                    startupResetDone = true;
+                }
+            });
+        } else {
+            startupResetDone = true;
         }
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? null : intent.getAction();
-        boolean includeMic = ACTION_PROMOTE_MIC.equals(action);
+        boolean includeMic = ACTION_PROMOTE_MIC.equals(action)
+                || CallSession.get().current().humanTakeover;
         String initTitle = running ? lastNotifyTitle : "慧欣客服运行中";
         String initContent = running ? lastNotifyContent : "等待拨号指令";
         if (!startAsForeground(initTitle, initContent, includeMic)) {
@@ -213,6 +236,15 @@ public class OutboundCallService extends Service {
             scheduleNext(0L);
         }
         return START_STICKY;
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        if (CallSession.get().current().isActive()) {
+            Logger.w(TAG, "task removed while call active, hangup gracefully");
+            CallController.get().hangup(getApplicationContext());
+        }
+        super.onTaskRemoved(rootIntent);
     }
 
     @Override
@@ -274,6 +306,13 @@ public class OutboundCallService extends Service {
         if (paused && state != State.HANGUP && state != State.POST_ANALYZE) {
             Logger.i(TAG, "task paused, idle");
             releaseWakeLock();
+            return;
+        }
+        if (running && !paused) {
+            acquireWakeLock();
+        }
+        if (!startupResetDone && state == State.IDLE) {
+            scheduleNext(200L);
             return;
         }
         if (isManualCallActive() && (state == State.IDLE || state == State.CHECK_WINDOW
@@ -419,8 +458,13 @@ public class OutboundCallService extends Service {
                     return;
                 }
                 if (stats != null && stats.totalCalls >= limit) {
-                    Logger.w(TAG, "daily limit reached: " + stats.totalCalls + "/" + limit);
-                    pauseOrDefer("已达单日外呼上限，任务已暂停", true);
+                    Logger.w(TAG, "daily limit reached: " + stats.totalCalls + "/" + limit + ", schedule tomorrow");
+                    long wakeAt = TimeUtil.endOfToday() + 60_000L;
+                    CallScheduleManager.scheduleTaskWake(OutboundCallService.this, wakeAt);
+                    releaseWakeLock();
+                    updateNotification("已达单日外呼上限", "将于明日自动恢复继续拨打");
+                    state = State.IDLE;
+                    scheduleNext(Math.min(Math.max(60_000L, wakeAt - System.currentTimeMillis()), 30L * 60_000L));
                     return;
                 }
                 state = State.DIALING;
@@ -475,6 +519,24 @@ public class OutboundCallService extends Service {
     }
 
     private void checkFutureRetryOrFinish(OutboundTaskEntity task, long now, long expectedSeq) {
+        if (runningSnapshot != null && runningSnapshot.size() > 1) {
+            for (OutboundTaskEntity alt : runningSnapshot) {
+                if (alt == null || alt.id == task.id) {
+                    continue;
+                }
+                if (!TimeUtil.isWithinWindow(alt.scheduleWindow, now)) {
+                    continue;
+                }
+                TaskQueueItemEntity altItem = TaskRepository.get(this).loadNextPendingSync(alt.id, now);
+                if (altItem != null) {
+                    currentTask = alt;
+                    lastTaskId = alt.id;
+                    currentItem = altItem;
+                    loadCustomerAndAgent(alt, altItem, expectedSeq);
+                    return;
+                }
+            }
+        }
         TaskRepository.get(this).loadEarliestNextRetryAt(task.id, now, new RepositoryCallback<Long>() {
             @Override
             public void onSuccess(Long earliestRetryAt) {
@@ -524,6 +586,17 @@ public class OutboundCallService extends Service {
                     skipItem(item, dncReason);
                     return;
                 }
+                long crossCoolingMs = 10L * 60_000L;
+                long nowMs = System.currentTimeMillis();
+                if (item.retryCount == 0 && customer.lastCallAt > 0L
+                        && nowMs - customer.lastCallAt < crossCoolingMs) {
+                    item.nextRetryAt = customer.lastCallAt + crossCoolingMs;
+                    TaskRepository.get(OutboundCallService.this).updateQueueItem(item, null);
+                    currentItem = null;
+                    state = State.IDLE;
+                    scheduleNext(1000L);
+                    return;
+                }
                 AgentRepository.get(getApplicationContext()).loadById(task.agentId,
                         new RepositoryCallback<AgentEntity>() {
                             @Override
@@ -563,10 +636,29 @@ public class OutboundCallService extends Service {
                                   TaskQueueItemEntity item, long expectedSeq) {
         DialPreflight.Result preflight = DialPreflight.task(this);
         if (preflight.mode != DialPreflight.Mode.AI) {
+            if (System.currentTimeMillis() - serviceStartedAtMs < 25_000L
+                    && preflight.message != null
+                    && (preflight.message.contains("HFP") || preflight.message.contains("USB"))) {
+                Logger.i(TAG, "waiting hardware init before pausing task: " + preflight.message);
+                updateNotification("等待蓝牙适配器就绪", "设备初始化中，就绪后自动继续外呼");
+                currentItem = null;
+                state = State.IDLE;
+                scheduleNext(3000L);
+                return;
+            }
             currentItem = null;
             pauseOrDefer(preflight.message, true);
             return;
         }
+        if (CallController.get().isPeerPhoneBusy() || CallController.get().isHangupClearing()) {
+            Logger.i(TAG, "peer phone busy or clearing hangup, defer next dial");
+            currentItem = null;
+            state = State.IDLE;
+            scheduleNext(1200L);
+            return;
+        }
+        lastEngineErrorMsg = "";
+        lastEngineErrorFatal = false;
         BailianKeyVerifier.verify(this, keyResult -> {
             if (!running || expectedSeq != stepSeq) {
                 return;
@@ -663,7 +755,7 @@ public class OutboundCallService extends Service {
     }
 
     private void hangupCurrentCall() {
-        if (!CallSession.get().current().isActive()) {
+        if (!CallSession.get().current().isActive() && !CallController.get().isHangupClearing()) {
             state = State.POST_ANALYZE;
             scheduleNext(0L);
             return;
@@ -679,7 +771,15 @@ public class OutboundCallService extends Service {
                     this, currentTask, item, "运营商提示空号或停机", this::finishPostAnalyze);
             return;
         }
-        boolean connected = CallSessionManager.get().wasLastCallConnected();
+        boolean errorAborted = CallSessionManager.get().wasLastCallErrorAborted() || lastEngineErrorFatal;
+        boolean connected = !errorAborted && CallSessionManager.get().wasLastCallConnected();
+        if (errorAborted) {
+            BailianKeyVerifier.invalidate(this);
+            pauseAfterCurrentCall = true;
+            String err = lastEngineErrorMsg.isEmpty() ? "模型或网络异常" : lastEngineErrorMsg;
+            updateNotification("AI 异常触发熔断暂停", err);
+            Logger.w(TAG, "batch circuit-breaker pause after call error: " + err);
+        }
         TaskQueueOutcomeHelper.settleAttempt(
                 this, currentTask, item, connected, prefs.getMaxRetry(), this::finishPostAnalyze);
     }

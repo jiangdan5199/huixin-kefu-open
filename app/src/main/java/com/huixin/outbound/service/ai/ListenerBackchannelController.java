@@ -59,7 +59,7 @@ public final class ListenerBackchannelController {
     void updateVoiceProfile(String voice, String instruction) {
         String v = voice == null ? "" : voice.trim();
         String instr = instruction == null ? "" : instruction.trim();
-        if (v.equals(activeVoice) && instr.equals(activeInstruction) && hasWarmClips()) {
+        if (v.equals(activeVoice) && instr.equals(activeInstruction) && (hasWarmClips() || warming.get())) {
             return;
         }
         this.activeVoice = v;

@@ -56,6 +56,9 @@
     bool localHangupPending_;
     bool localAnswerPending_;
     bool callEverConnected_;
+    bool scoReason19VerifyPending_;
+    bool scoReason19ClccSent_;
+    int64_t scoReason19VerifySinceMs_;
     bool connectRequestPending_;
     bool inquiryCancelPending_;
     bool initSequenceComplete_;

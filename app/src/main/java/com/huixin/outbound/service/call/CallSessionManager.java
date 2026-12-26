@@ -56,11 +56,22 @@ public class CallSessionManager {
 
     private final Object lock = new Object();
     private final ScheduledExecutorService tickExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
-        Thread thread = new Thread(runnable, "hx-hfp-tick");
+        Thread thread = new Thread(() -> {
+            AppExecutors.boostThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO, Thread.MAX_PRIORITY);
+            runnable.run();
+        }, "hx-hfp-tick");
+        return thread;
+    });
+    private final ScheduledExecutorService supervisorExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "hx-link-supervise");
         thread.setPriority(Thread.NORM_PRIORITY);
+        thread.setDaemon(true);
         return thread;
     });
     private ScheduledFuture<?> tickFuture;
+    private ScheduledFuture<?> supervisorFuture;
+    private int earlyMediaVoicedFrames;
+    private long lastIncomingAlertAtMs;
 
     private Context appContext;
     private SecurePrefsManager prefs;
@@ -81,6 +92,7 @@ public class CallSessionManager {
     private volatile long dialStartedAtMs;
     private volatile boolean lastCallConnected;
     private volatile boolean lastCallInvalidNumber;
+    private volatile boolean lastCallErrorAborted;
     private volatile int lastCallDurationSec;
     private volatile String nonHumanMissReason = "";
     private volatile boolean nonHumanInvalidNumber;
@@ -152,9 +164,22 @@ public class CallSessionManager {
                 checkCustomerSilence();
                 checkDialWatchdog();
                 checkMaxDuration();
-                linkSupervisor.supervise(callActive, connectedAtMs);
             } catch (Exception error) {
                 Logger.w(TAG, "hfp tick failed", error);
+            }
+        }
+    };
+
+    private final Runnable supervisorRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!tickRunning) {
+                return;
+            }
+            try {
+                linkSupervisor.supervise(callActive, connectedAtMs);
+            } catch (Exception error) {
+                Logger.w(TAG, "link supervise failed", error);
             }
         }
     };
@@ -178,7 +203,10 @@ public class CallSessionManager {
     }
 
     private void checkMaxDuration() {
-        int maxSec = callActive && connectedAtMs > 0L ? prefs.getMaxCallDurationSec() : 0;
+        if (!callActive || connectedAtMs <= 0L || CallSession.get().current().humanTakeover) {
+            return;
+        }
+        int maxSec = prefs.getMaxCallDurationSec();
         if (maxSec > 0 && System.currentTimeMillis() - connectedAtMs > maxSec * 1000L) {
             Logger.w(TAG, "max call duration reached, hangup");
             CallController.get().hangup(appContext);
@@ -225,6 +253,7 @@ public class CallSessionManager {
             if (eng != null) {
                 eng.speakFixed("不好意思让您久等了，这边人工专员暂时都在忙线，我先把您的问题记下，稍后回拨给您您看行吗？");
             }
+            createHandoffTimeoutReminder(now);
             return;
         }
         if (silenceFinalHangupArmed) {
@@ -359,6 +388,22 @@ public class CallSessionManager {
             if (engine == null || !callActive) {
                 return;
             }
+            if (connectedAtMs <= 0L) {
+                if (dialStartedAtMs > 0L && pcm != null && pcm.length >= 4) {
+                    if (computePcmRms(pcm) > 240.0d) {
+                        earlyMediaVoicedFrames++;
+                        if (earlyMediaVoicedFrames >= 3) {
+                            engine.startEarlyMediaAsrOnly();
+                        }
+                    }
+                    if (engine.hasEarlyMediaAsr()) {
+                        int asrRate = bailianConfig == null ? 8000 : bailianConfig.getAsrSampleRate();
+                        byte[] frame = sampleRate == asrRate ? pcm : PcmResampler.resampleTo(pcm, sampleRate, asrRate);
+                        engine.pushDownlinkAudio(frame);
+                    }
+                }
+                return;
+            }
             int asrRate = bailianConfig == null ? 8000 : bailianConfig.getAsrSampleRate();
             byte[] frame = sampleRate == asrRate ? pcm : PcmResampler.resampleTo(pcm, sampleRate, asrRate);
             engine.pushDownlinkAudio(frame);
@@ -405,9 +450,11 @@ public class CallSessionManager {
     }
 
     private void onUsbDetached() {
-        Logger.w(TAG, "usb detached during session");
         if (callActive) {
+            Logger.w(TAG, "usb detached during active session, abort call");
             endCall(false, "USB 适配器拔出");
+        } else {
+            Logger.i(TAG, "usb detached while idle");
         }
         linkSupervisor.onUsbDetachedOrBroken();
         usbTransport.close();
@@ -425,16 +472,21 @@ public class CallSessionManager {
             tickFuture = tickExecutor.scheduleWithFixedDelay(
                     tickRunnable, 0L, TICK_INTERVAL_MS, TimeUnit.MILLISECONDS);
         }
+        if (supervisorFuture == null || supervisorFuture.isCancelled()) {
+            supervisorFuture = supervisorExecutor.scheduleWithFixedDelay(
+                    supervisorRunnable, 500L, 1500L, TimeUnit.MILLISECONDS);
+        }
     }
 
     private void onHfpStateChanged(HfpBridgeController.State state) {
         if (state == null) {
             return;
         }
-        linkSupervisor.onHfpStatusEvent(state, tickExecutor);
+        linkSupervisor.onHfpStatusEvent(state, supervisorExecutor);
         CallEventParser.Outcome outcome = CallEventParser.parse(state, callActive, connectedAtMs > 0L);
         switch (outcome.type) {
             case IDLE_CLEANUP_SESSION:
+                CallController.get().clearHangupWait();
                 synchronized (lock) {
                     if (callActive) {
                         break;
@@ -444,6 +496,23 @@ public class CallSessionManager {
                 if (curSnap.isActive() && (curSnap.state != CallSession.STATE_DIALING
                         || System.currentTimeMillis() - curSnap.startedAtMs > 2000L)) {
                     CallSession.get().end();
+                }
+                break;
+            case IDLE_INCOMING_RING:
+                postIncomingCallbackAlert(outcome.reason);
+                break;
+            case INCOMING_COLLISION:
+                if (callActive) {
+                    CallSession.get().updateIntentBanner(outcome.reason);
+                    CallSession.get().appendTranscript(new TranscriptLine(
+                            TranscriptLine.ROLE_SYSTEM, outcome.reason + "，请注意来电冲突",
+                            relativeMs(0L), TranscriptLine.MARKER_NONE));
+                }
+                break;
+            case SCO_PREEMPTED:
+                notifyError(outcome.reason);
+                if (callActive) {
+                    CallSession.get().updateIntentBanner("音频被听筒或其它通话抢占 · 真实电话可能未挂断");
                 }
                 break;
             case END_ACL_DISCONNECTED:
@@ -512,11 +581,13 @@ public class CallSessionManager {
                 return;
             }
             callActive = true;
+            earlyMediaVoicedFrames = 0;
             deferredMidSpeechAnswer = "";
             connectedAtMs = 0L;
             dialStartedAtMs = System.currentTimeMillis();
             lastCallConnected = false;
             lastCallInvalidNumber = false;
+            lastCallErrorAborted = false;
             nonHumanMissReason = "";
             nonHumanInvalidNumber = false;
             nonHumanAbortArmed = false;
@@ -557,6 +628,7 @@ public class CallSessionManager {
         }
         voiceEngine.setAudioFlushControl(audioRouter);
         audioRouter.setAsrSampleRate(config.getAsrSampleRate());
+        audioRouter.setEarlyMediaScreening(true);
 
         StageIntentOrchestrator newOrchestrator = new StageIntentOrchestrator(
                 appContext, voiceEngine, agentId, customerId, customerName, new OrchestratorCallback());
@@ -643,14 +715,17 @@ public class CallSessionManager {
         long endedAt = System.currentTimeMillis();
         int durationSec = connectedAtMs > 0L ? (int) ((endedAt - connectedAtMs) / 1000L) : 0;
         String recordingPath = recordingFile == null ? "" : recordingFile.getAbsolutePath();
+        boolean errorAborted = errorHangupTriggered;
         boolean physicallyConnected = connectedAtMs > 0L;
         boolean wasNonHuman = nonHumanAbortArmed || phoneAssistantActive;
-        boolean effectiveConnected = physicallyConnected && !wasNonHuman;
+        boolean effectiveConnected = physicallyConnected && !wasNonHuman
+                && !(errorAborted && realHumanTurnCount == 0);
         boolean invalidNumberDetected = nonHumanInvalidNumber;
         String effectiveMissReason = (!effectiveConnected && !nonHumanMissReason.isEmpty())
                 ? nonHumanMissReason : missReason;
         lastCallConnected = effectiveConnected;
         lastCallInvalidNumber = invalidNumberDetected;
+        lastCallErrorAborted = errorAborted;
         lastCallDurationSec = effectiveConnected ? durationSec : 0;
 
         List<TranscriptLine> lines = CallSession.get().transcript();
@@ -676,10 +751,20 @@ public class CallSessionManager {
         int recordedSilenceRecoveries = silenceRecoveredCount;
         int recordedCustomerTurns = customerTurnCount;
         StageIntentOrchestrator orchestratorBeforeStop = orchestrator;
+        if (effectiveConnected && orchestratorBeforeStop != null) {
+            orchestratorBeforeStop.flushPendingHangupOnEarlyDisconnect();
+        }
         String pendingTodoNote = effectiveConnected && orchestratorBeforeStop != null
                 ? orchestratorBeforeStop.buildPendingTodoNote() : "";
 
+        WavRecorder recorderBeforeStop = recorder;
         stopAudioAndEngine();
+        if (!effectiveConnected) {
+            if (recorderBeforeStop != null) {
+                recorderBeforeStop.cancel();
+            }
+            recordingPath = "";
+        }
         if (invalidNumberDetected && customerId > 0L) {
             com.huixin.outbound.data.repository.CustomerRepository.get(appContext).updateIntentGradeAndDnc(
                     customerId, "D", CustomerDncPolicy.STATUS_INVALID_NUMBER,
@@ -756,6 +841,14 @@ public class CallSessionManager {
                         abortNonHumanCall(early, false);
                         return;
                     }
+                    if (early.kind == com.huixin.outbound.service.ai.CallAnsweringDetector.Kind.CARRIER_RBT_WAIT) {
+                        openingCoordinator.reset();
+                        CallSession.get().updateIntentBanner(early.reason);
+                        return;
+                    }
+                    if (connectedAtMs <= 0L) {
+                        return;
+                    }
                     if (openingCoordinator.isPending()
                             && com.huixin.outbound.service.ai.CallAnsweringDetector.looksLikeAssistantPartial(
                                     text, realHumanTurnCount, elapsed)) {
@@ -796,6 +889,16 @@ public class CallSessionManager {
         @Override
         public void onAsrFinal(String text, long beginMs, long endMs) {
             if (!callActive || nonHumanAbortArmed) return;
+            if (connectedAtMs <= 0L) {
+                long dialElapsed = dialStartedAtMs > 0L ? Math.max(0L, System.currentTimeMillis() - dialStartedAtMs) : 0L;
+                com.huixin.outbound.service.ai.CallAnsweringDetector.Detection preDet =
+                        com.huixin.outbound.service.ai.CallAnsweringDetector.detectInitial(
+                                text, 0, dialElapsed, true);
+                if (preDet.isCarrierOrVoicemail()) {
+                    abortNonHumanCall(preDet, false);
+                }
+                return;
+            }
             deferredMidSpeechAnswer = "";
             lastCustomerSpeechAtMs = System.currentTimeMillis();
             silenceProbeCount = 0;
@@ -844,6 +947,11 @@ public class CallSessionManager {
                                 relativeMs(0L), TranscriptLine.MARKER_NONE));
                         StageIntentOrchestrator current = orchestrator;
                         if (current != null) current.onPhoneAssistantDetected(text);
+                        return;
+                    }
+                    if (det.kind == com.huixin.outbound.service.ai.CallAnsweringDetector.Kind.CARRIER_RBT_WAIT) {
+                        openingCoordinator.reset();
+                        CallSession.get().updateIntentBanner(det.reason);
                         return;
                     }
                     if (det.isNonHumanTermination()) {
@@ -944,28 +1052,37 @@ public class CallSessionManager {
         public void onError(String message) {
             Logger.w(TAG, "engine error: " + message);
             if (!callActive) return;
+            if (com.huixin.outbound.service.ai.BailianKeyVerifier.isAuthOrQuotaError(message)) {
+                com.huixin.outbound.service.ai.BailianKeyVerifier.invalidate(appContext);
+            }
             notifyError(message);
             if (CallSession.get().current().humanTakeover || errorHangupTriggered) {
                 return;
             }
             consecutiveEngineErrors++;
             boolean fatalAsr = message != null && (message.contains("重连失败")
-                    || message.contains("API Key") || message.contains("未配置") || message.contains("非法字符"));
+                    || message.contains("API Key") || message.contains("未配置") || message.contains("非法字符")
+                    || com.huixin.outbound.service.ai.BailianKeyVerifier.isAuthOrQuotaError(message));
             if (fatalAsr || consecutiveEngineErrors >= 2) {
-                triggerErrorFailSafeHangup();
+                triggerErrorFailSafeHangup(fatalAsr && com.huixin.outbound.service.ai.BailianKeyVerifier.isAuthOrQuotaError(message));
             }
         }
 
-        private void triggerErrorFailSafeHangup() {
+        private void triggerErrorFailSafeHangup(boolean authOrQuotaFatal) {
             errorHangupTriggered = true;
-            Logger.w(TAG, "trigger error fail-safe apology & hangup");
+            Logger.w(TAG, "trigger error fail-safe apology & hangup authFatal=" + authOrQuotaFatal);
             BailianDuplexVoiceEngine eng = voiceEngine;
-            if (eng != null) {
+            if (!authOrQuotaFatal && eng != null) {
                 eng.speakFixed("不好意思，这边通话信号突然有点异常，我一会儿再打给您，请见谅。");
+                mainHandler.removeCallbacks(hangupRunnable);
+                mainHandler.postDelayed(hangupRunnable, 4500L);
+                silenceForceEndDeadlineMs = System.currentTimeMillis() + 9500L;
+            } else {
+                // 鉴权/欠费等致命错误下 TTS 也往往不可用，避免播放 4.5s~9.5s 空气
+                mainHandler.removeCallbacks(hangupRunnable);
+                mainHandler.postDelayed(hangupRunnable, 600L);
+                silenceForceEndDeadlineMs = System.currentTimeMillis() + 2500L;
             }
-            mainHandler.removeCallbacks(hangupRunnable);
-            mainHandler.postDelayed(hangupRunnable, 4500L);
-            silenceForceEndDeadlineMs = System.currentTimeMillis() + 9500L;
         }
 
         @Override
@@ -1011,10 +1128,64 @@ public class CallSessionManager {
             silenceFinalHangupArmed = false;
             notifyError("客户要求转人工，请立即点击「人工接管」");
             vibrateHandoffAlert();
+            postHandoffAlertNotification(reason);
         }
 
         @Override public void onError(String message) {
             if (callActive) notifyError(message);
+        }
+    }
+
+    private void createHandoffTimeoutReminder(long nowMs) {
+        if (activePhone == null || activePhone.trim().isEmpty()) {
+            return;
+        }
+        com.huixin.outbound.data.db.entity.CallbackReminderEntity reminder =
+                new com.huixin.outbound.data.db.entity.CallbackReminderEntity();
+        reminder.customerId = activeCustomerId;
+        reminder.customerName = activeCustomerName == null ? "" : activeCustomerName;
+        reminder.phone = activePhone;
+        reminder.remindAt = nowMs + 30L * 60_000L;
+        reminder.reason = "转人工超时未接起，需人工专员尽快回拨";
+        reminder.isDone = false;
+        com.huixin.outbound.data.repository.CallbackRepository.get(appContext)
+                .insert(reminder, null);
+    }
+
+    private void postHandoffAlertNotification(String reason) {
+        try {
+            com.huixin.outbound.util.NotificationChannels.ensure(appContext);
+            android.app.NotificationManager nm = (android.app.NotificationManager)
+                    appContext.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) {
+                return;
+            }
+            android.content.Intent launch = new android.content.Intent(
+                    appContext, com.huixin.outbound.ui.main.MainActivity.class);
+            launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                    | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            int flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT;
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                flags |= android.app.PendingIntent.FLAG_IMMUTABLE;
+            }
+            android.app.PendingIntent pi = android.app.PendingIntent.getActivity(appContext, 0x6402, launch, flags);
+            String who = (activeCustomerName != null && !activeCustomerName.isEmpty())
+                    ? activeCustomerName : com.huixin.outbound.util.PhoneUtil.mask(activePhone);
+            String detail = "客户（" + who + "）请求转人工，请立即点击进入通话实况接管"
+                    + (reason != null && !reason.trim().isEmpty() ? "：" + reason.trim() : "");
+            android.app.Notification n = new androidx.core.app.NotificationCompat.Builder(
+                    appContext, com.huixin.outbound.util.NotificationChannels.CHANNEL_ALERT)
+                    .setSmallIcon(com.huixin.outbound.R.drawable.ic_phone)
+                    .setContentTitle("客户请求人工接管")
+                    .setContentText(detail)
+                    .setStyle(new androidx.core.app.NotificationCompat.BigTextStyle().bigText(detail))
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
+                    .build();
+            nm.notify(0x6402, n);
+        } catch (Throwable error) {
+            Logger.w(TAG, "post handoff notification failed", error);
         }
     }
 
@@ -1115,6 +1286,11 @@ public class CallSessionManager {
         return lastCallInvalidNumber;
     }
 
+    /** 上一通是否因模型/识别/额度致命异常被熔断终止。 */
+    public boolean wasLastCallErrorAborted() {
+        return lastCallErrorAborted;
+    }
+
     /** 上一通通话的接通时长（秒）。 */
     public int getLastCallDurationSec() {
         return lastCallDurationSec;
@@ -1123,5 +1299,55 @@ public class CallSessionManager {
     /** 供服务层在通话接通后查询录音文件。 */
     public File getRecordingFile() {
         return recordingFile;
+    }
+
+    private static double computePcmRms(byte[] pcm16Le) {
+        if (pcm16Le == null || pcm16Le.length < 2) {
+            return 0.0d;
+        }
+        int samples = pcm16Le.length / 2;
+        long sumSq = 0L;
+        for (int i = 0; i < samples; i++) {
+            short sample = (short) ((pcm16Le[i * 2 + 1] << 8) | (pcm16Le[i * 2] & 0xFF));
+            sumSq += (long) sample * sample;
+        }
+        return Math.sqrt((double) sumSq / samples);
+    }
+
+    private void postIncomingCallbackAlert(String message) {
+        long now = System.currentTimeMillis();
+        if (now - lastIncomingAlertAtMs < 15_000L || appContext == null) {
+            return;
+        }
+        lastIncomingAlertAtMs = now;
+        try {
+            com.huixin.outbound.util.NotificationChannels.ensure(appContext);
+            android.app.NotificationManager mgr = (android.app.NotificationManager)
+                    appContext.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (mgr == null) {
+                return;
+            }
+            android.content.Intent launch = new android.content.Intent(
+                    appContext, com.huixin.outbound.ui.main.MainActivity.class)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                            | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            int flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT;
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                flags |= android.app.PendingIntent.FLAG_IMMUTABLE;
+            }
+            android.app.PendingIntent pi = android.app.PendingIntent.getActivity(appContext, 0x6401, launch, flags);
+            android.app.Notification n = new androidx.core.app.NotificationCompat.Builder(
+                    appContext, com.huixin.outbound.util.NotificationChannels.CHANNEL_ALERT)
+                    .setSmallIcon(com.huixin.outbound.R.drawable.ic_phone)
+                    .setContentTitle("客户来电回拨提醒")
+                    .setContentText((message == null || message.isEmpty()) ? "检测到目标手机来电，请在手机端接听" : message)
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
+                    .build();
+            mgr.notify(0x6401, n);
+        } catch (Throwable error) {
+            Logger.w(TAG, "post incoming alert failed", error);
+        }
     }
 }

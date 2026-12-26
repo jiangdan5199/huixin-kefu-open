@@ -30,10 +30,14 @@ public class RecordingStorageCleanerTest {
         File activeProtected = writeDummyWav(new File(dir, "call_4.wav"), 200);
         Assert.assertTrue(activeProtected.setLastModified(now - 40L * 24 * 3600 * 1000L));
 
-        int deleted = RecordingStorageCleaner.pruneDirectory(
-                dir, activeProtected.getAbsolutePath(), now, 30L * 24 * 3600 * 1000L, 500L);
+        java.util.List<String> deletedPaths = new java.util.ArrayList<>();
+        int deleted = RecordingStorageCleaner.pruneDirectoryCollecting(
+                dir, activeProtected.getAbsolutePath(), now, 30L * 24 * 3600 * 1000L, 500L, deletedPaths);
 
         Assert.assertEquals(2, deleted);
+        Assert.assertEquals(2, deletedPaths.size());
+        Assert.assertTrue(deletedPaths.contains(expired.getAbsolutePath()));
+        Assert.assertTrue(deletedPaths.contains(oldOverQuota.getAbsolutePath()));
         Assert.assertFalse(expired.exists());
         Assert.assertFalse(oldOverQuota.exists());
         Assert.assertTrue(newestKept.exists());

@@ -334,6 +334,10 @@ public class WorkbenchFragment extends BaseFragment {
                     ? new ArrayList<>(data.subList(0, RECENT_LIMIT)) : new ArrayList<>(data);
             recentAdapter.submit(limited);
             loadRecordBriefs(limited);
+            loadTodayStats();
+            if (currentTab == TAB_TREND) {
+                loadTrend();
+            }
             refreshEmptyState();
         });
 
@@ -674,7 +678,8 @@ public class WorkbenchFragment extends BaseFragment {
         indicator.setVisibility(active ? View.VISIBLE : View.INVISIBLE);
     }
 
-    private void openCallbackReminders() {
+    /** 打开预约回拨与待跟进弹窗（支持通知直达触发）。 */
+    public void openCallbackReminders() {
         Context context = getContext();
         if (context == null) {
             return;

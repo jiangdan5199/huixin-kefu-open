@@ -44,6 +44,9 @@ HfpStackEngine::HfpStackEngine()
                 localHangupPending_(false),
                 localAnswerPending_(false),
                 callEverConnected_(false),
+                scoReason19VerifyPending_(false),
+                scoReason19ClccSent_(false),
+                scoReason19VerifySinceMs_(0),
     connectRequestPending_(false),
     inquiryCancelPending_(false),
     initSequenceComplete_(false),
@@ -301,6 +304,16 @@ std::vector<NativeEvent> HfpStackEngine::feedIncoming(const std::vector<uint8_t>
 }
 
 void HfpStackEngine::onUsbTransportDisconnected() {
+    std::unique_ptr<UsbScoIsoTransport> transport;
+    {
+        std::lock_guard<std::mutex> lock(nativeScoTransportMutex_);
+        transport = std::move(nativeScoTransport_);
+        pendingNativeScoPackets_.clear();
+        pendingNativeScoStatuses_.clear();
+    }
+    if (transport) {
+        transport->stop();
+    }
     transportFd_ = -1;
     stackInitialized_ = false;
     initSequenceComplete_ = false;
@@ -311,9 +324,23 @@ void HfpStackEngine::onUsbTransportDisconnected() {
     connectRequestPending_ = false;
     aclConnectRetryCount_ = 0;
     aclHandle_ = 0;
+    slcPhase_ = 0;
+    rfcommRemoteCid_ = 0;
+    rfcommDlciEstablished_ = false;
     scoRequested_ = false;
     scoActive_ = false;
     scoHandle_ = 0;
+    callActive_ = false;
+    callSetupActive_ = false;
+    callIndicatorValue_ = 0;
+    callSetupIndicatorValue_ = 0;
+    callEverConnected_ = false;
+    localOutgoingPending_ = false;
+    localHangupPending_ = false;
+    localAnswerPending_ = false;
+    scoReason19VerifyPending_ = false;
+    scoReason19ClccSent_ = false;
+    scoReason19VerifySinceMs_ = 0;
     stage_ = STAGE_IDLE;
 }
 

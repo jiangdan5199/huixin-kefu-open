@@ -23,9 +23,18 @@ public final class CallController {
     public interface HfpCallLink {
         boolean isReady();
 
+        default boolean isPeerPhoneBusy() {
+            return false;
+        }
+
         void dial(String phone, DialResultCallback callback);
 
         void hangup();
+
+        default String hangupChecked() {
+            hangup();
+            return null;
+        }
 
         void setMuted(boolean muted);
 
@@ -39,6 +48,8 @@ public final class CallController {
     }
 
     private volatile HfpCallLink hfpCallLink;
+    private volatile long hangupWaitUntilMs;
+    private final android.os.Handler hangupHandler = new android.os.Handler(android.os.Looper.getMainLooper());
 
     private CallController() {
     }
@@ -63,6 +74,20 @@ public final class CallController {
         return link != null && link.isReady();
     }
 
+    public boolean isPeerPhoneBusy() {
+        HfpCallLink link = hfpCallLink;
+        return link != null && link.isPeerPhoneBusy();
+    }
+
+    /** 上一通挂断请求是否仍在等待底层 AT+CHUP / IDLE 回执确认（防 300ms 立即连环撞呼）。 */
+    public boolean isHangupClearing() {
+        return System.currentTimeMillis() < hangupWaitUntilMs;
+    }
+
+    public void clearHangupWait() {
+        hangupWaitUntilMs = 0L;
+    }
+
     /**
      * 发起一通外呼：先落库通话档案，再驱动硬件拨号。
      */
@@ -80,6 +105,10 @@ public final class CallController {
         }
         if (!isHfpReady()) {
             notifyResult(callback, false, "HFP 未连接，请先在系统配置中绑定目标手机");
+            return;
+        }
+        if (isPeerPhoneBusy() || isHangupClearing()) {
+            notifyResult(callback, false, "目标手机正在通话、响铃或释放上一通线路，请稍候再拨");
             return;
         }
         if (!com.huixin.outbound.service.ai.BailianConfig
@@ -149,12 +178,23 @@ public final class CallController {
     /**
      * 挂断当前通话（统一入口）。
      *
-     * <p>只结束当前通话会话，不停止前台服务——批量任务需要继续调度下一通。
+     * <p>只结束当前通话会话，不停止前台服务——批量任务需要继续调度下一通；
+     * 若 AT+CHUP 下发瞬断失败则 250ms 后自动补发一次，并置 1.5s 挂断清空保护窗防止下一通连环撞车。
      */
     public void hangup(Context context) {
         HfpCallLink link = hfpCallLink;
+        hangupWaitUntilMs = System.currentTimeMillis() + 1500L;
         if (link != null) {
-            link.hangup();
+            String err = link.hangupChecked();
+            if (err != null) {
+                Logger.w(TAG, "hangup send failed, retry in 250ms: " + err);
+                hangupHandler.postDelayed(() -> {
+                    HfpCallLink current = hfpCallLink;
+                    if (current != null && current.isReady()) {
+                        current.hangupChecked();
+                    }
+                }, 250L);
+            }
         }
         CallSessionManager.get().endCall(true, "通话挂断");
     }

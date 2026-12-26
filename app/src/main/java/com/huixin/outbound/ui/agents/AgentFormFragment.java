@@ -61,6 +61,7 @@ public class AgentFormFragment extends BaseFragment {
     private final AgentFlowDraft flow = new AgentFlowDraft();
     private final Set<Long> kbIds = new LinkedHashSet<>();
     private final List<KnowledgeDocEntity> kbDocs = new ArrayList<>();
+    private final List<String> uploadedAvatarUrisThisSession = new ArrayList<>();
 
     private final ActivityResultLauncher<String[]> avatarLauncher =
             registerForActivityResult(new ActivityResultContracts.OpenDocument(), this::onAvatarPicked);
@@ -72,6 +73,9 @@ public class AgentFormFragment extends BaseFragment {
     private AgentAvatarOptionAdapter avatarAdapter;
     private AgentEntity draft;
     private long agentId;
+    private int currentTab = TAB_BASIC;
+    private String initialAvatarUri = "";
+    private boolean savedSuccessfully;
     private boolean saving;
 
     @Nullable
@@ -97,16 +101,45 @@ public class AgentFormFragment extends BaseFragment {
         wireFooter();
         observeKnowledgeDocs();
 
-        if (agentId > 0) {
-            loadExisting();
-        } else {
-            initNewDraft();
+        if (savedInstanceState != null) {
+            currentTab = savedInstanceState.getInt("agent_tab", TAB_BASIC);
         }
-        showTab(TAB_BASIC);
+        if (agentId > 0) {
+            loadExisting(savedInstanceState);
+        } else {
+            initNewDraft(savedInstanceState);
+        }
+        showTab(currentTab);
+    }
+
+    @Override
+    public void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putInt("agent_tab", currentTab);
+        if (binding != null && draft != null) {
+            syncDraftFromInputs();
+            outState.putString("agent_name", draft.name);
+            outState.putString("agent_short_name", draft.shortName);
+            outState.putString("agent_scenario", draft.scenario);
+            outState.putString("agent_opening", draft.openingText);
+            outState.putString("agent_prompt", draft.systemPrompt);
+            outState.putString("agent_avatar", draft.avatarUri);
+        }
     }
 
     @Override
     public void onDestroyView() {
+        if (!savedSuccessfully && !uploadedAvatarUrisThisSession.isEmpty() && getContext() != null) {
+            final Context app = requireContext().getApplicationContext();
+            final List<String> toDelete = new ArrayList<>(uploadedAvatarUrisThisSession);
+            uploadedAvatarUrisThisSession.clear();
+            com.huixin.outbound.util.AppExecutors.io().execute(() -> {
+                List<AgentEntity> all = com.huixin.outbound.data.db.AppDatabase.get(app).agentDao().loadAll();
+                for (String uri : toDelete) {
+                    AgentFileHelper.deleteAvatarIfOwnedAndUnused(app, uri, all, 0L);
+                }
+            });
+        }
         binding = null;
         stageAdapter = null;
         intentAdapter = null;
@@ -309,7 +342,7 @@ public class AgentFormFragment extends BaseFragment {
         });
     }
 
-    private void initNewDraft() {
+    private void initNewDraft(@Nullable Bundle savedInstanceState) {
         AgentEntity agent = new AgentEntity();
         agent.enabled = true;
         agent.avatarUri = BUILTIN_AVATARS[0][0];
@@ -320,6 +353,7 @@ public class AgentFormFragment extends BaseFragment {
         agent.interruptLevel = defaultInterruptLevel();
         agent.customerRole = defaultOption(R.array.agent_customer_role_options, "");
         draft = agent;
+        restoreDraftTextOverrides(savedInstanceState);
         kbIds.clear();
         flow.clear();
         setVisible(binding.agentDelete, false);
@@ -328,7 +362,7 @@ public class AgentFormFragment extends BaseFragment {
         AgentFlowTemplate.apply(requireContext(), flow, this::submitFlow);
     }
 
-    private void loadExisting() {
+    private void loadExisting(@Nullable Bundle savedInstanceState) {
         Context context = requireContext();
         setVisible(binding.agentDelete, true);
         AgentRepository.get(context).loadById(agentId, new RepositoryCallback<AgentEntity>() {
@@ -342,6 +376,8 @@ public class AgentFormFragment extends BaseFragment {
                     return;
                 }
                 draft = result;
+                initialAvatarUri = result.avatarUri == null ? "" : result.avatarUri;
+                restoreDraftTextOverrides(savedInstanceState);
                 parseKbIds();
                 bindDraftToInputs();
                 loadStages();
@@ -353,6 +389,24 @@ public class AgentFormFragment extends BaseFragment {
                 toastError(error);
             }
         });
+    }
+
+    private void restoreDraftTextOverrides(@Nullable Bundle savedInstanceState) {
+        if (savedInstanceState == null || draft == null) {
+            return;
+        }
+        String name = savedInstanceState.getString("agent_name");
+        if (name != null) draft.name = name;
+        String shortName = savedInstanceState.getString("agent_short_name");
+        if (shortName != null) draft.shortName = shortName;
+        String scenario = savedInstanceState.getString("agent_scenario");
+        if (scenario != null) draft.scenario = scenario;
+        String opening = savedInstanceState.getString("agent_opening");
+        if (opening != null) draft.openingText = opening;
+        String prompt = savedInstanceState.getString("agent_prompt");
+        if (prompt != null) draft.systemPrompt = prompt;
+        String avatar = savedInstanceState.getString("agent_avatar");
+        if (avatar != null && !avatar.isEmpty()) draft.avatarUri = avatar;
     }
 
     private void loadStages() {
@@ -463,6 +517,7 @@ public class AgentFormFragment extends BaseFragment {
     }
 
     private void showTab(int tab) {
+        currentTab = tab;
         if (binding == null) {
             return;
         }
@@ -511,6 +566,7 @@ public class AgentFormFragment extends BaseFragment {
                         if (draft == null || binding == null) {
                             return;
                         }
+                        uploadedAvatarUrisThisSession.add(avatarUri);
                         draft.avatarUri = avatarUri;
                         refreshAvatar();
                         toast("自定义头像已上传");
@@ -684,6 +740,28 @@ public class AgentFormFragment extends BaseFragment {
                 new RepositoryCallback<Long>() {
                     @Override
                     public void onSuccess(Long result) {
+                        savedSuccessfully = true;
+                        final long savedAgentId = result != null ? result : agentId;
+                        final String currentAvatar = draft.avatarUri == null ? "" : draft.avatarUri;
+                        final String prevAvatar = initialAvatarUri;
+                        final List<String> unusedUploads = new ArrayList<>();
+                        for (String u : uploadedAvatarUrisThisSession) {
+                            if (!currentAvatar.equals(u)) {
+                                unusedUploads.add(u);
+                            }
+                        }
+                        if (!prevAvatar.isEmpty() && !prevAvatar.equals(currentAvatar)) {
+                            unusedUploads.add(prevAvatar);
+                        }
+                        if (!unusedUploads.isEmpty() && getContext() != null) {
+                            final Context app = requireContext().getApplicationContext();
+                            com.huixin.outbound.util.AppExecutors.io().execute(() -> {
+                                List<AgentEntity> all = com.huixin.outbound.data.db.AppDatabase.get(app).agentDao().loadAll();
+                                for (String u : unusedUploads) {
+                                    AgentFileHelper.deleteAvatarIfOwnedAndUnused(app, u, all, savedAgentId);
+                                }
+                            });
+                        }
                         if (result != null) {
                             agentId = result;
                             draft.id = result;
@@ -714,10 +792,19 @@ public class AgentFormFragment extends BaseFragment {
             return;
         }
         Context context = requireContext();
-        ConfirmDialog.showDanger(context, "删除智能体", "确定要删除「" + draft.name + "」吗？", () ->
+        ConfirmDialog.showDanger(context, "删除智能体", "确定要删除「" + draft.name + "」吗？", () -> {
+                final String oldAvatar = draft.avatarUri;
                 AgentRepository.get(context).delete(agentId, new RepositoryCallback<Boolean>() {
                     @Override
                     public void onSuccess(Boolean result) {
+                        savedSuccessfully = true;
+                        if (oldAvatar != null && oldAvatar.startsWith("file://")) {
+                            final Context app = context.getApplicationContext();
+                            com.huixin.outbound.util.AppExecutors.io().execute(() -> {
+                                List<AgentEntity> all = com.huixin.outbound.data.db.AppDatabase.get(app).agentDao().loadAll();
+                                AgentFileHelper.deleteAvatarIfOwnedAndUnused(app, oldAvatar, all, agentId);
+                            });
+                        }
                         toast("已删除");
                         if (nav() != null) {
                             nav().pop();
@@ -728,7 +815,8 @@ public class AgentFormFragment extends BaseFragment {
                     public void onError(Throwable error) {
                         toastError(error);
                     }
-                }));
+                });
+        });
     }
 
     private void setSaving(boolean value) {

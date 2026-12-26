@@ -295,7 +295,17 @@ public class BailianAsrClient {
             }
             taskStarted = false;
             webSocket = null;
-            Logger.e(TAG, "asr socket failure: " + (error == null ? "unknown" : error.getMessage()));
+            int code = response == null ? 0 : response.code();
+            String msg = error == null ? (code > 0 ? "HTTP " + code : "unknown") : error.getMessage();
+            Logger.e(TAG, "asr socket failure code=" + code + ": " + msg);
+            if (code == 401 || code == 403 || BailianKeyVerifier.isAuthOrQuotaError(msg)) {
+                closed = true;
+                if (listener != null) {
+                    listener.onError("ASR 鉴权或额度异常（HTTP " + code + "）：" + msg);
+                    listener.onClosed();
+                }
+                return;
+            }
             if (listener != null && closed) {
                 listener.onClosed();
             }
@@ -333,9 +343,16 @@ public class BailianAsrClient {
                     break;
                 case "task-failed":
                     String message = header.optString("error_message", "识别任务失败");
-                    Logger.e(TAG, "asr task-failed: " + message);
+                    String errCode = header.optString("error_code", "");
+                    Logger.e(TAG, "asr task-failed code=" + errCode + " msg=" + message);
                     taskStarted = false;
-                    if (!closed) {
+                    if (BailianKeyVerifier.isAuthOrQuotaError(errCode + " " + message)) {
+                        closed = true;
+                        socket.close(1000, "asr auth/quota failed");
+                        if (listener != null) {
+                            listener.onError("ASR 鉴权或额度异常：" + message);
+                        }
+                    } else if (!closed) {
                         socket.close(1000, "asr task-failed");
                     } else if (listener != null) {
                         listener.onError(message);

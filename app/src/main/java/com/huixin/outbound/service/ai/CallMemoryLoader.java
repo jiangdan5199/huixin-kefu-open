@@ -46,19 +46,28 @@ public final class CallMemoryLoader {
 
     public static void loadAsyncWithVars(Context context, long customerId, String phone,
                                          java.util.function.Consumer<CustomerMemoryData> onLoaded) {
+        loadAsyncWithVars(context, 0L, customerId, phone, onLoaded);
+    }
+
+    public static void loadAsyncWithVars(Context context, long agentId, long customerId, String phone,
+                                         java.util.function.Consumer<CustomerMemoryData> onLoaded) {
         if (context == null || onLoaded == null) {
             return;
         }
         Context appCtx = context.getApplicationContext();
         com.huixin.outbound.util.AppExecutors.io().execute(
-                () -> onLoaded.accept(loadWithVars(appCtx, customerId, phone)));
+                () -> onLoaded.accept(loadWithVars(appCtx, agentId, customerId, phone)));
     }
 
     public static String loadForCustomer(Context context, long customerId, String phone) {
-        return loadWithVars(context, customerId, phone).memoryBlock;
+        return loadWithVars(context, 0L, customerId, phone).memoryBlock;
     }
 
     public static CustomerMemoryData loadWithVars(Context context, long customerId, String phone) {
+        return loadWithVars(context, 0L, customerId, phone);
+    }
+
+    public static CustomerMemoryData loadWithVars(Context context, long agentId, long customerId, String phone) {
         if (context == null) {
             return new CustomerMemoryData("", Collections.emptyMap());
         }
@@ -74,8 +83,13 @@ public final class CallMemoryLoader {
             CustomerEntity customer = customerId > 0L
                     ? db.customerDao().loadById(customerId)
                     : (!normalizedPhone.isEmpty() ? db.customerDao().loadByPhone(normalizedPhone) : null);
+            List<com.huixin.outbound.data.db.entity.CallbackReminderEntity> pendingCallbacks =
+                    filterMatchingCallbacks(db.callbackDao().loadPending(), customerId, normalizedPhone);
+            boolean crossAgentRecord = record != null && agentId > 0L && record.agentId > 0L
+                    && record.agentId != agentId;
             Map<String, String> vars = extractCustomerProfileVars(customer);
-            String block = formatMemoryBlock(attempts, customer, System.currentTimeMillis());
+            String block = formatMemoryBlock(attempts, customer, pendingCallbacks,
+                    crossAgentRecord, System.currentTimeMillis());
             return new CustomerMemoryData(block, vars);
         } catch (Throwable error) {
             Logger.w(TAG, "load previous call memory skipped", error);
@@ -104,8 +118,38 @@ public final class CallMemoryLoader {
         return result;
     }
 
+    private static List<com.huixin.outbound.data.db.entity.CallbackReminderEntity> filterMatchingCallbacks(
+            List<com.huixin.outbound.data.db.entity.CallbackReminderEntity> all,
+            long customerId, String normalizedPhone) {
+        if (all == null || all.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<com.huixin.outbound.data.db.entity.CallbackReminderEntity> matched = new ArrayList<>();
+        for (com.huixin.outbound.data.db.entity.CallbackReminderEntity item : all) {
+            if (item == null || item.isDone) {
+                continue;
+            }
+            boolean matchId = customerId > 0L && item.customerId == customerId;
+            boolean matchPhone = !normalizedPhone.isEmpty()
+                    && normalizedPhone.equals(PhoneUtil.normalize(item.phone));
+            if (matchId || matchPhone) {
+                matched.add(item);
+            }
+        }
+        return matched;
+    }
+
     static String formatMemoryBlock(List<CallAttemptEntity> attempts, CustomerEntity customer, long nowMs) {
+        return formatMemoryBlock(attempts, customer, Collections.emptyList(), false, nowMs);
+    }
+
+    static String formatMemoryBlock(List<CallAttemptEntity> attempts, CustomerEntity customer,
+                                    List<com.huixin.outbound.data.db.entity.CallbackReminderEntity> pendingCallbacks,
+                                    boolean crossAgentRecord, long nowMs) {
         List<String> lines = new ArrayList<>();
+        if (crossAgentRecord) {
+            lines.add("- 跨顾问提示：历史记录由其他业务专员接待，勿假装本人之前亲自沟通过，先自然说明来意。");
+        }
         if (attempts != null) {
             int added = 0;
             for (int i = attempts.size() - 1; i >= 0 && added < 2; i--) {
@@ -144,9 +188,24 @@ public final class CallMemoryLoader {
         }
         if (customer != null && customer.notesJson != null && !customer.notesJson.trim().isEmpty()) {
             List<CustomerNote> notes = CustomerNote.parse(customer.notesJson);
-            if (!notes.isEmpty() && !notes.get(0).text.trim().isEmpty()) {
-                lines.add("- 跟进备注：" + notes.get(0).text.trim());
+            List<String> recentNotes = new ArrayList<>();
+            for (int i = 0; i < notes.size() && recentNotes.size() < 3; i++) {
+                CustomerNote n = notes.get(i);
+                if (n != null && n.text != null && !n.text.trim().isEmpty()) {
+                    recentNotes.add(n.text.trim());
+                }
             }
+            if (!recentNotes.isEmpty()) {
+                lines.add("- 跟进备注：" + String.join(" | ", recentNotes));
+            }
+        }
+        if (customer != null && customer.followStatus != null && customer.followStatus.contains("待核实")) {
+            lines.add("- 未完待办警示：客户上次有待核实事项，优先同步核对进展而非重复推销。");
+        }
+        if (pendingCallbacks != null && !pendingCallbacks.isEmpty()) {
+            com.huixin.outbound.data.db.entity.CallbackReminderEntity cb = pendingCallbacks.get(0);
+            String reason = cb.reason == null ? "" : cb.reason.trim();
+            lines.add("- 待处理回拨：" + (reason.isEmpty() ? "客户曾约回拨联系" : reason));
         }
         if (lines.isEmpty()) {
             return "";

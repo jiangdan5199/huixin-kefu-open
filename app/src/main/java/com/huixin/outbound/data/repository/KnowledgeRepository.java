@@ -300,18 +300,15 @@ public final class KnowledgeRepository {
             return result;
         }
         Map<Long, KnowledgeDocEntity> activeDocById = new HashMap<>();
-        long newestUpdatedAt = 0L;
         if (docs != null) {
             for (KnowledgeDocEntity doc : docs) {
                 if (isDocActiveAt(doc, nowMs)) {
                     activeDocById.put(doc.id, doc);
-                    if (doc.updatedAt > newestUpdatedAt) {
-                        newestUpdatedAt = doc.updatedAt;
-                    }
                 }
             }
         }
-        List<ScoredChunk> scored = new ArrayList<>();
+        long candidateNewestUpdatedAt = 0L;
+        List<ScoredChunk> matchedRaw = new ArrayList<>();
         for (KnowledgeChunkEntity chunk : candidateChunks) {
             if (chunk == null) {
                 continue;
@@ -323,16 +320,23 @@ public final class KnowledgeRepository {
             String title = doc == null || doc.title == null ? "" : doc.title.toLowerCase(Locale.CHINA);
             int rawScore = score(chunk, title, tokens);
             if (rawScore > 0) {
-                int effectiveScore = rawScore;
-                if (doc != null && newestUpdatedAt > 0L && doc.updatedAt == newestUpdatedAt) {
-                    effectiveScore += 1;
+                if (doc != null && doc.updatedAt > candidateNewestUpdatedAt) {
+                    candidateNewestUpdatedAt = doc.updatedAt;
                 }
                 chunk.docTitle = doc == null || doc.title == null ? "" : doc.title;
                 chunk.docVersion = doc == null || doc.versionTag == null ? "v1" : doc.versionTag;
                 chunk.docUpdatedAt = doc == null ? 0L : doc.updatedAt;
                 chunk.docSource = doc == null || doc.sourceUri == null ? "" : doc.sourceUri;
-                scored.add(new ScoredChunk(chunk, effectiveScore, doc));
+                matchedRaw.add(new ScoredChunk(chunk, rawScore, doc));
             }
+        }
+        List<ScoredChunk> scored = new ArrayList<>(matchedRaw.size());
+        for (ScoredChunk item : matchedRaw) {
+            int effectiveScore = item.score;
+            if (item.doc != null && candidateNewestUpdatedAt > 0L && item.doc.updatedAt == candidateNewestUpdatedAt) {
+                effectiveScore += 1;
+            }
+            scored.add(new ScoredChunk(item.chunk, effectiveScore, item.doc));
         }
         Collections.sort(scored, new Comparator<ScoredChunk>() {
             @Override
@@ -373,6 +377,46 @@ public final class KnowledgeRepository {
         }
         String title = chunk.docTitle == null ? "" : chunk.docTitle.toLowerCase(Locale.CHINA);
         return score(chunk, title, tokens) > 0;
+    }
+
+    /** 严格直接命中判断：过滤纯疑问泛词 2-gram，避免“怎么/多少”单字误关无依据护栏。 */
+    public static boolean chunkStrongMatchesQuery(KnowledgeChunkEntity chunk, String query) {
+        if (chunk == null || query == null || query.trim().isEmpty()) {
+            return false;
+        }
+        List<String> tokens = buildTokens(query);
+        if (tokens.isEmpty()) {
+            return false;
+        }
+        String text = chunk.chunkText == null ? "" : chunk.chunkText.toLowerCase(Locale.CHINA);
+        String keywords = chunk.keywords == null ? "" : chunk.keywords.toLowerCase(Locale.CHINA);
+        String title = chunk.docTitle == null ? "" : chunk.docTitle.toLowerCase(Locale.CHINA);
+        int matchedSubstantiveGrams = 0;
+        for (String token : tokens) {
+            if (isGenericQuestionGram(token)) {
+                continue;
+            }
+            boolean inChunk = text.contains(token) || keywords.contains(token) || title.contains(token);
+            if (!inChunk) {
+                continue;
+            }
+            if (token.length() >= 3) {
+                return true;
+            }
+            matchedSubstantiveGrams++;
+        }
+        String compact = query.trim().replaceAll("[\\s，。？！、,.?!]+", "");
+        int required = compact.length() <= 3 ? 1 : 2;
+        return matchedSubstantiveGrams >= required;
+    }
+
+    private static boolean isGenericQuestionGram(String token) {
+        return "怎么".equals(token) || "多少".equals(token) || "什么".equals(token)
+                || "哪家".equals(token) || "可以".equals(token) || "你们".equals(token)
+                || "我们".equals(token) || "请问".equals(token) || "这个".equals(token)
+                || "那个".equals(token) || "是否".equals(token) || "一般".equals(token)
+                || "到底".equals(token) || "究竟".equals(token) || "现在".equals(token)
+                || "还是".equals(token) || "就是".equals(token);
     }
 
     /**

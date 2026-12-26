@@ -190,62 +190,63 @@ public class CallDetailFragment extends BaseFragment implements RecordingPlayerC
 
     // ---------------- 数据加载 ----------------
 
-    private void loadDetail() {
+    private void bindDetailObservers() {
         Context context = requireContext();
-        CallRepository.get(context).loadRecord(recordId, new RepositoryCallback<CallRecordEntity>() {
-            @Override
-            public void onSuccess(CallRecordEntity result) {
-                if (binding == null) {
-                    return;
-                }
-                if (result == null) {
-                    toast("通话记录不存在");
-                    return;
-                }
-                record = result;
-                bindHeader(result);
-                loadAgentAvatar(result.agentId);
+        CallRepository.get(context).observeRecordById(recordId).observe(getViewLifecycleOwner(), result -> {
+            if (binding == null) {
+                return;
             }
-
-            @Override
-            public void onError(Throwable error) {
-                toastError(error);
+            if (result == null) {
+                toast("通话记录不存在");
+                return;
             }
+            record = result;
+            bindHeader(result);
+            loadAgentAvatar(result.agentId);
         });
 
-        CallRepository.get(context).loadAttempts(recordId, new RepositoryCallback<List<CallAttemptEntity>>() {
-            @Override
-            public void onSuccess(List<CallAttemptEntity> attempts) {
-                if (binding == null) {
-                    return;
+        CallRepository.get(context).observeAttempts(recordId).observe(getViewLifecycleOwner(), attempts -> {
+            if (binding == null) {
+                return;
+            }
+            List<CallAttemptEntity> data = attempts == null ? new ArrayList<>() : new ArrayList<>(attempts);
+            Collections.sort(data, new Comparator<CallAttemptEntity>() {
+                @Override
+                public int compare(CallAttemptEntity left, CallAttemptEntity right) {
+                    return Integer.compare(right.seqNo, left.seqNo);
                 }
-                List<CallAttemptEntity> data = attempts == null ? new ArrayList<>() : new ArrayList<>(attempts);
-                Collections.sort(data, new Comparator<CallAttemptEntity>() {
-                    @Override
-                    public int compare(CallAttemptEntity left, CallAttemptEntity right) {
-                        return Integer.compare(right.seqNo, left.seqNo);
-                    }
-                });
+            });
+            if (data.isEmpty()) {
                 attemptAdapter.submit(data, 0);
-                if (data.isEmpty()) {
-                    toast("暂无呼叫明细");
-                    return;
-                }
-                int connected = 0;
-                for (CallAttemptEntity item : data) {
-                    if (CallAttemptEntity.STATUS_CONNECTED.equals(item.status)) {
-                        connected++;
+                toast("暂无呼叫明细");
+                return;
+            }
+            int selectedIndex = 0;
+            if (selectedAttemptId > 0L) {
+                for (int i = 0; i < data.size(); i++) {
+                    if (data.get(i).id == selectedAttemptId) {
+                        selectedIndex = i;
+                        break;
                     }
                 }
-                binding.cdAttemptInfo.setText("累计呼叫 " + data.size() + " 次 · 接通 " + connected + " 次");
-                selectAttempt(0, data.get(0));
             }
-
-            @Override
-            public void onError(Throwable error) {
-                toastError(error);
+            attemptAdapter.submit(data, selectedIndex);
+            int connected = 0;
+            for (CallAttemptEntity item : data) {
+                if (CallAttemptEntity.STATUS_CONNECTED.equals(item.status)) {
+                    connected++;
+                }
             }
+            binding.cdAttemptInfo.setText("累计呼叫 " + data.size() + " 次 · 接通 " + connected + " 次");
+            selectAttempt(selectedIndex, data.get(selectedIndex));
         });
+    }
+
+    private long selectedAttemptId;
+    private String lastBoundRecordingPath;
+
+    private void loadDetail() {
+        bindDetailObservers();
     }
 
     private void loadAgentAvatar(long agentId) {
@@ -284,6 +285,7 @@ public class CallDetailFragment extends BaseFragment implements RecordingPlayerC
         if (binding == null || attempt == null) {
             return;
         }
+        selectedAttemptId = attempt.id;
         int seq = Math.max(1, attempt.seqNo);
         boolean connected = CallAttemptEntity.STATUS_CONNECTED.equals(attempt.status);
 
@@ -299,7 +301,10 @@ public class CallDetailFragment extends BaseFragment implements RecordingPlayerC
         if (!connected) {
             transcriptLines.clear();
             transcriptAdapter.submit(transcriptLines);
-            player.bind("", 0);
+            if (!"".equals(lastBoundRecordingPath)) {
+                lastBoundRecordingPath = "";
+                player.bind("", 0);
+            }
             return;
         }
 
@@ -451,11 +456,17 @@ public class CallDetailFragment extends BaseFragment implements RecordingPlayerC
 
     private void bindRecording(CallAttemptEntity attempt, int seq) {
         binding.cdRecTitle.setText("第 " + seq + " 次通话高清录音");
+        String nextPath = attempt.recordingPath == null ? "" : attempt.recordingPath.trim();
+        boolean pathChanged = !TextUtils.equals(lastBoundRecordingPath, nextPath);
+        recordingPath = nextPath;
+        binding.cdRecName.setText(TextUtils.isEmpty(recordingPath) ? "—" : new File(recordingPath).getName());
+        if (!pathChanged) {
+            return;
+        }
+        lastBoundRecordingPath = nextPath;
         binding.cdSpeedBtn.setText(player.speed() + "x 倍速");
         binding.cdSeek.setProgress(0);
         binding.cdNoRecording.setVisibility(View.GONE);
-        recordingPath = attempt.recordingPath == null ? "" : attempt.recordingPath.trim();
-        binding.cdRecName.setText(TextUtils.isEmpty(recordingPath) ? "—" : new File(recordingPath).getName());
         binding.cdTime.setText("00:00 / " + TimeUtil.formatDuration(attempt.durationSec));
         setRecordingEnabled(false);
         player.bind(recordingPath, attempt.durationSec);
