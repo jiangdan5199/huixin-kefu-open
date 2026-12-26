@@ -547,6 +547,12 @@ public class BailianDuplexVoiceEngine {
      * 请求一轮 AI 回复：流式生成、按标点切句、边出边播（带唯一 roundGen 轮次屏障）。
      */
     public void requestReply(List<BailianLlmClient.Message> messages, ReplyCallback callback) {
+        requestReply(messages, 0, callback);
+    }
+
+    /** 请求一轮 AI 回复，支持按场景进一步收窄本轮最大生成长度。 */
+    public void requestReply(List<BailianLlmClient.Message> messages, int maxTokensOverride,
+                             ReplyCallback callback) {
         cancelReply();
         final long gen = roundGenSeq.incrementAndGet();
         activeReplyRoundGen = gen;
@@ -563,7 +569,9 @@ public class BailianDuplexVoiceEngine {
         llmInputChars.addAndGet(countMessageChars(messages));
         scheduler.postDelayed(fillerRunnable, FILLER_DELAY_MS);
 
-        currentLlmCall = llmClient.stream(messages, config.getLlmTemperature(), config.getLlmMaxTokens(),
+        int cfgTokens = config.getLlmMaxTokens();
+        int effectiveMaxTokens = maxTokensOverride > 0 ? Math.min(cfgTokens, maxTokensOverride) : cfgTokens;
+        currentLlmCall = llmClient.stream(messages, config.getLlmTemperature(), effectiveMaxTokens,
                 new BailianLlmClient.Callback() {
                     @Override
                     public void onToken(String delta) {

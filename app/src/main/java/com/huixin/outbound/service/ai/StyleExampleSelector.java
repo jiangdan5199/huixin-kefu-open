@@ -50,7 +50,7 @@ final class StyleExampleSelector {
         for (Pair pair : pairs) {
             if (matchesAny(text, pair.keywords)) {
                 picked.add(pair);
-                if (picked.size() >= 2) {
+                if (picked.size() >= 1) {
                     break;
                 }
             }

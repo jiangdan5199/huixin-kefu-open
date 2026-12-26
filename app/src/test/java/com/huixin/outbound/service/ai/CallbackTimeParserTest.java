@@ -60,4 +60,23 @@ public class CallbackTimeParserTest {
         long now = 1_700_000_000_000L;
         Assert.assertEquals(now + 2 * 60 * 60 * 1000L, CallbackTimeParser.parse("下周有空再说", now));
     }
+
+    @Test
+    public void explicitTimeRequiredToConfirmCallbackReminder() {
+        Assert.assertFalse(CallbackTimeParser.hasExplicitTime(null));
+        Assert.assertFalse(CallbackTimeParser.hasExplicitTime(""));
+        Assert.assertFalse(CallbackTimeParser.hasExplicitTime("   "));
+        Assert.assertFalse(CallbackTimeParser.hasExplicitTime("null"));
+        Assert.assertFalse(CallbackTimeParser.hasExplicitTime("稍后回拨"));
+        Assert.assertFalse(CallbackTimeParser.hasExplicitTime("改天再说"));
+        Assert.assertFalse(CallbackTimeParser.hasExplicitTime("下周有空再说"));
+        Assert.assertFalse(CallbackTimeParser.hasExplicitTime("不方便"));
+
+        Assert.assertTrue(CallbackTimeParser.hasExplicitTime("明天下午三点"));
+        Assert.assertTrue(CallbackTimeParser.hasExplicitTime("半小时后"));
+        Assert.assertTrue(CallbackTimeParser.hasExplicitTime("15分钟后"));
+        Assert.assertTrue(CallbackTimeParser.hasExplicitTime("今天晚上8点"));
+        Assert.assertTrue(CallbackTimeParser.hasExplicitTime("周五上午"));
+        Assert.assertTrue(CallbackTimeParser.hasExplicitTime("下午"));
+    }
 }

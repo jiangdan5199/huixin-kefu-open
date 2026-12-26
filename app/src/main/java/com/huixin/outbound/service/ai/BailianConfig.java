@@ -64,7 +64,7 @@ public final class BailianConfig {
     /** 纯 JVM 单测专用构造器。 */
     static BailianConfig createForTest(String apiKey, String region, String asrModel, String llmModel, String ttsModel) {
         return new BailianConfig(apiKey, "", region, asrModel, llmModel, ttsModel, 8000,
-                TtsVoiceCatalog.DEFAULT_QWEN_VOICE, "", 0.72f, 180);
+                TtsVoiceCatalog.DEFAULT_QWEN_VOICE, "", 0.72f, 90);
     }
 
     /** 基于表单草稿构造临时配置，用于保存前连通性实测。 */

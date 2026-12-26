@@ -9,6 +9,10 @@
 # 通话转写
 {{full_transcript}}
 
+# 预约回拨严格口径
+- 仅当客户**明确同意回拨且确认了具体时间或时段**（如“明天下午三点/半小时后/明早十点”）时，`needCallback` 才为 `true` 且 `callbackTimeText` 填写原话时间。
+- 仅因客户说“在忙/不方便/开车”挂断、客户从未约定或确认回拨时间的（哪怕 AI 单方面提过“改天再打”），`needCallback` 必须为 `false`，`callbackTimeText` 必须为 `null`。
+
 # 严格 JSON 输出格式
 {
   "intentGrade": "A",

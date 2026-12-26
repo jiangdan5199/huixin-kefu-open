@@ -39,6 +39,10 @@ final class StageOutcomePersister {
     static void recordCallbackReminder(Context appContext, AiRuntimeConfig aiConfig,
                                        long customerId, String customerName, String phone,
                                        String callbackTimeText, StageIntentOrchestrator.Callback callback) {
+        if (!CallbackTimeParser.hasExplicitTime(callbackTimeText)) {
+            Logger.i(TAG, "skip unconfirmed callback reminder: empty or vague time=" + callbackTimeText);
+            return;
+        }
         long remindAt = CallbackTimeParser.parse(callbackTimeText, System.currentTimeMillis());
         String reasonText = CallbackTimeParser.describe(callbackTimeText);
         CallbackReminderEntity reminder = new CallbackReminderEntity();

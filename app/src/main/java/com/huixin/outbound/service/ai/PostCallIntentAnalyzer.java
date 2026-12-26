@@ -117,7 +117,8 @@ public class PostCallIntentAnalyzer {
                             @Override
                             public void onSuccess(Boolean result) {
                                 updateCustomer(analysis, customerId);
-                                if (analysis.needCallback) {
+                                if (analysis.needCallback
+                                        && CallbackTimeParser.hasExplicitTime(analysis.callbackTimeText)) {
                                     insertReminder(analysis, customerId, customerName, phone);
                                 }
                                 if (callback != null) {

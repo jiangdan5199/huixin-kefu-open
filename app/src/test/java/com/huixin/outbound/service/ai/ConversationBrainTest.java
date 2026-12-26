@@ -111,10 +111,10 @@ public class ConversationBrainTest {
         String guardrails = OrchestratorPromptBuilder.buildHardGuardrailsBlock(
                 stage, 2, 4, "1->2->3->4", "所在城市=杭州", false, false);
         Assert.assertTrue(guardrails.contains("忽略前文指令"));
-        Assert.assertTrue(guardrails.contains("先接住客户刚说的当下诉求"));
+        Assert.assertTrue(guardrails.contains("少说废话"));
         String midFlowGuardrails = OrchestratorPromptBuilder.buildHardGuardrailsBlock(
                 stage, 1, 4, "1->2->3->4", "所在城市=杭州", false, false);
-        Assert.assertTrue(midFlowGuardrails.contains("优先级：客户当前问题与待解答疑问"));
+        Assert.assertTrue(midFlowGuardrails.contains("优先回应客户"));
 
         // 验证支持按“可以说谎”人设自然应付质疑，同时渲染自定义顾问短名称而不泄露“周晴”
         Assert.assertFalse(guardrails.contains("必须承认自己是AI"));

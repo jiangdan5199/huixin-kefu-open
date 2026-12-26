@@ -18,8 +18,26 @@ public final class CallbackTimeParser {
             "(半|\\d{1,3}|[一二两三四五六七八九十]+)\\s*(个?小时|分钟|分)[之以]?后");
     private static final Pattern DAY_OFFSET = Pattern.compile("(今天|明天|后天|大后天)");
     private static final Pattern PERIOD = Pattern.compile("(上午|早上|凌晨|中午|下午|傍晚|晚上|夜里)");
+    private static final Pattern WEEKDAY = Pattern.compile("(?:下|本|这)?(?:周[一二三四五六日天]|星期[一二三四五六日天])");
 
     private CallbackTimeParser() {
+    }
+
+    /** 仅当话语中包含明确的日期/星期/时段/具体时刻/相对偏移时返回 true，未确认时间（如“改天/稍后/null”）返回 false。 */
+    public static boolean hasExplicitTime(String rawText) {
+        if (rawText == null) {
+            return false;
+        }
+        String text = rawText.trim();
+        if (text.isEmpty() || "null".equalsIgnoreCase(text) || "none".equalsIgnoreCase(text)) {
+            return false;
+        }
+        return RELATIVE_OFFSET.matcher(text).find()
+                || DAY_OFFSET.matcher(text).find()
+                || WEEKDAY.matcher(text).find()
+                || PERIOD.matcher(text).find()
+                || CLOCK.matcher(text).find()
+                || CN_CLOCK.matcher(text).find();
     }
 
     public static long parse(String text, long nowMs) {

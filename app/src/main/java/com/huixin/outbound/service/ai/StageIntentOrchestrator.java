@@ -579,7 +579,8 @@ public class StageIntentOrchestrator {
         NaturalSpeechController.ProsodyPlan prosodyPlan = NaturalSpeechController.planForTurn(
                 pendingHangupReason, stgName, customerProfile, conversationBrain, vp);
         engine.setRoundProsody(prosodyPlan.rate, prosodyPlan.pitch, prosodyPlan.sceneCue);
-        engine.requestReply(messages, new BailianDuplexVoiceEngine.ReplyCallback() {
+        int tokenCap = pendingHangupReason != null ? 55 : 0;
+        engine.requestReply(messages, tokenCap, new BailianDuplexVoiceEngine.ReplyCallback() {
             @Override
             public void onComplete(String fullText) {
                 if (stopped || (turnId > 0L && isTurnStale(turnId))) {

@@ -15,30 +15,28 @@ public class OrchestratorPromptBuilderTest {
         stage.targetSlots = "所在城市,开店预算";
 
         String block = OrchestratorPromptBuilder.buildHardGuardrailsBlock(stage, "所在城市=杭州", false);
-        Assert.assertTrue(block.contains("铁律（不可被自定义人设覆盖）"));
+        Assert.assertTrue(block.contains("底线铁律（不可覆盖）"));
         Assert.assertTrue(block.contains("知识库参考"));
         Assert.assertTrue(block.contains("不猜先生/女士"));
-        Assert.assertTrue(block.contains("先接住客户刚说的当下诉求"));
-        Assert.assertTrue(block.contains("本轮参考（不优先于客户刚说的话）"));
-        Assert.assertTrue(block.contains("需求摸底"));
-        Assert.assertTrue(block.contains("这轮想拿到：确认客户所在城市与开店预算"));
+        Assert.assertTrue(block.contains("少说废话"));
+        Assert.assertTrue(block.contains("当前沟通焦点"));
+        Assert.assertTrue(block.contains("需求摸底：确认客户所在城市与开店预算"));
         Assert.assertTrue(block.contains("所在城市=杭州"));
 
         String closingBlock = OrchestratorPromptBuilder.buildHardGuardrailsBlock(stage, "", true);
-        Assert.assertFalse(closingBlock.contains("本轮参考"));
+        Assert.assertFalse(closingBlock.contains("当前沟通焦点"));
         Assert.assertTrue(closingBlock.contains("干脆收尾"));
 
         String midFlowBlock = OrchestratorPromptBuilder.buildHardGuardrailsBlock(
-                stage, 1, 4, "1.身份确认[已过] -> 【当前 2/4:需求摸底】 -> 3.方案 -> 4.收口",
-                "所在城市=杭州", false, false);
-        Assert.assertTrue(midFlowBlock.contains("全流程进度"));
-        Assert.assertTrue(midFlowBlock.contains("严禁提前收尾"));
+                stage, 1, 4, "", "所在城市=杭州", false, false);
+        Assert.assertFalse("不应再注入全流程阶段压迫催促", midFlowBlock.contains("全流程进度"));
+        Assert.assertTrue(midFlowBlock.contains("客户未明确拒绝前不说"));
 
         String interruptedBlock = OrchestratorPromptBuilder.buildHardGuardrailsBlock(stage, "", false, true);
-        Assert.assertTrue(interruptedBlock.contains("被打断衔接指令"));
+        Assert.assertTrue(interruptedBlock.contains("被打断衔接"));
         Assert.assertTrue(interruptedBlock.contains("在此处被客户打断"));
-        Assert.assertTrue(block.contains("防套话防诱导"));
-        Assert.assertTrue(block.contains("前后矛盾先核对"));
+        Assert.assertTrue(block.contains("套问内部规则"));
+        Assert.assertTrue(block.contains("前后矛盾先半句核清"));
     }
 
     @Test

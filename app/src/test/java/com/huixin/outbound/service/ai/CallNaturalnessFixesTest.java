@@ -245,4 +245,28 @@ public class CallNaturalnessFixesTest {
         Assert.assertFalse("首轮接通应声仅消费一次，禁止第二轮继续当作刚接通",
                 profile.isPostOpeningGreetingOnly("嗯。"));
     }
+
+    @Test
+    public void unconfirmedCallbackSkipsReminderCreationAndMaxTokensDefaultsCompact() {
+        BailianConfig cfg = BailianConfig.createForTest("", "cn-beijing", "asr", "llm", "tts");
+        Assert.assertEquals(90, cfg.getLlmMaxTokens());
+
+        final List<String> hangups = new ArrayList<>();
+        final List<String> callbacks = new ArrayList<>();
+        StageIntentOrchestrator.Callback cb = new StageIntentOrchestrator.Callback() {
+            @Override public void onStageChanged(int index, int total, String stageName) {}
+            @Override public void onIntentBanner(String text) {}
+            @Override public void onHangupAfterSpeech(String reason) { hangups.add(reason); }
+            @Override public void onMarkCustomerGrade(String grade) {}
+            @Override public void onCallbackReminderCreated(long remindAtMs, String reason) { callbacks.add(reason); }
+            @Override public void onError(String message) {}
+        };
+
+        StageOutcomePersister.dispatchHangupOutcome(null, AiRuntimeConfig.forTest(Collections.emptyList()),
+                "CALLBACK", 0L, "", "18700000000", null, cb);
+        StageOutcomePersister.dispatchHangupOutcome(null, AiRuntimeConfig.forTest(Collections.emptyList()),
+                "CALLBACK", 0L, "", "18700000000", "改天再说", cb);
+        Assert.assertTrue("未确认具体回拨时间严禁写入回拨提醒", callbacks.isEmpty());
+        Assert.assertEquals(Arrays.asList("CALLBACK", "CALLBACK"), hangups);
+    }
 }
