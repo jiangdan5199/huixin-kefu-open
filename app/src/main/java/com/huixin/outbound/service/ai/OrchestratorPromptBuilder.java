@@ -274,15 +274,22 @@ final class OrchestratorPromptBuilder {
                 : buildHardGuardrailsBlock(stage, stageIndex, stageTotal, "",
                         collectedSlotsText, closing, lastTurnInterrupted, stagePrompt);
         String thinkBlock = thinkPlanEnabled
-                ? "\n\n" + buildThinkFirstProtocolBlock(enabledIntents, aiConfig)
+                ? buildThinkFirstProtocolBlock(enabledIntents, aiConfig)
                 : "";
-        String systemPrompt = renderedMain
-                + dialectHint
-                + factLedgerBlock
-                + userProfileBlock
-                + brainSection
-                + footer
-                + thinkBlock;
+        String systemPrompt;
+        if (thinkPlanEnabled) {
+            String[] split = splitStaticAndDynamicSections(renderedMain);
+            String dynamicTail = buildJoinedDynamicTail(
+                    split[1], factLedgerBlock, userProfileBlock, brainSection, footer);
+            systemPrompt = assemblePrefixCachePrompt(split[0], dialectHint, thinkBlock, dynamicTail);
+        } else {
+            systemPrompt = renderedMain
+                    + dialectHint
+                    + factLedgerBlock
+                    + userProfileBlock
+                    + brainSection
+                    + footer;
+        }
 
         List<BailianLlmClient.Message> messages = new ArrayList<>();
         messages.add(BailianLlmClient.Message.system(systemPrompt));
@@ -468,6 +475,79 @@ final class OrchestratorPromptBuilder {
             }
         }
         return false;
+    }
+
+    /**
+     * KV Prefix Cache 友好拼装：静态前缀（角色原则 + 方言 + @plan 协议）恒定放最前，
+     * 每轮变化内容（RAG + 耳语 + 账本 + 焦点）放末尾，尾行轻锚提醒格式，兼顾前缀缓存命中率与输出遵从率。
+     */
+    static String assemblePrefixCachePrompt(String staticMain, String dialectHint,
+                                            String thinkProtocolBlock, String dynamicTail) {
+        StringBuilder sb = new StringBuilder();
+        if (staticMain != null && !staticMain.trim().isEmpty()) {
+            sb.append(staticMain.trim());
+        }
+        if (dialectHint != null && !dialectHint.trim().isEmpty()) {
+            sb.append("\n\n").append(dialectHint.trim());
+        }
+        if (thinkProtocolBlock != null && !thinkProtocolBlock.trim().isEmpty()) {
+            sb.append("\n\n").append(thinkProtocolBlock.trim());
+        }
+        if (dynamicTail != null && !dynamicTail.trim().isEmpty()) {
+            sb.append("\n\n").append(dynamicTail.trim());
+        }
+        sb.append("\n\n[执行提醒：先输出一行 @plan{...}，换行写 >>>，再输出正文口语]");
+        return sb.toString();
+    }
+
+    private static String buildJoinedDynamicTail(String ragAndWhisper, String factLedgerBlock,
+                                                 String userProfileBlock, String brainSection,
+                                                 String footer) {
+        StringBuilder sb = new StringBuilder();
+        appendSection(sb, ragAndWhisper);
+        appendSection(sb, factLedgerBlock);
+        appendSection(sb, userProfileBlock);
+        appendSection(sb, brainSection);
+        appendSection(sb, footer);
+        return sb.toString().trim();
+    }
+
+    private static void appendSection(StringBuilder sb, String block) {
+        if (block == null) {
+            return;
+        }
+        String t = block.trim();
+        if (t.isEmpty()) {
+            return;
+        }
+        if (sb.length() > 0) {
+            sb.append("\n\n");
+        }
+        sb.append(t);
+    }
+
+    /** 把 `# 知识库参考` 与 `# 人工耳语` 从前缀剥离至动态尾区，保持首段字节跨轮恒定不变。 */
+    static String[] splitStaticAndDynamicSections(String renderedMain) {
+        if (renderedMain == null || renderedMain.isEmpty()) {
+            return new String[]{"", ""};
+        }
+        int ragIdx = renderedMain.indexOf("# 知识库参考");
+        int whisperIdx = renderedMain.indexOf("# 人工耳语");
+        int cutIdx = -1;
+        if (ragIdx >= 0 && whisperIdx >= 0) {
+            cutIdx = Math.min(ragIdx, whisperIdx);
+        } else if (ragIdx >= 0) {
+            cutIdx = ragIdx;
+        } else if (whisperIdx >= 0) {
+            cutIdx = whisperIdx;
+        }
+        if (cutIdx < 0) {
+            return new String[]{renderedMain.trim(), ""};
+        }
+        return new String[]{
+                renderedMain.substring(0, cutIdx).trim(),
+                renderedMain.substring(cutIdx).trim()
+        };
     }
 
     private static String stripRedundantDirectionSection(String renderedMain) {

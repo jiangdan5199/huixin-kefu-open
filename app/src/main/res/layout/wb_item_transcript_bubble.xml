@@ -23,6 +23,22 @@
         android:textColor="@color/ink_primary"
         android:textSize="14sp" />
 
+    <TextView
+        android:id="@+id/bubbleReasoning"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:background="@drawable/bg_transcript_customer"
+        android:lineSpacingExtra="2dp"
+        android:maxWidth="300dp"
+        android:paddingStart="10dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="6dp"
+        android:textColor="@color/ink_secondary"
+        android:textSize="11sp"
+        android:visibility="gone" />
+
     <LinearLayout
         android:id="@+id/bubbleMeta"
         android:layout_width="wrap_content"
@@ -30,6 +46,15 @@
         android:layout_marginTop="2dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/bubbleReasonToggle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="6dp"
+            android:textColor="@color/brand_primary"
+            android:textSize="11sp"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/bubbleMarker"

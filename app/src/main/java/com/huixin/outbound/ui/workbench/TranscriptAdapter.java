@@ -32,6 +32,7 @@ public class TranscriptAdapter extends RecyclerView.Adapter<TranscriptAdapter.Ho
 
     private final List<TranscriptLine> items = new ArrayList<>();
     private final OnLineClickListener listener;
+    private final java.util.Set<Integer> expandedReasoningPositions = new java.util.HashSet<>();
     private int activeIndex = -1;
 
     public TranscriptAdapter(OnLineClickListener listener) {
@@ -40,6 +41,7 @@ public class TranscriptAdapter extends RecyclerView.Adapter<TranscriptAdapter.Ho
 
     public void submit(List<TranscriptLine> data) {
         items.clear();
+        expandedReasoningPositions.clear();
         if (data != null) {
             items.addAll(data);
         }
@@ -126,6 +128,30 @@ public class TranscriptAdapter extends RecyclerView.Adapter<TranscriptAdapter.Ho
         holder.binding.bubbleRole.setTextColor(holder.itemView.getContext().getColor(active
                 ? R.color.semantic_orange : R.color.ink_muted));
         holder.binding.bubbleTime.setText(TimeUtil.formatDuration((int) (line.startMs / 1000L)));
+
+        if (ai && line.hasReasoning()) {
+            boolean expanded = expandedReasoningPositions.contains(position);
+            holder.binding.bubbleReasonToggle.setVisibility(View.VISIBLE);
+            holder.binding.bubbleReasonToggle.setText(expanded ? "推理 ▴" : "推理 ▾");
+            holder.binding.bubbleReasoning.setVisibility(expanded ? View.VISIBLE : View.GONE);
+            holder.binding.bubbleReasoning.setText(line.reasoning);
+            holder.binding.bubbleReasonToggle.setOnClickListener(v -> {
+                int pos = holder.getBindingAdapterPosition();
+                if (pos == RecyclerView.NO_POSITION) {
+                    return;
+                }
+                if (expandedReasoningPositions.contains(pos)) {
+                    expandedReasoningPositions.remove(pos);
+                } else {
+                    expandedReasoningPositions.add(pos);
+                }
+                notifyItemChanged(pos);
+            });
+        } else {
+            holder.binding.bubbleReasonToggle.setVisibility(View.GONE);
+            holder.binding.bubbleReasoning.setVisibility(View.GONE);
+            holder.binding.bubbleReasonToggle.setOnClickListener(null);
+        }
 
         holder.binding.getRoot().setOnClickListener(v -> {
             int index = holder.getBindingAdapterPosition();

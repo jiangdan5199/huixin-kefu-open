@@ -41,7 +41,7 @@ public final class CallPostProcessor {
                            boolean wasConnected, int durationSec, String recordingPath, String missReason,
                            List<TranscriptLine> lines,
                            int bargeInCount, int silenceProbeCount, int silenceRecoveredCount,
-                           int customerTurnCount, int estimatedCostMilliYuan) {
+                           int customerTurnCount, int estimatedCostMilliYuan, String pendingTodoNote) {
         String transcriptJson = PostCallIntentAnalyzer.buildTranscriptJson(lines);
         String transcriptText = PostCallIntentAnalyzer.buildTranscriptText(lines);
         if (attemptId > 0L) {
@@ -54,7 +54,7 @@ public final class CallPostProcessor {
                         public void onSuccess(Boolean result) {
                             runPostAnalysis(appContext, prefs, engineForAnalysis,
                                     recordId, attemptId, customerId, customerName,
-                                    phone, transcriptText, wasConnected);
+                                    phone, transcriptText, wasConnected, pendingTodoNote);
                         }
 
                         @Override
@@ -110,7 +110,8 @@ public final class CallPostProcessor {
     static void runPostAnalysis(Context appContext, SecurePrefsManager prefs,
                                 BailianDuplexVoiceEngine engine, long recordId, long attemptId,
                                 long customerId, String customerName,
-                                String phone, String transcriptText, boolean connected) {
+                                String phone, String transcriptText, boolean connected,
+                                String pendingTodoNote) {
         if (!prefs.isAutoGenerateSummaryEnabled()) {
             Logger.i(TAG, "auto summary disabled by user");
             return;
@@ -123,7 +124,8 @@ public final class CallPostProcessor {
             return;
         }
         PostCallIntentAnalyzer analyzer = new PostCallIntentAnalyzer(appContext, engine);
-        analyzeWithRetry(analyzer, transcriptText, recordId, attemptId, customerId, customerName, phone, 0, null);
+        analyzeWithRetry(analyzer, transcriptText, recordId, attemptId, customerId, customerName,
+                phone, pendingTodoNote, 0, null);
     }
 
     /**
@@ -192,7 +194,7 @@ public final class CallPostProcessor {
         String phone = record == null ? "" : record.phone;
         PostCallIntentAnalyzer analyzer = new PostCallIntentAnalyzer(appContext);
         analyzeWithRetry(analyzer, transcriptText, attempt.recordId, attempt.id,
-                customerId, customerName, phone, 0, onUpdated);
+                customerId, customerName, phone, "", 0, onUpdated);
     }
 
     public static boolean isAnalysisPending(CallAttemptEntity attempt) {
@@ -209,9 +211,9 @@ public final class CallPostProcessor {
 
     private static void analyzeWithRetry(PostCallIntentAnalyzer analyzer, String transcriptText,
                                          long recordId, long attemptId, long customerId,
-                                         String customerName, String phone, int retryCount,
-                                         Runnable onUpdated) {
-        analyzer.analyze(transcriptText, recordId, attemptId, customerId, customerName, phone,
+                                         String customerName, String phone, String pendingTodoNote,
+                                         int retryCount, Runnable onUpdated) {
+        analyzer.analyze(transcriptText, recordId, attemptId, customerId, customerName, phone, pendingTodoNote,
                 new PostCallIntentAnalyzer.Callback() {
                     @Override
                     public void onResult(PostCallAnalysis analysis) {
@@ -241,7 +243,7 @@ public final class CallPostProcessor {
                                     return;
                                 }
                                 analyzeWithRetry(analyzer, transcriptText, recordId,
-                                        attemptId, customerId, customerName, phone,
+                                        attemptId, customerId, customerName, phone, pendingTodoNote,
                                         retryCount + 1, onUpdated);
                             });
                             return;

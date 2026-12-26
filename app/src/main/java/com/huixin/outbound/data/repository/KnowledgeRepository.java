@@ -189,6 +189,28 @@ public final class KnowledgeRepository {
         recall(query, topN, docIds, true, cb);
     }
 
+    public static final class KnowledgeSnapshot {
+        public final List<KnowledgeDocEntity> docs;
+        public final List<KnowledgeChunkEntity> chunks;
+
+        public KnowledgeSnapshot(List<KnowledgeDocEntity> docs, List<KnowledgeChunkEntity> chunks) {
+            this.docs = docs == null ? Collections.emptyList() : docs;
+            this.chunks = chunks == null ? Collections.emptyList() : chunks;
+        }
+    }
+
+    /** 通话准备阶段同步加载绑定知识库快照到内存，消除通话中逐轮查库开销。 */
+    public KnowledgeSnapshot loadSnapshotSync(List<Long> docIds) {
+        if (docIds != null && docIds.isEmpty()) {
+            return new KnowledgeSnapshot(Collections.emptyList(), Collections.emptyList());
+        }
+        List<KnowledgeDocEntity> docs = knowledgeDao.loadEnabledDocs();
+        List<KnowledgeChunkEntity> chunks = docIds == null
+                ? knowledgeDao.loadAllEnabledChunks()
+                : Repositories.collectChunks(docIds, knowledgeDao::loadEnabledChunksInDocs);
+        return new KnowledgeSnapshot(docs, chunks);
+    }
+
     /**
      * 本地关键词召回（支持控制是否计入文档命中次数，避免分词多轮检索与手动测试虚增统计）。
      */

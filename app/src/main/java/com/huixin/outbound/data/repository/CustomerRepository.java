@@ -125,6 +125,63 @@ public final class CustomerRepository {
         }, cb);
     }
 
+    /** 挂断后把质检抽取的新槽位与 AI 承诺的待核实待办回写进 CRM 客户表，形成跨通记忆闭环。 */
+    public void mergePostCallCustomerInfo(long customerId, String grade, long calledAt,
+                                          java.util.Map<String, String> newSlots,
+                                          String pendingTodoNote, String pendingFollowStatus,
+                                          RepositoryCallback<Boolean> cb) {
+        Repositories.run(() -> {
+            if (customerId <= 0) {
+                return;
+            }
+            CustomerEntity entity = customerDao.loadById(customerId);
+            if (entity == null) {
+                return;
+            }
+            if (grade != null && !grade.trim().isEmpty()) {
+                entity.intentGrade = grade.trim();
+            }
+            if (calledAt > 0L) {
+                entity.lastCallAt = calledAt;
+            }
+            if (newSlots != null && !newSlots.isEmpty()) {
+                java.util.Map<String, String> merged =
+                        com.huixin.outbound.ui.workbench.CallJsonParser.parseSlots(entity.customVarsJson);
+                boolean dirty = false;
+                for (java.util.Map.Entry<String, String> entry : newSlots.entrySet()) {
+                    String k = entry.getKey() == null ? "" : entry.getKey().trim();
+                    String v = entry.getValue() == null ? "" : entry.getValue().trim();
+                    if (!k.isEmpty() && !v.isEmpty() && !"无".equals(v)) {
+                        merged.put(k, v);
+                        dirty = true;
+                    }
+                }
+                if (dirty) {
+                    entity.customVarsJson = com.huixin.outbound.util.JsonUtil.fromStringMap(merged);
+                }
+            }
+            if (pendingTodoNote != null && !pendingTodoNote.trim().isEmpty()) {
+                String todo = pendingTodoNote.trim();
+                java.util.List<com.huixin.outbound.ui.crm.CustomerNote> notes =
+                        com.huixin.outbound.ui.crm.CustomerNote.parse(entity.notesJson);
+                if (notes.isEmpty() || !todo.equals(notes.get(0).text)) {
+                    notes.add(0, new com.huixin.outbound.ui.crm.CustomerNote(todo,
+                            calledAt > 0L ? calledAt : TimeUtil.now()));
+                    while (notes.size() > 20) {
+                        notes.remove(notes.size() - 1);
+                    }
+                    entity.notesJson = com.huixin.outbound.ui.crm.CustomerNote.serialize(notes);
+                }
+                if (!entity.doNotCall
+                        && !com.huixin.outbound.service.call.CustomerDncPolicy.isDncStatus(entity.followStatus)
+                        && pendingFollowStatus != null && !pendingFollowStatus.trim().isEmpty()) {
+                    entity.followStatus = pendingFollowStatus.trim();
+                }
+            }
+            customerDao.update(entity);
+        }, cb);
+    }
+
     public void updateIntentGradeAndFollowStatus(long customerId, String grade, String followStatus,
                                                    RepositoryCallback<Boolean> cb) {
         Repositories.run(() -> {

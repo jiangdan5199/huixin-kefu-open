@@ -45,13 +45,18 @@ public class PostCallIntentAnalyzer {
         this.engine = engine;
     }
 
+    public void analyze(String fullTranscript, long recordId, long attemptId, long customerId,
+                        String customerName, String phone, Callback callback) {
+        analyze(fullTranscript, recordId, attemptId, customerId, customerName, phone, "", callback);
+    }
+
     /**
-     * 执行分析并落库。
+     * 执行分析并落库（支持带入通话中 AI 承诺的待核实待办写入客户档案）。
      *
      * @param fullTranscript 完整双边转写文本
      */
     public void analyze(String fullTranscript, long recordId, long attemptId, long customerId,
-                        String customerName, String phone, Callback callback) {
+                        String customerName, String phone, String pendingTodoNote, Callback callback) {
         String transcript = fullTranscript == null ? "" : fullTranscript.trim();
         if (transcript.isEmpty()) {
             deliverError(callback, new IllegalStateException("通话转写为空，无法分析意向"));
@@ -78,7 +83,7 @@ public class PostCallIntentAnalyzer {
                     deliverError(callback, new IllegalStateException("意向分析结果解析失败"));
                     return;
                 }
-                persist(analysis, recordId, attemptId, customerId, customerName, phone, callback);
+                persist(analysis, recordId, attemptId, customerId, customerName, phone, pendingTodoNote, callback);
             }
 
             @Override
@@ -100,7 +105,7 @@ public class PostCallIntentAnalyzer {
     }
 
     private void persist(PostCallAnalysis analysis, long recordId, long attemptId, long customerId,
-                         String customerName, String phone, Callback callback) {
+                         String customerName, String phone, String pendingTodoNote, Callback callback) {
         String dimsJson = JsonUtil.toJson(analysis.safeDims());
         String slotsJson = JsonUtil.toJson(analysis.safeSlots());
 
@@ -116,7 +121,7 @@ public class PostCallIntentAnalyzer {
                         new RepositoryCallback<Boolean>() {
                             @Override
                             public void onSuccess(Boolean result) {
-                                updateCustomer(analysis, customerId);
+                                updateCustomer(analysis, customerId, pendingTodoNote);
                                 if (analysis.needCallback
                                         && CallbackTimeParser.hasExplicitTime(analysis.callbackTimeText)) {
                                     insertReminder(analysis, customerId, customerName, phone);
@@ -140,24 +145,27 @@ public class PostCallIntentAnalyzer {
         });
     }
 
-    private void updateCustomer(PostCallAnalysis analysis, long customerId) {
+    private void updateCustomer(PostCallAnalysis analysis, long customerId, String pendingTodoNote) {
         if (customerId <= 0) {
             return;
         }
         final String grade = safeGrade(analysis.intentGrade);
-        CustomerRepository.get(appContext).updateIntentGradeAndLastCallAt(
+        String todoFollowStatus = (pendingTodoNote != null && !pendingTodoNote.trim().isEmpty())
+                ? "待核实信息" : "";
+        CustomerRepository.get(appContext).mergePostCallCustomerInfo(
                 customerId, grade, System.currentTimeMillis(),
+                analysis.safeSlots(), pendingTodoNote, todoFollowStatus,
                 new RepositoryCallback<Boolean>() {
                     @Override
                     public void onSuccess(Boolean result) {
-                        Logger.i(TAG, "customer grade updated: " + grade);
+                        Logger.i(TAG, "customer profile updated post-call: " + grade);
                         com.huixin.outbound.data.repository.TaskRepository
                                 .get(appContext).refreshRunningCounters();
                     }
 
                     @Override
                     public void onError(Throwable error) {
-                        Logger.w(TAG, "update customer grade failed", error);
+                        Logger.w(TAG, "update customer profile failed", error);
                     }
                 });
     }
@@ -258,7 +266,7 @@ public class PostCallIntentAnalyzer {
                     continue;
                 }
                 entries.add(new com.huixin.outbound.service.ai.dto.TranscriptEntry(
-                        line.role, line.text, line.startMs, line.marker));
+                        line.role, line.text, line.startMs, line.marker, line.reasoning));
             }
         }
         return JsonUtil.toJson(entries);

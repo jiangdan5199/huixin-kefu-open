@@ -27,6 +27,7 @@ public final class CallJsonParser {
     private static final String KEY_TIME = "time";
     private static final String KEY_MARKER = "marker";
     private static final String KEY_KB_HIT = "kbHit";
+    private static final String KEY_REASONING = "reasoning";
     private static final String KEY_LABEL = "label";
     private static final String KEY_SCORE = "score";
 
@@ -102,8 +103,9 @@ public final class CallJsonParser {
             if (marker.isEmpty() && !readString(object, KEY_KB_HIT).isEmpty()) {
                 marker = TranscriptLine.MARKER_KB_HIT;
             }
+            String reasoning = readString(object, KEY_REASONING);
             result.add(new TranscriptLine(role.isEmpty() ? TranscriptLine.ROLE_SYSTEM : role,
-                    text, startMs, marker));
+                    text, startMs, marker, reasoning));
         }
         return result;
     }

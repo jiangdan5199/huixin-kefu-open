@@ -216,6 +216,28 @@ public final class TurnPlan {
                 + (chk.isEmpty() ? "" : " chk=" + chk);
     }
 
+    /** 生成用于手机通话详情气泡展示的极简推理依据摘要。 */
+    public String formatUiBadge() {
+        if (!parsed) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("动作 ").append(act.isEmpty() ? "ANSWER" : act);
+        if (!tone.isEmpty() && !"正常".equals(tone)) {
+            sb.append(" · ").append(tone);
+        }
+        if (hasUnresolvedGap()) {
+            sb.append(" · 阻塞：").append(gap);
+        }
+        if (hasCommitment()) {
+            sb.append(" · 承诺：").append(commit);
+        }
+        if (!chk.isEmpty()) {
+            sb.append(" · 自检：").append(chk);
+        }
+        return sb.toString();
+    }
+
     private static boolean isNoValue(String value) {
         if (value == null || value.isEmpty()) {
             return true;

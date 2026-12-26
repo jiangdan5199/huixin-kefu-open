@@ -633,12 +633,15 @@ public class CallSessionManager {
         int recordedSilenceProbes = totalSilenceProbes;
         int recordedSilenceRecoveries = silenceRecoveredCount;
         int recordedCustomerTurns = customerTurnCount;
+        StageIntentOrchestrator orchestratorBeforeStop = orchestrator;
+        String pendingTodoNote = orchestratorBeforeStop != null
+                ? orchestratorBeforeStop.buildPendingTodoNote() : "";
 
         stopAudioAndEngine();
         CallPostProcessor.finishCall(appContext, prefs, engineForAnalysis, recordId, attemptId,
                 customerId, customerName, phone, wasConnected, durationSec, recordingPath, missReason, lines,
                 recordedBargeIns, recordedSilenceProbes, recordedSilenceRecoveries,
-                recordedCustomerTurns, estimatedCostMilliYuan);
+                recordedCustomerTurns, estimatedCostMilliYuan, pendingTodoNote);
         CallSession.get().end();
         if (listener != null) {
             listener.onCallEnded(recordId, attemptId);
@@ -751,19 +754,24 @@ public class CallSessionManager {
         }
 
         @Override
-        public void onAiSentence(String sentence, String forcedMarker) {
+        public void onAiSentence(String sentence, String forcedMarker, String reasoning) {
             if (!callActive) return;
             deferredMidSpeechAnswer = "";
             CallSession.get().updateSpeaking(true, false);
             String marker = (forcedMarker != null && !forcedMarker.isEmpty())
                     ? forcedMarker : resolveMarker(sentence);
             CallSession.get().appendTranscript(new TranscriptLine(
-                    TranscriptLine.ROLE_AI, sentence, relativeMs(0L), marker));
+                    TranscriptLine.ROLE_AI, sentence, relativeMs(0L), marker, reasoning));
+        }
+
+        @Override
+        public void onAiSentence(String sentence, String forcedMarker) {
+            onAiSentence(sentence, forcedMarker, "");
         }
 
         @Override
         public void onAiSentence(String sentence) {
-            onAiSentence(sentence, null);
+            onAiSentence(sentence, null, "");
         }
 
         @Override

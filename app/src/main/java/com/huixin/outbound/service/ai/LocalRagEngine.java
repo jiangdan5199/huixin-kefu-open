@@ -3,8 +3,10 @@ package com.huixin.outbound.service.ai;
 import android.content.Context;
 
 import com.huixin.outbound.data.db.entity.KnowledgeChunkEntity;
+import com.huixin.outbound.data.db.entity.KnowledgeDocEntity;
 import com.huixin.outbound.data.repository.KnowledgeRepository;
 import com.huixin.outbound.data.repository.RepositoryCallback;
+import com.huixin.outbound.util.AppExecutors;
 
 import java.time.Instant;
 import java.time.ZoneId;
@@ -26,10 +28,58 @@ public class LocalRagEngine {
 
     private final KnowledgeRepository repository;
     private final RagSynonymExpander synonymExpander;
+    private final Object cacheLock = new Object();
+    private List<Long> cachedDocIds;
+    private List<KnowledgeDocEntity> cachedDocs;
+    private List<KnowledgeChunkEntity> cachedChunks;
+    private volatile boolean cacheWarmed;
 
     public LocalRagEngine(Context context) {
         this.repository = KnowledgeRepository.get(context);
         this.synonymExpander = RagSynonymExpander.fromContext(context);
+    }
+
+    /** 通话准备阶段异步预加载知识库到内存，通话中实现 0ms 同步召回。 */
+    public void prewarm(List<Long> docIds) {
+        final List<Long> snapshotIds = docIds == null ? null : new ArrayList<>(docIds);
+        if (snapshotIds != null && snapshotIds.isEmpty()) {
+            synchronized (cacheLock) {
+                cachedDocIds = Collections.emptyList();
+                cachedDocs = Collections.emptyList();
+                cachedChunks = Collections.emptyList();
+                cacheWarmed = true;
+            }
+            return;
+        }
+        AppExecutors.io().execute(() -> {
+            try {
+                KnowledgeRepository.KnowledgeSnapshot snap = repository.loadSnapshotSync(snapshotIds);
+                synchronized (cacheLock) {
+                    cachedDocIds = snapshotIds;
+                    cachedDocs = snap.docs;
+                    cachedChunks = snap.chunks;
+                    cacheWarmed = true;
+                }
+            } catch (Throwable ignored) {
+                // 回退到实时 DB 查询
+            }
+        });
+    }
+
+    /** 清理通话级内存知识快照，确保下一通能立即可见文档更新/禁用状态。 */
+    public void clearCache() {
+        synchronized (cacheLock) {
+            cacheWarmed = false;
+            cachedDocIds = null;
+            cachedDocs = null;
+            cachedChunks = null;
+        }
+    }
+
+    private boolean matchesCachedDocIds(List<Long> a, List<Long> b) {
+        if (a == null && b == null) return true;
+        if (a == null || b == null) return false;
+        return a.equals(b);
     }
 
     /** 召回回调。 */
@@ -84,6 +134,24 @@ public class LocalRagEngine {
         }
         int limit = topN <= 0 ? DEFAULT_TOP_N : topN;
         String effectiveQuery = synonymExpander.expandQuery(normalized, lastAiSentence);
+        if (cacheWarmed) {
+            List<KnowledgeDocEntity> docsSnap = null;
+            List<KnowledgeChunkEntity> chunksSnap = null;
+            boolean hitCache;
+            synchronized (cacheLock) {
+                hitCache = cacheWarmed && matchesCachedDocIds(docIds, cachedDocIds);
+                if (hitCache) {
+                    docsSnap = cachedDocs;
+                    chunksSnap = cachedChunks;
+                }
+            }
+            if (hitCache) {
+                List<KnowledgeChunkEntity> hits = KnowledgeRepository.rankAndSelect(
+                        effectiveQuery, docsSnap, chunksSnap, limit, System.currentTimeMillis());
+                deliver(callback, hits, factual);
+                return;
+            }
+        }
         repository.recall(effectiveQuery, limit, docIds, true, new RepositoryCallback<List<KnowledgeChunkEntity>>() {
             @Override
             public void onSuccess(List<KnowledgeChunkEntity> hits) {

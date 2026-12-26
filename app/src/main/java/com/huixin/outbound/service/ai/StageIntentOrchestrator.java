@@ -115,9 +115,19 @@ public class StageIntentOrchestrator {
         this.activeTtsModel = prefs.getTtsModel();
     }
 
-    /** 加载智能体、阶段与全局意图配置，并异步预取客户过往通话记忆。 */
+    /** 加载智能体、阶段与全局意图配置，异步预取客户过往记忆/CRM自定义变量并预热知识库到内存。 */
     public void prepare(Runnable onReady) {
-        CallMemoryLoader.loadAsync(appContext, customerId, phoneHolder, mem -> previousCallMemory = mem);
+        CallMemoryLoader.loadAsyncWithVars(appContext, customerId, phoneHolder, data -> {
+            if (data == null) return;
+            previousCallMemory = data.memoryBlock;
+            if (!data.customVars.isEmpty()) {
+                synchronized (turnLock) {
+                    for (Map.Entry<String, String> entry : data.customVars.entrySet()) {
+                        collectedSlots.putIfAbsent(entry.getKey(), entry.getValue());
+                    }
+                }
+            }
+        });
         AgentBundleLoader.load(appContext, agentId, new AgentBundleLoader.Callback() {
             @Override
             public void onLoaded(AgentEntity loadedAgent, List<Long> loadedKbIds,
@@ -127,6 +137,7 @@ public class StageIntentOrchestrator {
                 engine.configureForAgent(appContext, loadedAgent);
                 kbDocIds.clear();
                 kbDocIds.addAll(loadedKbIds);
+                ragEngine.prewarm(new ArrayList<>(kbDocIds));
                 stages = loadedStages;
                 intents = loadedIntents;
                 prepared = true;
@@ -975,6 +986,14 @@ public class StageIntentOrchestrator {
         }
     }
 
+    /** 返回挂断后需回写进客户 CRM 跟进记录的待核实待办（无则返回空串）。 */
+    public String buildPendingTodoNote() {
+        if (conversationBrain.isVerificationBlocked()) {
+            return "待人工核对购买记录/订单明细后跟进";
+        }
+        return "";
+    }
+
     public void stop() {
         stopped = true;
         hangupCommitted = false;
@@ -983,6 +1002,7 @@ public class StageIntentOrchestrator {
         mainHandler.removeCallbacks(gateOpenRunnable);
         mainHandler.removeCallbacks(hangupFallbackRunnable);
         engine.setSpeechGate(true);
+        ragEngine.clearCache();
         smallTalkTracker.reset();
         customerProfile.reset(customerName);
         conversationBrain.reset();

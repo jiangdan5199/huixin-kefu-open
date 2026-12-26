@@ -63,6 +63,10 @@ public class BailianDuplexVoiceEngine {
         default void onAiSentence(String sentence, String forcedMarker) {
             onAiSentence(sentence);
         }
+        /** AI 一句完整回复（附加当轮 `@plan` 推理依据摘要，供通话详情页展示）。 */
+        default void onAiSentence(String sentence, String forcedMarker, String reasoning) {
+            onAiSentence(sentence, forcedMarker);
+        }
         /** AI 一句完整回复（用于转写与字幕）。 */
         void onAiSentence(String sentence);
 
@@ -167,6 +171,8 @@ public class BailianDuplexVoiceEngine {
     private volatile boolean started;
     private final BargeInSpeechTracker speechTracker = new BargeInSpeechTracker();
     private final TurnCoalescer turnCoalescer = new TurnCoalescer();
+    private final java.util.concurrent.atomic.AtomicReference<String> pendingTurnReasoning =
+            new java.util.concurrent.atomic.AtomicReference<>("");
     private final SpeechOutputGate speechGate;
     private volatile String currentRoundFullReply = "";
     private volatile long asrStartedAtMs;
@@ -248,15 +254,7 @@ public class BailianDuplexVoiceEngine {
         this.asrClient = new BailianAsrClient(config, httpClient, new AsrListener());
         this.llmClient = new BailianLlmClient(config, httpClient);
         this.ttsClient = new BailianTtsClient(config, httpClient, new TtsListener());
-        this.speechGate = new SpeechOutputGate(ttsClient, speechTracker, new SpeechOutputGate.Sink() {
-            @Override public void onSpeakableSentence(String sentence) {
-                if (listener != null) listener.onAiSentence(sentence);
-            }
-            @Override public void onUngroundedTriggered() {
-                handleUngroundedTriggered();
-            }
-            @Override public void notifySpeechStart() {}
-        });
+        this.speechGate = createSpeechGate();
         this.listenerBackchannel = new ListenerBackchannelController(config, httpClient);
         this.fillerEnabled = com.huixin.outbound.data.prefs.SecurePrefsManager.get(context).isFillerEnabled();
         fillerLines.addAll(BargeInSpeechTracker.loadPromptLines(
@@ -279,19 +277,26 @@ public class BailianDuplexVoiceEngine {
         this.asrClient = new BailianAsrClient(config, httpClient, new AsrListener());
         this.llmClient = new BailianLlmClient(config, httpClient);
         this.ttsClient = new BailianTtsClient(config, httpClient, new TtsListener());
-        this.speechGate = new SpeechOutputGate(ttsClient, speechTracker, new SpeechOutputGate.Sink() {
+        this.speechGate = createSpeechGate();
+        this.listenerBackchannel = new ListenerBackchannelController(config, httpClient);
+        this.fillerLines.addAll(fillers == null ? java.util.Collections.emptyList() : fillers);
+        this.backchannelLists = backchannelLists;
+        this.started = true;
+    }
+
+    private SpeechOutputGate createSpeechGate() {
+        return new SpeechOutputGate(ttsClient, speechTracker, new SpeechOutputGate.Sink() {
             @Override public void onSpeakableSentence(String sentence) {
-                if (listener != null) listener.onAiSentence(sentence);
+                if (listener != null) {
+                    String note = pendingTurnReasoning.getAndSet("");
+                    listener.onAiSentence(sentence, null, note);
+                }
             }
             @Override public void onUngroundedTriggered() {
                 handleUngroundedTriggered();
             }
             @Override public void notifySpeechStart() {}
         });
-        this.listenerBackchannel = new ListenerBackchannelController(config, httpClient);
-        this.fillerLines.addAll(fillers == null ? java.util.Collections.emptyList() : fillers);
-        this.backchannelLists = backchannelLists;
-        this.started = true;
     }
 
     public void setAudioFlushControl(AudioFlushControl control) {
@@ -598,8 +603,14 @@ public class BailianDuplexVoiceEngine {
                                 || speechGate.isUngroundedTripped()) {
                             return;
                         }
-                        if (callback != null && plan != null) {
-                            callback.onPlan(plan);
+                        if (plan != null) {
+                            String uiBadge = plan.formatUiBadge();
+                            if (!uiBadge.isEmpty()) {
+                                pendingTurnReasoning.set(uiBadge);
+                            }
+                            if (callback != null) {
+                                callback.onPlan(plan);
+                            }
                         }
                     }
 
@@ -698,6 +709,7 @@ public class BailianDuplexVoiceEngine {
         lastSynthesisActivityWallMs = 0L;
         activeReplyCallback = null;
         lastAsrPartial = "";
+        pendingTurnReasoning.set("");
         scheduler.removeCallbacks(fillerRunnable);
         closeBargeInWindow(false);
         BailianLlmClient.StreamHandle handle = currentLlmCall;
