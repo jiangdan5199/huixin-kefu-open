@@ -34,6 +34,7 @@ public class App extends Application {
         AppExecutors.io().execute(() -> {
             AppDatabase.get(this).getOpenHelper().getWritableDatabase();
             DatabaseSeeder.seedIfNeeded(this);
+            com.huixin.outbound.service.call.CallPostProcessor.recoverPendingAnalyses(this);
         });
         // 初始化硬件链路（USB 蓝牙适配器 + HFP 协议栈）与敏感词库；原生库缺失时降级为仅 UI 可用
         try {

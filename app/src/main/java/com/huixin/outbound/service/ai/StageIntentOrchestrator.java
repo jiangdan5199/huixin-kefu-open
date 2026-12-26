@@ -53,6 +53,7 @@ public class StageIntentOrchestrator {
     private final Object turnLock = new Object();
     private final SmallTalkStateTracker smallTalkTracker = new SmallTalkStateTracker();
     private final CustomerCallProfile customerProfile = new CustomerCallProfile();
+    private final AdaptiveConversationBrain conversationBrain = new AdaptiveConversationBrain();
 
     private AgentEntity agent;
     private List<AgentStageEntity> stages = new ArrayList<>();
@@ -77,6 +78,8 @@ public class StageIntentOrchestrator {
     private boolean activeRoundRetentionPreset;
     private Map<String, String> activeRoundPreSlots;
     private CustomerCallProfile.ProfileSnapshot activeRoundPreProfile;
+    private ConversationState.Snapshot activeRoundPreBrain;
+    private String activeRoundBrainBlock = "";
     private String lastAiSentence = "";
     private String pendingHangupReason;
     private String pendingCallbackTimeText;
@@ -162,6 +165,7 @@ public class StageIntentOrchestrator {
         synchronized (turnLock) {
             activeRoundPreSlots = new LinkedHashMap<>(collectedSlots);
             activeRoundPreProfile = customerProfile.captureSnapshot();
+            activeRoundPreBrain = conversationBrain.captureSnapshot();
             history.add(BailianLlmClient.Message.user(userText));
             trimHistoryLocked();
             AgentStageEntity stage = currentStageLocked();
@@ -172,6 +176,7 @@ public class StageIntentOrchestrator {
             boolean isLast = !stages.isEmpty() && stageIndex >= stages.size() - 1;
             softDeclinePreset = !postOpeningGreeting && CustomerCallProfile.looksLikeMildDecline(userText)
                     && customerProfile.shouldRetainSoftDecline(userText, isLast, turnAutoClosingArmed);
+            updateBrainTurnLocked(userText, turnAutoClosingArmed, softDeclinePreset);
             turnId = ++turnSeq;
             turnAdvanceHint = false;
             turnStageAdvanced = false;
@@ -205,7 +210,11 @@ public class StageIntentOrchestrator {
             return;
         }
         AgentGlobalIntentEntity localHit = IntentRoutingHelper.prefilter(userText, intents);
-        if (localHit != null && !IntentRoutingHelper.isHangupAction(localHit.actionType)) {
+        if (localHit != null && (!IntentRoutingHelper.isHangupAction(localHit.actionType)
+                || AdaptiveConversationBrain.isUnambiguousHardRefusal(userText, localHit))) {
+            if (IntentRoutingHelper.isHangupAction(localHit.actionType)) {
+                synchronized (turnLock) { if (turnId == turnSeq) turnClassified = true; }
+            }
             engine.setSpeechGate(true);
             applyIntent(localHit, null, userText, turnId);
             return;
@@ -225,6 +234,14 @@ public class StageIntentOrchestrator {
 
     private final Runnable gateOpenRunnable;
     private final Runnable hangupFallbackRunnable;
+
+    private String updateBrainTurnLocked(String userText, boolean closing, boolean softDeclineRetention) {
+        boolean isLast = !stages.isEmpty() && stageIndex >= stages.size() - 1;
+        conversationBrain.onCustomerTurn(userText, customerProfile, currentStageLocked(),
+                isLast, closing, softDeclineRetention);
+        activeRoundBrainBlock = conversationBrain.formatPromptBlock();
+        return activeRoundBrainBlock;
+    }
 
     /** 客户静默按探测阶梯承接（1 确认在听 → 2 回拨台阶 → 3 收尾挂断）。 */
     public void onSilenceDetected(int silentSeconds, int probeIndex) {
@@ -278,6 +295,8 @@ public class StageIntentOrchestrator {
                         turnClassified = true;
                         customerProfile.updateMoodSignal(
                                 classification == null ? null : classification.sentiment, userText);
+                        conversationBrain.onClassifierUpdated(classification, userText);
+                        activeRoundBrainBlock = conversationBrain.formatPromptBlock();
                         if (!silenceProbe && !consumeStageTurn) {
                             turnsInStage = Math.max(0, turnsInStage - 1);
                             turnSuppressAdvance = true;
@@ -329,9 +348,7 @@ public class StageIntentOrchestrator {
                     if (intent != null && AgentGlobalIntentEntity.ACTION_JUMP_STAGE.equals(intent.actionType)) {
                         jumpToStage(intent.targetStageId);
                     } else if (intent != null && AgentGlobalIntentEntity.ACTION_RETURN_STAGE.equals(intent.actionType)) {
-                        synchronized (turnLock) {
-                            disarmAutoClosingLocked();
-                        }
+                        synchronized (turnLock) { disarmAutoClosingLocked(); }
                     }
                     return;
                 }
@@ -341,20 +358,13 @@ public class StageIntentOrchestrator {
                     return;
                 }
                 rollbackUnplayedMainline(expectedTurnSeq);
-                // 命中拦截：丢弃已生成的主回复并清空残留播放缓冲，改用意图专属话术
                 engine.cancelAndFlushReply();
                 engine.setSpeechGate(true);
-                if (isEndCall) {
-                    applyEndCall(userText, expectedTurnSeq);
-                    return;
-                }
+                if (isEndCall) { applyEndCall(userText, expectedTurnSeq); return; }
                 AgentGlobalIntentEntity intent = IntentRoutingHelper.findIntent(intents, classification.intentId);
                 if (intent == null) {
-                    if (isHangup) {
-                        applyEndCall(userText, expectedTurnSeq);
-                        return;
-                    }
-                    mainlineTurn(userText, null, expectedTurnSeq, false);
+                    if (isHangup) applyEndCall(userText, expectedTurnSeq);
+                    else mainlineTurn(userText, null, expectedTurnSeq, false);
                     return;
                 }
                 applyIntent(intent, classification, userText, expectedTurnSeq);
@@ -366,11 +376,7 @@ public class StageIntentOrchestrator {
                 Logger.w(TAG, "intent classify failed, keep mainline reply", error);
                 mainHandler.removeCallbacks(gateOpenRunnable);
                 engine.setSpeechGate(true);
-                synchronized (turnLock) {
-                    if (expectedTurnSeq == turnSeq) {
-                        turnClassified = true;
-                    }
-                }
+                synchronized (turnLock) { if (expectedTurnSeq == turnSeq) turnClassified = true; }
                 if (silenceProbe) proactiveFollowUp(silentSeconds, probeIndex);
                 else advanceIfMainlineDone(expectedTurnSeq);
             }
@@ -525,24 +531,20 @@ public class StageIntentOrchestrator {
                         history.add(BailianLlmClient.Message.assistant(reply));
                         activeRoundHistoryIdx = history.size() - 1;
                         customerProfile.onAiSentenceCompleted(reply);
+                        conversationBrain.onAiTurnCompleted(reply, true);
                         trimHistoryLocked();
                     }
                     activeRoundTurnId = turnId;
                     activeRoundAutoAdvanced = false;
                     lastTurnInterrupted = false;
-                    if (turnId > 0L && turnId == turnSeq) {
-                        turnMainlineCompleted = true;
-                    }
+                    if (turnId > 0L && turnId == turnSeq) turnMainlineCompleted = true;
                     boolean isLastStage = !stages.isEmpty() && stageIndex >= stages.size() - 1;
                     farewellClosing = turnId > 0L && IntentRoutingHelper.isClosingFarewell(reply, isLastStage);
                     canEvaluateStageNow = turnId <= 0L || turnClassified || !isLastStage;
                 }
                 if (pendingHangupReason == null) {
-                    if (farewellClosing) {
-                        armAutoClosingHangup();
-                    } else if (canEvaluateStageNow) {
-                        maybeAdvanceStage(turnId);
-                    }
+                    if (farewellClosing) armAutoClosingHangup();
+                    else if (canEvaluateStageNow) maybeAdvanceStage(turnId);
                 } else {
                     triggerOrScheduleHangup();
                 }
@@ -571,6 +573,11 @@ public class StageIntentOrchestrator {
         synchronized (turnLock) {
             lastAiSentence = BargeInSpeechTracker.applyBargeInToHistory(
                     history, activeRoundHistoryIdx, preRoundLastAiSentence, speech);
+            conversationBrain.onBargeIn(speech);
+            if (speech != null && speech.anythingSpoken && speech.spokenPrefix != null
+                    && !speech.spokenPrefix.trim().isEmpty()) {
+                conversationBrain.onAiTurnCompleted(speech.spokenPrefix, false);
+            }
             trimHistoryLocked();
             boolean interruptedEarly = speech == null || !speech.anythingSpoken || speech.spokenRatio < 0.75d;
             publishRollback = rollbackActiveRoundLocked(interruptedEarly, true);
@@ -589,17 +596,13 @@ public class StageIntentOrchestrator {
             turnMainlineCompleted = false;
             lastAiSentence = BargeInSpeechTracker.removeHistoryEntry(
                     history, activeRoundHistoryIdx, preRoundLastAiSentence);
-            if (!history.isEmpty() && "user".equals(history.get(history.size() - 1).role)) {
-                history.remove(history.size() - 1);
-            }
-            if (activeRoundPreSlots != null) {
-                collectedSlots.clear();
-                collectedSlots.putAll(activeRoundPreSlots);
-                activeRoundPreSlots = null;
-            }
-            if (activeRoundPreProfile != null) {
-                customerProfile.restoreSnapshot(activeRoundPreProfile);
-                activeRoundPreProfile = null;
+            if (!history.isEmpty() && "user".equals(history.get(history.size() - 1).role)) history.remove(history.size() - 1);
+            if (activeRoundPreSlots != null) { collectedSlots.clear(); collectedSlots.putAll(activeRoundPreSlots); activeRoundPreSlots = null; }
+            if (activeRoundPreProfile != null) { customerProfile.restoreSnapshot(activeRoundPreProfile); activeRoundPreProfile = null; }
+            if (activeRoundPreBrain != null) {
+                conversationBrain.onThinkingYield(activeRoundPreBrain);
+                activeRoundPreBrain = null;
+                activeRoundBrainBlock = conversationBrain.formatPromptBlock();
             }
             publishRollback = rollbackActiveRoundLocked(true, false);
         }
@@ -637,6 +640,7 @@ public class StageIntentOrchestrator {
     private void notifyError(String message) { if (callback != null) callback.onError(message); }
     private static String messageOf(Throwable error) { return error == null || error.getMessage() == null ? "未知错误" : error.getMessage(); }
     public void setCustomerPhone(String phone) { this.phoneHolder = phone == null ? "" : phone; }
+    private volatile String phoneHolder = "";
 
     private void armAutoClosingHangup() {
         if (stopped || hangupCommitted || pendingHangupReason != null) return;
@@ -676,9 +680,6 @@ public class StageIntentOrchestrator {
                     customerId, customerName, phoneHolder, pendingCallbackTimeText, callback);
         }
     }
-
-    /** 由会话层在发起通话时注入客户手机号（用于回拨提醒）。 */
-    private volatile String phoneHolder = "";
 
     private void jumpToStage(long targetStageId) {
         if (stages.isEmpty()) return;
@@ -742,11 +743,13 @@ public class StageIntentOrchestrator {
                                                             String extraInstruction, boolean closing,
                                                             boolean appendUserMessage) {
         synchronized (turnLock) {
+            if (closing) updateBrainTurnLocked(userText, true, false);
             return OrchestratorPromptBuilder.assemble(appContext, aiConfig, agent, customerName,
                     new ArrayList<>(stages), currentStageLocked(), stageIndex, stages.size(),
                     SlotExtractor.format(collectedSlots), new ArrayList<>(history),
                     userText, ragBlock, extraInstruction, closing, appendUserMessage,
-                    lastTurnInterrupted, customerProfile, previousCallMemory, activeTtsModel);
+                    lastTurnInterrupted, customerProfile, previousCallMemory, activeTtsModel,
+                    activeRoundBrainBlock);
         }
     }
 
@@ -767,9 +770,12 @@ public class StageIntentOrchestrator {
         engine.setSpeechGate(true);
         smallTalkTracker.reset();
         customerProfile.reset(customerName);
+        conversationBrain.reset();
         synchronized (turnLock) {
             history.clear();
             collectedSlots.clear();
+            activeRoundPreBrain = null;
+            activeRoundBrainBlock = "";
             clearRoundPointersLocked(false);
         }
         WhisperQueue.get().clear();

@@ -55,6 +55,10 @@ public interface CallDao {
     @Query("SELECT * FROM call_attempts WHERE recordId = :recordId ORDER BY seqNo DESC LIMIT 1")
     CallAttemptEntity loadLatestAttempt(long recordId);
 
+    @Query("SELECT * FROM call_attempts WHERE status = 'CONNECTED' AND intentGrade = '' AND summary = '' "
+            + "AND transcriptJson != '' AND transcriptJson != '[]' ORDER BY calledAt DESC LIMIT :limit")
+    List<CallAttemptEntity> loadPendingAnalysisAttempts(int limit);
+
     @Query("SELECT COALESCE(MAX(seqNo), 0) FROM call_attempts WHERE recordId = :recordId")
     int maxSeqNo(long recordId);
 

@@ -2,6 +2,8 @@ package com.huixin.outbound.data.prefs;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
 import android.util.Base64;
 
 import androidx.security.crypto.EncryptedSharedPreferences;
@@ -10,7 +12,9 @@ import androidx.security.crypto.MasterKey;
 import com.huixin.outbound.util.Logger;
 
 import java.nio.charset.StandardCharsets;
-import java.security.SecureRandom;
+import java.security.KeyStore;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.crypto.Cipher;
@@ -36,6 +40,8 @@ public final class SecurePrefsManager {
     private static final String DEVICE_FILE = "hx_device_prefs";
     private static final String KEY_FILE = "hx_fallback_key";
     private static final String KEY_AES = "aes_key";
+    private static final String ANDROID_KEYSTORE = "AndroidKeyStore";
+    private static final String KEYSTORE_FALLBACK_ALIAS = "hx_fallback_keystore_aes";
 
     private static final int GCM_IV_LENGTH = 12;
     private static final int GCM_TAG_BITS = 128;
@@ -118,15 +124,18 @@ public final class SecurePrefsManager {
 
     private final SharedPreferences prefs;
     private final SharedPreferences devicePrefs;
+    private final Context appContext;
     private final boolean encrypted;
     private final SecretKey fallbackKey;
+    private final Map<String, String> sessionSecrets = new ConcurrentHashMap<>();
 
     private SecurePrefsManager(Context context) {
         Context app = context.getApplicationContext();
+        this.appContext = app;
         // 设备侧配置（目标 MAC、广播名）：不加密、同步落盘，保证任何进程状态都能读到。
         this.devicePrefs = app.getSharedPreferences(DEVICE_FILE, Context.MODE_PRIVATE);
         SharedPreferences securePrefs = null;
-        SecretKey localKey = null;
+        SecretKey keystoreKey = null;
         Throwable failure = null;
         try {
             MasterKey masterKey = new MasterKey.Builder(app)
@@ -149,10 +158,12 @@ public final class SecurePrefsManager {
         } else {
             this.prefs = app.getSharedPreferences(FALLBACK_FILE, Context.MODE_PRIVATE);
             this.encrypted = false;
-            localKey = loadOrCreateFallbackKey(app);
-            this.fallbackKey = localKey;
+            keystoreKey = loadOrCreateKeystoreFallbackKey();
+            this.fallbackKey = keystoreKey;
             if (FALLBACK_LOGGED.compareAndSet(false, true)) {
-                Logger.w(TAG, "EncryptedSharedPreferences 不可用，已降级为本地 AES 兜底存储", failure);
+                Logger.w(TAG, keystoreKey != null
+                        ? "EncryptedSharedPreferences 不可用，已降级为 AndroidKeyStore 不可导出密钥加密"
+                        : "Keystore 不可用，敏感密钥仅保存在当前应用内存会话，严禁明文落盘", failure);
             }
         }
         migrateDefaultsIfNeeded();
@@ -217,9 +228,14 @@ public final class SecurePrefsManager {
         return instance;
     }
 
-    /** 当前是否在使用 Android Keystore 硬件加密存储（false 表示降级到本地 AES 兜底）。 */
+    /** 当前是否正在使用 Android Keystore 硬件加密存储（false 表示设备 Keystore 异常、密钥仅存内存）。 */
     public boolean isUsingHardwareKeystore() {
-        return encrypted;
+        return encrypted || fallbackKey != null;
+    }
+
+    /** Keystore 彻底不可用时敏感配置仅保留在内存会话中，不向磁盘写入明文。 */
+    public boolean isSecretMemoryOnly() {
+        return !encrypted && fallbackKey == null;
     }
 
     // ---------------- 阿里云百炼 ----------------
@@ -614,12 +630,14 @@ public final class SecurePrefsManager {
     }
 
     /**
-     * 清空全部配置与密钥（保留演示数据追踪与兜底密钥文件）。
+     * 清空全部配置与密钥。
      */
     public void clearAll() {
+        sessionSecrets.clear();
         String demoIds = getDemoIdsJson();
         prefs.edit().clear().commit();
         devicePrefs.edit().clear().commit();
+        appContext.getSharedPreferences(KEY_FILE, Context.MODE_PRIVATE).edit().clear().commit();
         if (!demoIds.isEmpty()) {
             prefs.edit().putString(K_DEMO_IDS, demoIds).commit();
         }
@@ -676,74 +694,186 @@ public final class SecurePrefsManager {
     }
 
     private String getSecret(String key, String defaultValue) {
-        String stored = prefs.getString(key, null);
-        if (stored == null) {
+        if (!encrypted && fallbackKey == null) {
+            String mem = sessionSecrets.get(key);
+            if (mem != null && !mem.isEmpty()) {
+                return mem;
+            }
+            // 若旧版本曾留下未加密磁盘值，迁入内存后立即擦除磁盘痕迹
+            String legacyDisk = prefs.getString(key, null);
+            if (legacyDisk != null) {
+                prefs.edit().remove(key).commit();
+                if (legacyDisk.startsWith("sk-") || key.equals(K_BAILIAN_WORKSPACE_ID)) {
+                    sessionSecrets.put(key, legacyDisk);
+                    return legacyDisk;
+                }
+            }
             return defaultValue;
         }
-        if (encrypted || fallbackKey == null) {
+        String stored = prefs.getString(key, null);
+        if (stored == null) {
+            String mem = sessionSecrets.get(key);
+            return mem != null && !mem.isEmpty() ? mem : defaultValue;
+        }
+        if (encrypted) {
             return stored;
         }
+        String mem = sessionSecrets.get(key);
+        if (mem != null && !mem.isEmpty()) {
+            return mem;
+        }
         try {
-            byte[] raw = Base64.decode(stored, Base64.NO_WRAP);
-            if (raw.length <= GCM_IV_LENGTH) {
-                return defaultValue;
-            }
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.DECRYPT_MODE, fallbackKey,
-                    new GCMParameterSpec(GCM_TAG_BITS, raw, 0, GCM_IV_LENGTH));
-            byte[] plain = cipher.doFinal(raw, GCM_IV_LENGTH, raw.length - GCM_IV_LENGTH);
-            return new String(plain, StandardCharsets.UTF_8);
+            return decryptWithAesGcm(fallbackKey, stored);
         } catch (Throwable error) {
-            Logger.w(TAG, "兜底密钥解密失败，返回默认值: " + key, error);
+            // 透明迁移旧版本地明文兜底 AES 密钥或旧版明文 API Key
+            String migrated = tryMigrateLegacySecret(key, stored);
+            if (migrated != null) {
+                return migrated;
+            }
+            Logger.w(TAG, "AndroidKeyStore 兜底解密失败，返回默认值: " + key, error);
             return defaultValue;
         }
     }
 
     private void putSecret(String key, String value) {
         if (value == null || value.trim().isEmpty()) {
+            sessionSecrets.remove(key);
             prefs.edit().remove(key).commit();
             return;
         }
-        if (encrypted || fallbackKey == null) {
+        if (encrypted) {
             prefs.edit().putString(key, value).commit();
             return;
         }
+        if (fallbackKey == null) {
+            // 安全底线：Keystore 完全不可用时绝不以明文落盘，仅保存在当前进程内存会话
+            sessionSecrets.put(key, value);
+            prefs.edit().remove(key).commit();
+            Logger.w(TAG, "Keystore 不可用，拒绝明文写入磁盘，密钥仅本次会话有效: " + key);
+            return;
+        }
         try {
-            byte[] iv = new byte[GCM_IV_LENGTH];
-            new SecureRandom().nextBytes(iv);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.ENCRYPT_MODE, fallbackKey, new GCMParameterSpec(GCM_TAG_BITS, iv));
+            cipher.init(Cipher.ENCRYPT_MODE, fallbackKey);
+            byte[] iv = cipher.getIV();
             byte[] cipherText = cipher.doFinal(value.getBytes(StandardCharsets.UTF_8));
-            byte[] merged = new byte[iv.length + cipherText.length];
-            System.arraycopy(iv, 0, merged, 0, iv.length);
-            System.arraycopy(cipherText, 0, merged, iv.length, cipherText.length);
+            byte[] merged = new byte[1 + iv.length + cipherText.length];
+            merged[0] = (byte) iv.length;
+            System.arraycopy(iv, 0, merged, 1, iv.length);
+            System.arraycopy(cipherText, 0, merged, 1 + iv.length, cipherText.length);
             prefs.edit().putString(key, Base64.encodeToString(merged, Base64.NO_WRAP)).commit();
+            sessionSecrets.remove(key);
         } catch (Throwable error) {
-            Logger.e(TAG, "兜底密钥加密失败，密钥未写入: " + key, error);
+            Logger.e(TAG, "AndroidKeyStore 兜底加密失败，密钥仅保留本次内存会话: " + key, error);
+            sessionSecrets.put(key, value);
+            prefs.edit().remove(key).commit();
         }
     }
 
-    private static SecretKey loadOrCreateFallbackKey(Context app) {
-        SharedPreferences keyPrefs = app.getSharedPreferences(KEY_FILE, Context.MODE_PRIVATE);
-        String encoded = keyPrefs.getString(KEY_AES, null);
-        if (encoded != null) {
+    private String tryMigrateLegacySecret(String key, String stored) {
+        SecretKey legacyKey = loadLegacyAesKeyIfPresent(appContext);
+        if (legacyKey != null) {
             try {
-                byte[] raw = Base64.decode(encoded, Base64.NO_WRAP);
-                return new SecretKeySpec(raw, "AES");
-            } catch (Throwable error) {
-                Logger.w(TAG, "本地兜底 AES 密钥损坏，重新生成", error);
+                String plain = decryptLegacyAesGcm(legacyKey, stored);
+                putSecret(key, plain);
+                cleanupLegacyKeyIfMigrated();
+                return plain;
+            } catch (Throwable ignored) {
+                // ignore and check legacy plaintext below
             }
         }
+        if (stored.startsWith("sk-")) {
+            putSecret(key, stored);
+            return stored;
+        }
+        return null;
+    }
+
+    private void cleanupLegacyKeyIfMigrated() {
         try {
-            KeyGenerator generator = KeyGenerator.getInstance("AES");
-            generator.init(AES_KEY_BITS);
-            SecretKey key = generator.generateKey();
-            keyPrefs.edit()
-                    .putString(KEY_AES, Base64.encodeToString(key.getEncoded(), Base64.NO_WRAP))
-                    .commit();
-            return key;
+            // 检查两个核心密钥是否均已不在旧密文格式后再清除 hx_fallback_key
+            String api = prefs.getString(K_BAILIAN_API_KEY, null);
+            String ws = prefs.getString(K_BAILIAN_WORKSPACE_ID, null);
+            boolean apiOk = api == null || canDecryptWithKeystore(api);
+            boolean wsOk = ws == null || canDecryptWithKeystore(ws);
+            if (apiOk && wsOk) {
+                appContext.getSharedPreferences(KEY_FILE, Context.MODE_PRIVATE).edit().clear().commit();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private boolean canDecryptWithKeystore(String encoded) {
+        try {
+            decryptWithAesGcm(fallbackKey, encoded);
+            return true;
         } catch (Throwable error) {
-            Logger.e(TAG, "生成本地兜底 AES 密钥失败，敏感项将以明文保存", error);
+            return false;
+        }
+    }
+
+    private static String decryptWithAesGcm(SecretKey key, String stored) throws Exception {
+        byte[] raw = Base64.decode(stored, Base64.NO_WRAP);
+        if (raw.length < 2) {
+            throw new IllegalArgumentException("ciphertext too short");
+        }
+        int ivLen = raw[0] & 0xFF;
+        if (ivLen < 8 || ivLen > 32 || raw.length <= 1 + ivLen) {
+            throw new IllegalArgumentException("invalid iv header");
+        }
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, raw, 1, ivLen));
+        byte[] plain = cipher.doFinal(raw, 1 + ivLen, raw.length - 1 - ivLen);
+        return new String(plain, StandardCharsets.UTF_8);
+    }
+
+    private static String decryptLegacyAesGcm(SecretKey key, String stored) throws Exception {
+        byte[] raw = Base64.decode(stored, Base64.NO_WRAP);
+        if (raw.length <= GCM_IV_LENGTH) {
+            throw new IllegalArgumentException("legacy ciphertext too short");
+        }
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, raw, 0, GCM_IV_LENGTH));
+        byte[] plain = cipher.doFinal(raw, GCM_IV_LENGTH, raw.length - GCM_IV_LENGTH);
+        return new String(plain, StandardCharsets.UTF_8);
+    }
+
+    private static SecretKey loadLegacyAesKeyIfPresent(Context app) {
+        try {
+            SharedPreferences keyPrefs = app.getSharedPreferences(KEY_FILE, Context.MODE_PRIVATE);
+            String encoded = keyPrefs.getString(KEY_AES, null);
+            if (encoded == null || encoded.isEmpty()) {
+                return null;
+            }
+            byte[] raw = Base64.decode(encoded, Base64.NO_WRAP);
+            return new SecretKeySpec(raw, "AES");
+        } catch (Throwable error) {
+            return null;
+        }
+    }
+
+    private static SecretKey loadOrCreateKeystoreFallbackKey() {
+        try {
+            KeyStore ks = KeyStore.getInstance(ANDROID_KEYSTORE);
+            ks.load(null);
+            if (ks.containsAlias(KEYSTORE_FALLBACK_ALIAS)) {
+                java.security.Key existing = ks.getKey(KEYSTORE_FALLBACK_ALIAS, null);
+                if (existing instanceof SecretKey) {
+                    return (SecretKey) existing;
+                }
+            }
+            KeyGenerator generator = KeyGenerator.getInstance(
+                    KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE);
+            generator.init(new KeyGenParameterSpec.Builder(
+                    KEYSTORE_FALLBACK_ALIAS,
+                    KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(AES_KEY_BITS)
+                    .build());
+            return generator.generateKey();
+        } catch (Throwable error) {
+            Logger.e(TAG, "初始化 AndroidKeyStore 兜底密钥失败", error);
             return null;
         }
     }

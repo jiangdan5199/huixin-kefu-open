@@ -1,0 +1,291 @@
+package com.huixin.outbound.service.ai;
+
+import com.huixin.outbound.data.db.entity.AgentGlobalIntentEntity;
+import com.huixin.outbound.data.db.entity.AgentStageEntity;
+import com.huixin.outbound.service.ai.dto.IntentClassification;
+
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/**
+ * 零串行延迟的高情商自适应对话大脑：
+ * <ol>
+ *   <li>在发起流式 LLM 前用毫秒级本地规则更新 {@link ConversationState}，零额外模型排队耗时；</li>
+ *   <li>追踪「客户未解决疑问」与「本通已讲过话题」，防止连续发问丢题、反复车轱辘；</li>
+ *   <li>严格区分客户客观事实与系统推测，给出清晰的本轮沟通动作（回答 / 共情 / 价值 / 追问 / 推进 / 回拨 / 收尾）。</li>
+ * </ol>
+ */
+final class AdaptiveConversationBrain {
+
+    private static final int MAX_UNRESOLVED_QUESTIONS = 3;
+
+    private static final Pattern INTERROGATIVE_CUE = Pattern.compile(
+            "(?:[?？]|多少钱|多少费|怎么收|收费|价格|费用|几折|折扣|补贴|回本|周期|多久|什么时候|哪天|"
+                    + "在哪|哪里|地址|哪家|哪位|谁呀|谁啊|找谁|凭什么|怎么用|有什么区别|真的吗|靠谱吗|"
+                    + "啥事|什么事|干嘛|干啥|什么意思|啥意思|包含什么|送什么|怎么办)");
+
+    private static final Pattern PURE_CONFIRMATION_RHETORIC = Pattern.compile(
+            "^(?:喂|你好|您好|嗯|哦|好|好的|行|可以|对|是吗|对吧|行吧|可以吧|方便|在听)[?？]*$");
+
+    private static final Pattern BUSY_PATTERN = Pattern.compile(
+            "(?:在开车|在开会|正忙|忙着呢|这会儿忙|不方便接|待会打|晚点打|过会儿打|晚点联系|一会儿打)");
+
+    private static final Pattern REVERSAL_MARKER = Pattern.compile(
+            "(?:不过|但是|刚才|现在方便|现在可以|这会儿可以|你讲吧|你说吧)");
+
+    private static final Pattern PRICE_CONCERN_PATTERN = Pattern.compile(
+            "(?:太贵|贵了|收费|多少钱|价格|费用|预算|成本|划不划算|值不值|回本)");
+
+    private static final Pattern TRUST_EFFECT_PATTERN = Pattern.compile(
+            "(?:靠谱|真的吗|没效果|能带来客户|骗人|骚扰|机器人|天天打)");
+
+    private static final Pattern IDENTITY_QUERY_PATTERN = Pattern.compile(
+            "(?:哪家|哪位|找谁|谁呀|谁啊|哪里打来的|什么公司)");
+
+    private static final Pattern USAGE_CONCERN_PATTERN = Pattern.compile(
+            "(?:不好用|别扭|卡壳|报错|太麻烦|不顺手|改进)");
+
+    private static final Pattern AI_IDENTITY_ANSWER_CUE = Pattern.compile(
+            "(?:慧欣|我是|这边是|顾问|客服|帮您对接)");
+
+    private static final Pattern AI_PRICE_POLICY_ANSWER_CUE = Pattern.compile(
+            "(?:折|元|万|补贴|回本|巡检|费用|价格|标准|政策|优惠|测算|文字明细|对照)");
+
+    private final ConversationState state = new ConversationState();
+
+    synchronized void reset() {
+        state.reset();
+    }
+
+    synchronized ConversationState.Snapshot captureSnapshot() {
+        return state.captureSnapshot();
+    }
+
+    synchronized void restoreSnapshot(ConversationState.Snapshot snapshot) {
+        state.restoreSnapshot(snapshot);
+    }
+
+    /**
+     * 判断是否属于无歧义、无反转词的明确拒绝/挂断触发，避免对“别打了”还要空跑一轮推销话术。
+     */
+    static boolean isUnambiguousHardRefusal(String userText, AgentGlobalIntentEntity localHit) {
+        if (localHit == null || userText == null || userText.trim().isEmpty()) {
+            return false;
+        }
+        String action = localHit.actionType;
+        boolean rejectOrEnd = AgentGlobalIntentEntity.ACTION_REJECT_HANGUP.equals(action)
+                || StageIntentOrchestrator.ACTION_END_CALL.equals(action);
+        if (!rejectOrEnd) {
+            return false;
+        }
+        String text = userText.trim();
+        return CustomerCallProfile.isHardRefusalOrGoodbye(text) && !REVERSAL_MARKER.matcher(text).find();
+    }
+
+    synchronized ConversationState.ConversationAction onCustomerTurn(
+            String userText,
+            CustomerCallProfile profile,
+            AgentStageEntity stage,
+            boolean isLastStage,
+            boolean closing,
+            boolean softDeclineRetention) {
+        String text = userText == null ? "" : userText.trim();
+        extractUnresolvedQuestionsLocked(text);
+        inferSignalsLocked(text, profile);
+
+        ConversationState.ConversationAction action;
+        if (closing || state.willingness == ConversationState.Willingness.UNWILLING) {
+            action = ConversationState.ConversationAction.POLITE_CLOSE;
+        } else if (state.willingness == ConversationState.Willingness.BUSY) {
+            action = ConversationState.ConversationAction.PAUSE_OR_CALLBACK;
+        } else if (softDeclineRetention) {
+            action = ConversationState.ConversationAction.EXPLAIN_VALUE;
+        } else if (!state.unresolvedQuestions.isEmpty()) {
+            action = ConversationState.ConversationAction.DIRECT_ANSWER;
+        } else if ("价格成本".equals(state.mainConcern)
+                || "效果与信任".equals(state.mainConcern)
+                || (profile != null && profile.getMoodLevel() >= 1)) {
+            action = ConversationState.ConversationAction.EMPATHIZE_CLARIFY;
+        } else if (!isLastStage && stage != null && stage.stageName != null
+                && (stage.stageName.contains("摸底") || stage.stageName.contains("需求"))) {
+            action = ConversationState.ConversationAction.PROBE_DEEPER;
+        } else {
+            action = ConversationState.ConversationAction.LIGHT_ADVANCE;
+        }
+        state.nextAction = action;
+        return action;
+    }
+
+    synchronized void onAiTurnCompleted(String aiReply, boolean fullCompletion) {
+        String reply = aiReply == null ? "" : aiReply.trim();
+        if (reply.isEmpty()) {
+            return;
+        }
+        state.lastAiSpokenText = reply;
+        if (AI_IDENTITY_ANSWER_CUE.matcher(reply).find()) {
+            state.answeredTopics.add("公司身份");
+        }
+        if (AI_PRICE_POLICY_ANSWER_CUE.matcher(reply).find()) {
+            state.answeredTopics.add("政策与费用");
+        }
+        if (reply.contains("微信") || reply.contains("资料") || reply.contains("明细")) {
+            state.answeredTopics.add("加微发资料");
+        }
+        if (reply.contains("顺手") || reply.contains("用着") || reply.contains("体验")) {
+            state.answeredTopics.add("使用体验");
+        }
+        if (fullCompletion) {
+            state.interruptionStatus = ConversationState.InterruptionStatus.NONE;
+            resolveAddressedQuestionsLocked(reply);
+        }
+    }
+
+    synchronized void onBargeIn(BargeInSpeechTracker.InterruptedSpeech speech) {
+        state.interruptionStatus = ConversationState.InterruptionStatus.BARGE_IN_MID_SENTENCE;
+        if (speech != null && speech.spokenPrefix != null && !speech.spokenPrefix.trim().isEmpty()) {
+            state.lastAiSpokenText = speech.spokenPrefix.trim();
+        }
+    }
+
+    synchronized void onThinkingYield(ConversationState.Snapshot preRoundSnapshot) {
+        restoreSnapshot(preRoundSnapshot);
+        state.interruptionStatus = ConversationState.InterruptionStatus.THINKING_YIELDED;
+    }
+
+    synchronized void onClassifierUpdated(IntentClassification classification, String userText) {
+        if (classification == null) {
+            return;
+        }
+        if (classification.customerConcern != null) {
+            String concern = classification.customerConcern.trim();
+            if (!concern.isEmpty() && !"无".equals(concern)) {
+                state.mainConcern = concern;
+            }
+        }
+        if (classification.isNegativeSentiment()
+                && state.willingness != ConversationState.Willingness.UNWILLING
+                && state.willingness != ConversationState.Willingness.BUSY) {
+            state.willingness = ConversationState.Willingness.HESITANT;
+        } else if (classification.isPositiveSentiment()
+                && state.willingness == ConversationState.Willingness.NORMAL
+                && userText != null && userText.length() >= 4) {
+            state.willingness = ConversationState.Willingness.PROACTIVE;
+        }
+    }
+
+    synchronized String formatPromptBlock() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("# 对话大脑动态态势\n");
+        if (!state.unresolvedQuestions.isEmpty()) {
+            sb.append("- [事实·待解答问题] ")
+                    .append(String.join(" / ", state.unresolvedQuestions))
+                    .append("（必须在本轮优先直答，不可遗漏）\n");
+        }
+        if (!state.answeredTopics.isEmpty()) {
+            sb.append("- [事实·本通已讲过] ")
+                    .append(String.join("、", state.answeredTopics))
+                    .append("（已说明的勿重复背诵）\n");
+        }
+        if (state.interruptionStatus != ConversationState.InterruptionStatus.NONE) {
+            sb.append("- [事实·打断状态] ").append(state.interruptionStatus.label).append('\n');
+        }
+        sb.append("- [系统推测·仅供参考] 沟通意愿：").append(state.willingness.label);
+        if (!state.mainConcern.isEmpty()) {
+            sb.append(" | 当前主关切：").append(state.mainConcern);
+        }
+        sb.append('\n');
+        sb.append("- [本轮建议动作] ").append(state.nextAction.title)
+                .append("：").append(state.nextAction.guidance);
+        return sb.toString();
+    }
+
+    synchronized List<String> getUnresolvedQuestionsSnapshot() {
+        return new ArrayList<>(state.unresolvedQuestions);
+    }
+
+    synchronized Set<String> getAnsweredTopicsSnapshot() {
+        return new java.util.LinkedHashSet<>(state.answeredTopics);
+    }
+
+    synchronized ConversationState.ConversationAction getLastAction() {
+        return state.nextAction;
+    }
+
+    private void extractUnresolvedQuestionsLocked(String userText) {
+        if (userText.isEmpty()) {
+            return;
+        }
+        for (String rawClause : userText.split("[，,。！？!?；;\n]+")) {
+            String clause = rawClause.trim();
+            if (clause.length() < 2) {
+                continue;
+            }
+            String compact = clause.replaceAll("[\\s，,。！？!?~～…]+", "");
+            if (PURE_CONFIRMATION_RHETORIC.matcher(compact).matches()) {
+                continue;
+            }
+            if (INTERROGATIVE_CUE.matcher(clause).find() || clause.endsWith("吗") || clause.endsWith("呢")) {
+                if (!state.unresolvedQuestions.contains(clause)) {
+                    while (state.unresolvedQuestions.size() >= MAX_UNRESOLVED_QUESTIONS) {
+                        state.unresolvedQuestions.remove(0);
+                    }
+                    state.unresolvedQuestions.add(clause);
+                }
+            }
+        }
+    }
+
+    private void inferSignalsLocked(String userText, CustomerCallProfile profile) {
+        if (CustomerCallProfile.isHardRefusalOrGoodbye(userText) && !REVERSAL_MARKER.matcher(userText).find()) {
+            state.willingness = ConversationState.Willingness.UNWILLING;
+        } else if (BUSY_PATTERN.matcher(userText).find() && !REVERSAL_MARKER.matcher(userText).find()) {
+            state.willingness = ConversationState.Willingness.BUSY;
+            state.mainConcern = "时间不便";
+        } else if (CustomerCallProfile.looksLikeMildDecline(userText)
+                || (profile != null && profile.getMoodLevel() >= 1)) {
+            state.willingness = ConversationState.Willingness.HESITANT;
+        } else if (!state.unresolvedQuestions.isEmpty()) {
+            state.willingness = ConversationState.Willingness.PROACTIVE;
+        } else {
+            state.willingness = ConversationState.Willingness.NORMAL;
+        }
+
+        if (PRICE_CONCERN_PATTERN.matcher(userText).find()) {
+            state.mainConcern = "价格成本";
+        } else if (TRUST_EFFECT_PATTERN.matcher(userText).find()) {
+            state.mainConcern = "效果与信任";
+        } else if (IDENTITY_QUERY_PATTERN.matcher(userText).find()) {
+            state.mainConcern = "身份核实";
+        } else if (USAGE_CONCERN_PATTERN.matcher(userText).find()) {
+            state.mainConcern = "使用体验";
+        }
+    }
+
+    private void resolveAddressedQuestionsLocked(String aiReply) {
+        if (state.unresolvedQuestions.isEmpty()) {
+            return;
+        }
+        int speakable = aiReply.replaceAll("[\\s，。！？、,.!?~～…]+", "").length();
+        if (speakable < 5) {
+            return;
+        }
+        Iterator<String> it = state.unresolvedQuestions.iterator();
+        while (it.hasNext()) {
+            String q = it.next();
+            if (IDENTITY_QUERY_PATTERN.matcher(q).find()) {
+                if (AI_IDENTITY_ANSWER_CUE.matcher(aiReply).find()) {
+                    it.remove();
+                }
+            } else if (PRICE_CONCERN_PATTERN.matcher(q).find()) {
+                if (AI_PRICE_POLICY_ANSWER_CUE.matcher(aiReply).find()) {
+                    it.remove();
+                }
+            } else if (!IntentRoutingHelper.endsWithQuestion(aiReply) || speakable >= 10) {
+                it.remove();
+            }
+        }
+    }
+}

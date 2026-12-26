@@ -79,6 +79,7 @@ public class CallDetailFragment extends BaseFragment implements RecordingPlayerC
     private CallRecordEntity record;
     private String recordingPath = "";
     private final List<TranscriptLine> transcriptLines = new ArrayList<>();
+    private final java.util.Set<Long> triggeredRecoveryAttempts = new java.util.HashSet<>();
 
     @Nullable
     @Override
@@ -310,6 +311,15 @@ public class CallDetailFragment extends BaseFragment implements RecordingPlayerC
         bindQcChip();
         bindMarkers();
         bindRecording(attempt, seq);
+        if (com.huixin.outbound.service.call.CallPostProcessor.isAnalysisPending(attempt)
+                && triggeredRecoveryAttempts.add(attempt.id)) {
+            com.huixin.outbound.service.call.CallPostProcessor.recoverAttemptAsync(
+                    requireContext(), record, attempt, () -> {
+                        if (binding != null && isAdded()) {
+                            loadDetail();
+                        }
+                    });
+        }
     }
 
     private void bindQcChip() {

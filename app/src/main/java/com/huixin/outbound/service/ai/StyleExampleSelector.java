@@ -35,11 +35,17 @@ final class StyleExampleSelector {
     }
 
     static String selectForTurn(Context context, String userText) {
+        return selectForTurn(context, userText, "慧欣顾问");
+    }
+
+    static String selectForTurn(Context context, String userText, String personaName) {
         List<Pair> pairs = loadPairs(context);
         if (pairs.isEmpty()) {
             return "";
         }
         String text = userText == null ? "" : userText.trim();
+        String safePersona = personaName == null || personaName.trim().isEmpty()
+                ? "慧欣顾问" : personaName.trim();
         List<Pair> picked = new ArrayList<>(2);
         for (Pair pair : pairs) {
             if (matchesAny(text, pair.keywords)) {
@@ -55,7 +61,8 @@ final class StyleExampleSelector {
         StringBuilder sb = new StringBuilder();
         for (Pair p : picked) {
             sb.append("客户：").append(p.customer).append('\n')
-                    .append("示范：").append(p.goodReply).append('\n');
+                    .append("示范：").append(p.goodReply.replace("{{ai_persona_name}}", safePersona))
+                    .append('\n');
         }
         return sb.toString().trim();
     }

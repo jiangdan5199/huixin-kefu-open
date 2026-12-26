@@ -36,6 +36,10 @@ public class PostCallIntentAnalyzer {
     private final Context appContext;
     private final BailianDuplexVoiceEngine engine;
 
+    public PostCallIntentAnalyzer(Context context) {
+        this(context, null);
+    }
+
     public PostCallIntentAnalyzer(Context context, BailianDuplexVoiceEngine engine) {
         this.appContext = context.getApplicationContext();
         this.engine = engine;
@@ -61,7 +65,7 @@ public class PostCallIntentAnalyzer {
         messages.add(BailianLlmClient.Message.system("你是企业级外呼质检与商机分析专家，只输出严格 JSON。"));
         messages.add(BailianLlmClient.Message.user(prompt));
 
-        engine.completeOnce(messages, 0.0f, 700, new BailianLlmClient.Callback() {
+        BailianLlmClient.Callback llmCallback = new BailianLlmClient.Callback() {
             @Override
             public void onToken(String delta) {
                 // 非流式
@@ -81,7 +85,18 @@ public class PostCallIntentAnalyzer {
             public void onError(Throwable error) {
                 deliverError(callback, error);
             }
-        });
+        };
+        if (engine != null) {
+            engine.completeOnce(messages, 0.0f, 700, llmCallback);
+        } else {
+            BailianConfig cfg = BailianConfig.from(com.huixin.outbound.data.prefs.SecurePrefsManager.get(appContext));
+            if (!cfg.isConfigured()) {
+                deliverError(callback, new IllegalStateException("未配置百炼 API Key，无法执行挂断后分析"));
+                return;
+            }
+            new BailianLlmClient(cfg, BailianAsrClient.defaultHttpClient())
+                    .completeOnce(messages, 0.0f, 700, llmCallback);
+        }
     }
 
     private void persist(PostCallAnalysis analysis, long recordId, long attemptId, long customerId,

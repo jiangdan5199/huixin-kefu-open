@@ -79,10 +79,22 @@ public final class AppExecutors {
     }
 
     public static void runOnMain(Runnable task) {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            task.run();
-        } else {
-            main().post(task);
+        if (task == null) {
+            return;
+        }
+        try {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                task.run();
+            } else {
+                main().post(task);
+            }
+        } catch (RuntimeException error) {
+            String msg = error.getMessage();
+            if (msg != null && msg.contains("not mocked")) {
+                task.run();
+            } else {
+                throw error;
+            }
         }
     }
 

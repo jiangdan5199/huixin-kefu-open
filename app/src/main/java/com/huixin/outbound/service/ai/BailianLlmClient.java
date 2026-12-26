@@ -1,10 +1,11 @@
 package com.huixin.outbound.service.ai;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.huixin.outbound.util.AppExecutors;
 import com.huixin.outbound.util.Logger;
-
-import org.json.JSONArray;
-import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -53,6 +54,16 @@ public class BailianLlmClient {
         }
     }
 
+    /** 流式途中已向 TTS 输出部分内容后发生连接异常，严禁从头重放以免重复播报。 */
+    public static final class StreamInterruptedException extends IllegalStateException {
+        public final String partialText;
+
+        StreamInterruptedException(String partialText, Throwable cause) {
+            super(cause == null ? "流式输出中断" : ("流式输出中断: " + cause.getMessage()), cause);
+            this.partialText = partialText == null ? "" : partialText;
+        }
+    }
+
     /** 流式回调。 */
     public interface Callback {
         void onToken(String delta);
@@ -92,10 +103,20 @@ public class BailianLlmClient {
 
     private final BailianConfig config;
     private final OkHttpClient httpClient;
+    private final String chatUrlOverride;
+    private final long[] retryBackoffMs;
 
     public BailianLlmClient(BailianConfig config, OkHttpClient httpClient) {
+        this(config, httpClient, null, RETRY_BACKOFF_MS);
+    }
+
+    BailianLlmClient(BailianConfig config, OkHttpClient httpClient,
+                     String chatUrlOverride, long[] retryBackoffMs) {
         this.config = config;
         this.httpClient = httpClient;
+        this.chatUrlOverride = chatUrlOverride;
+        this.retryBackoffMs = (retryBackoffMs == null || retryBackoffMs.length == 0)
+                ? RETRY_BACKOFF_MS : retryBackoffMs;
     }
 
     /**
@@ -118,8 +139,10 @@ public class BailianLlmClient {
     }
 
     private Request buildChatRequest(String body, boolean acceptSse) {
+        String url = (chatUrlOverride != null && !chatUrlOverride.isEmpty())
+                ? chatUrlOverride : config.chatCompletionsUrl();
         Request.Builder builder = new Request.Builder()
-                .url(config.chatCompletionsUrl())
+                .url(url)
                 .addHeader("Authorization", config.authorizationHeader())
                 .addHeader("Content-Type", "application/json");
         if (acceptSse) {
@@ -137,11 +160,16 @@ public class BailianLlmClient {
             if (handle.isCancelled()) {
                 return;
             }
+            if (full.length() > 0) {
+                // 防御：已向客户流式吐字后禁止从头重放同一请求，以免重复播报
+                notifyError(callback, new StreamInterruptedException(full.toString(), null));
+                return;
+            }
             Call call = httpClient.newCall(request);
             handle.attach(call);
             try (Response response = call.execute()) {
-                if (isRetryable(response.code()) && attempt < MAX_ATTEMPTS - 1) {
-                    long delay = RETRY_BACKOFF_MS[Math.min(attempt, RETRY_BACKOFF_MS.length - 1)];
+                if (isRetryable(response.code()) && full.length() == 0 && attempt < MAX_ATTEMPTS - 1) {
+                    long delay = retryBackoffMs[Math.min(attempt, retryBackoffMs.length - 1)];
                     Logger.w(TAG, "llm http " + response.code() + ", retry in " + delay + "ms");
                     sleepQuietly(delay);
                     continue;
@@ -189,11 +217,18 @@ public class BailianLlmClient {
                     Logger.i(TAG, "llm stream cancelled");
                     return;
                 }
-                if (attempt < MAX_ATTEMPTS - 1) {
-                    long delay = RETRY_BACKOFF_MS[Math.min(attempt, RETRY_BACKOFF_MS.length - 1)];
-                    Logger.w(TAG, "llm stream error, retry in " + delay + "ms: " + error.getMessage());
+                if (full.length() == 0 && attempt < MAX_ATTEMPTS - 1) {
+                    long delay = retryBackoffMs[Math.min(attempt, retryBackoffMs.length - 1)];
+                    Logger.w(TAG, "llm stream error before first token, retry in " + delay + "ms: "
+                            + error.getMessage());
                     sleepQuietly(delay);
                     continue;
+                }
+                if (full.length() > 0) {
+                    Logger.w(TAG, "llm stream interrupted after " + full.length()
+                            + " chars, skip retry to avoid duplicate speech", error);
+                    notifyError(callback, new StreamInterruptedException(full.toString(), error));
+                    return;
                 }
                 Logger.e(TAG, "llm stream failed", error);
                 notifyError(callback, error);
@@ -217,25 +252,21 @@ public class BailianLlmClient {
 
     private String extractDelta(String data) {
         try {
-            JSONObject root = new JSONObject(data);
-            JSONArray choices = root.optJSONArray("choices");
-            if (choices == null || choices.length() == 0) {
+            JsonObject root = parseJsonObject(data);
+            if (root == null) {
                 return "";
             }
-            JSONObject choice = choices.optJSONObject(0);
+            JsonObject choice = firstChoice(root);
             if (choice == null) {
                 return "";
             }
-            JSONObject delta = choice.optJSONObject("delta");
+            JsonObject delta = getAsObject(choice, "delta");
             if (delta != null) {
                 // 只取可播报正文；reasoning_content 属于推理内容，不可送入 TTS。
-                return delta.optString("content", "");
+                return getAsString(delta, "content");
             }
-            JSONObject message = choice.optJSONObject("message");
-            if (message != null) {
-                return message.optString("content", "");
-            }
-            return "";
+            JsonObject message = getAsObject(choice, "message");
+            return message == null ? "" : getAsString(message, "content");
         } catch (Exception error) {
             Logger.w(TAG, "parse sse chunk failed", error);
             return "";
@@ -243,29 +274,33 @@ public class BailianLlmClient {
     }
 
     private String buildRequestBody(List<Message> messages, float temperature, int maxTokens) {
+        return buildRequestBody(messages, temperature, maxTokens, true);
+    }
+
+    private String buildRequestBody(List<Message> messages, float temperature, int maxTokens, boolean stream) {
         try {
-            JSONArray array = new JSONArray();
+            JsonArray array = new JsonArray();
             List<Message> safe = messages == null ? new ArrayList<>() : messages;
             for (Message message : safe) {
-                JSONObject item = new JSONObject();
-                item.put("role", message.role);
-                item.put("content", message.content);
-                array.put(item);
+                JsonObject item = new JsonObject();
+                item.addProperty("role", message.role);
+                item.addProperty("content", message.content);
+                array.add(item);
             }
-            JSONObject root = new JSONObject();
-            root.put("model", config.getLlmModel());
-            root.put("messages", array);
-            root.put("stream", true);
-            root.put("temperature", temperature);
-            root.put("max_tokens", maxTokens);
+            JsonObject root = new JsonObject();
+            root.addProperty("model", config.getLlmModel());
+            root.add("messages", array);
+            root.addProperty("stream", stream);
+            root.addProperty("temperature", temperature);
+            root.addProperty("max_tokens", maxTokens);
             if (temperature > 0.0f) {
                 // 对话生成启用温和多样性采样并取消过强复读惩罚；不设 \n\n stop 避免偶发分段误截断半句。
-                root.put("top_p", 0.9);
-                root.put("frequency_penalty", 0.05);
+                root.addProperty("top_p", 0.9);
+                root.addProperty("frequency_penalty", 0.05);
             }
             // 关键：关闭推理（thinking）。实测 deepseek-v4.1-flash-1017 默认会把 max_tokens 全部消耗在
             // reasoning_content 上、content 为空，实时通话必须关闭推理才能拿到可播报文本。
-            root.put("enable_thinking", false);
+            root.addProperty("enable_thinking", false);
             return root.toString();
         } catch (Exception error) {
             Logger.e(TAG, "build llm request failed", error);
@@ -304,7 +339,7 @@ public class BailianLlmClient {
                 Call call = httpClient.newCall(request);
                 try (Response response = call.execute()) {
                     if (isRetryable(response.code()) && attempt < maxAttempts - 1) {
-                        long delay = RETRY_BACKOFF_MS[Math.min(attempt, RETRY_BACKOFF_MS.length - 1)];
+                        long delay = retryBackoffMs[Math.min(attempt, retryBackoffMs.length - 1)];
                         Logger.w(TAG, "llm complete http " + response.code() + ", retry in " + delay + "ms");
                         sleepQuietly(delay);
                         continue;
@@ -322,7 +357,7 @@ public class BailianLlmClient {
                     return;
                 } catch (Exception error) {
                     if (attempt < maxAttempts - 1) {
-                        long delay = RETRY_BACKOFF_MS[Math.min(attempt, RETRY_BACKOFF_MS.length - 1)];
+                        long delay = retryBackoffMs[Math.min(attempt, retryBackoffMs.length - 1)];
                         Logger.w(TAG, "llm complete error, retry in " + delay + "ms: " + error.getMessage());
                         sleepQuietly(delay);
                         continue;
@@ -337,32 +372,49 @@ public class BailianLlmClient {
     }
 
     private String buildNonStreamRequestBody(List<Message> messages, float temperature, int maxTokens) {
-        String body = buildRequestBody(messages, temperature, maxTokens);
-        try {
-            JSONObject root = new JSONObject(body);
-            root.put("stream", false);
-            return root.toString();
-        } catch (Exception error) {
-            return body;
-        }
+        return buildRequestBody(messages, temperature, maxTokens, false);
     }
 
     private String extractMessageContent(String text) {
         try {
-            JSONObject root = new JSONObject(text);
-            JSONArray choices = root.optJSONArray("choices");
-            if (choices == null || choices.length() == 0) {
-                return "";
-            }
-            JSONObject choice = choices.optJSONObject(0);
-            if (choice == null) {
-                return "";
-            }
-            JSONObject message = choice.optJSONObject("message");
-            return message == null ? "" : message.optString("content", "");
+            JsonObject root = parseJsonObject(text);
+            JsonObject choice = root == null ? null : firstChoice(root);
+            JsonObject message = choice == null ? null : getAsObject(choice, "message");
+            return message == null ? "" : getAsString(message, "content");
         } catch (Exception error) {
             Logger.w(TAG, "parse completion failed", error);
             return "";
         }
+    }
+
+    private static JsonObject parseJsonObject(String json) {
+        if (json == null || json.trim().isEmpty()) {
+            return null;
+        }
+        JsonElement el = JsonParser.parseString(json);
+        return el != null && el.isJsonObject() ? el.getAsJsonObject() : null;
+    }
+
+    private static JsonObject firstChoice(JsonObject root) {
+        JsonElement choicesEl = root.get("choices");
+        if (choicesEl == null || !choicesEl.isJsonArray()) {
+            return null;
+        }
+        JsonArray choices = choicesEl.getAsJsonArray();
+        if (choices.size() == 0) {
+            return null;
+        }
+        JsonElement first = choices.get(0);
+        return first != null && first.isJsonObject() ? first.getAsJsonObject() : null;
+    }
+
+    private static JsonObject getAsObject(JsonObject obj, String key) {
+        JsonElement el = obj.get(key);
+        return el != null && el.isJsonObject() ? el.getAsJsonObject() : null;
+    }
+
+    private static String getAsString(JsonObject obj, String key) {
+        JsonElement el = obj.get(key);
+        return el != null && el.isJsonPrimitive() ? el.getAsString() : "";
     }
 }

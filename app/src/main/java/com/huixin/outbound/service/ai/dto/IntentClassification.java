@@ -33,6 +33,10 @@ public class IntentClassification {
     @SerializedName("sentiment")
     public String sentiment;
 
+    /** 价格成本 / 效果与信任 / 身份核实 / 时间不便 / 使用体验 / 无 */
+    @SerializedName("customerConcern")
+    public String customerConcern;
+
     public static IntentClassification none() {
         IntentClassification result = new IntentClassification();
         result.matched = false;

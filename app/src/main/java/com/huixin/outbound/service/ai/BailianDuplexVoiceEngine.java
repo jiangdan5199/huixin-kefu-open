@@ -506,9 +506,20 @@ public class BailianDuplexVoiceEngine {
                             return;
                         }
                         scheduler.removeCallbacks(fillerRunnable);
+                        String spokenPrefix = speechGate.getDispatchedTextSnapshot();
                         speechGate.onLlmFailed();
                         ReplyCallback cb = activeReplyCallback;
                         activeReplyCallback = null;
+                        if (error instanceof BailianLlmClient.StreamInterruptedException
+                                && !spokenPrefix.isEmpty()) {
+                            Logger.w(TAG, "llm stream dropped mid-reply, commit spoken prefix len="
+                                    + spokenPrefix.length());
+                            currentRoundFullReply = spokenPrefix;
+                            if (cb != null) {
+                                cb.onComplete(spokenPrefix);
+                            }
+                            return;
+                        }
                         if (cb != null) {
                             cb.onError(error);
                         }

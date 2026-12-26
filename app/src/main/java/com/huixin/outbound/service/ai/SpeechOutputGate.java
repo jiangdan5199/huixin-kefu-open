@@ -23,6 +23,7 @@ final class SpeechOutputGate {
 
     private final Object lock = new Object();
     private final StringBuilder sentenceBuffer = new StringBuilder();
+    private final StringBuilder dispatchedText = new StringBuilder();
     private final List<String> gatedSentences = new ArrayList<>();
     private final BailianTtsClient ttsClient;
     private final BargeInSpeechTracker speechTracker;
@@ -53,6 +54,7 @@ final class SpeechOutputGate {
             ungroundedTripped = false;
             replyInFlight = true;
             sentenceBuffer.setLength(0);
+            dispatchedText.setLength(0);
         }
         BailianDuplexVoiceEngine.AudioFlushControl control = audioFlushControl;
         if (control != null) {
@@ -98,12 +100,19 @@ final class SpeechOutputGate {
     void cancelAndClear() {
         synchronized (lock) {
             sentenceBuffer.setLength(0);
+            dispatchedText.setLength(0);
             replyInFlight = false;
             ttsClient.cancelRound();
             ttsRoundOpen = false;
             gatedSentences.clear();
         }
         speechTracker.resetRound();
+    }
+
+    String getDispatchedTextSnapshot() {
+        synchronized (lock) {
+            return dispatchedText.toString().trim();
+        }
     }
 
     void onTtsErrored() {
@@ -230,6 +239,9 @@ final class SpeechOutputGate {
             return;
         }
         sink.onSpeakableSentence(sanitized);
+        synchronized (lock) {
+            dispatchedText.append(sanitized);
+        }
         appendToTts(sanitized);
     }
 

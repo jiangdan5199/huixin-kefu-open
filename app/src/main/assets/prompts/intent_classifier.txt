@@ -36,6 +36,7 @@
    - "negative"：语速急促、明显不耐烦、嫌贵烦躁或急于结束；
    - "positive"：语气友好、配合提问、主动询问细节；
    - "neutral"：其余平和常规状态。
+10. customerConcern（客户当前主要关切，简短标签）：仅输出 "价格成本" / "效果与信任" / "身份核实" / "时间不便" / "使用体验" / "无" 之一。
 
 输出格式：
 {
@@ -46,5 +47,6 @@
   "confidence": 0.90,
   "utteranceType": "ON_TOPIC",
   "advanceStage": true,
-  "sentiment": "neutral"
+  "sentiment": "neutral",
+  "customerConcern": "无"
 }
