@@ -206,51 +206,151 @@ public final class KnowledgeRepository {
             if (tokens.isEmpty()) {
                 return result;
             }
-            Map<Long, String> titleByDoc = new HashMap<>();
             List<KnowledgeDocEntity> docs = knowledgeDao.loadEnabledDocs();
-            if (docs != null) {
-                for (KnowledgeDocEntity doc : docs) {
-                    titleByDoc.put(doc.id, doc.title == null ? "" : doc.title.toLowerCase(Locale.CHINA));
-                }
-            }
             List<KnowledgeChunkEntity> chunks = docIds == null
                     ? knowledgeDao.loadAllEnabledChunks()
                     : Repositories.collectChunks(docIds, knowledgeDao::loadEnabledChunksInDocs);
             if (chunks == null || chunks.isEmpty()) {
                 return result;
             }
-            List<ScoredChunk> scored = new ArrayList<>();
-            for (KnowledgeChunkEntity chunk : chunks) {
-                int score = score(chunk, titleByDoc.get(chunk.docId), tokens);
-                if (score > 0) {
-                    scored.add(new ScoredChunk(chunk, score));
-                }
-            }
-            Collections.sort(scored, new Comparator<ScoredChunk>() {
-                @Override
-                public int compare(ScoredChunk left, ScoredChunk right) {
-                    if (left.score != right.score) {
-                        return Integer.compare(right.score, left.score);
-                    }
-                    if (left.chunk.docId != right.chunk.docId) {
-                        return Long.compare(left.chunk.docId, right.chunk.docId);
-                    }
-                    return Integer.compare(left.chunk.chunkIndex, right.chunk.chunkIndex);
-                }
-            });
-            Set<Long> hitDocIds = new HashSet<>();
-            for (int index = 0; index < scored.size() && result.size() < topN; index++) {
-                KnowledgeChunkEntity chunk = scored.get(index).chunk;
-                result.add(chunk);
-                hitDocIds.add(chunk.docId);
-            }
+            result.addAll(rankAndSelect(query, docs, chunks, topN, System.currentTimeMillis()));
             if (countHits) {
+                Set<Long> hitDocIds = new HashSet<>();
+                for (KnowledgeChunkEntity chunk : result) {
+                    hitDocIds.add(chunk.docId);
+                }
                 for (Long docId : hitDocIds) {
                     knowledgeDao.increaseHit(docId);
                 }
             }
             return result;
         }, cb);
+    }
+
+    /** 判断知识文档在指定时刻是否启用且未超过生效期/失效期。 */
+    public static boolean isDocActiveAt(KnowledgeDocEntity doc, long nowMs) {
+        if (doc == null || !doc.enabled) {
+            return false;
+        }
+        if (doc.effectiveAt > 0L && nowMs < doc.effectiveAt) {
+            return false;
+        }
+        return doc.expiresAt <= 0L || nowMs <= doc.expiresAt;
+    }
+
+    /** 解析语义版本号（如 v2 / 2.1 -> 2001）便于新旧版本排序比较。 */
+    static long parseVersionRank(String versionTag) {
+        if (versionTag == null) {
+            return 0L;
+        }
+        String digits = versionTag.trim().toLowerCase(Locale.CHINA).replaceFirst("^v", "");
+        if (digits.isEmpty()) {
+            return 0L;
+        }
+        String[] parts = digits.split("\\.");
+        long rank = 0L;
+        for (int i = 0; i < Math.min(3, parts.length); i++) {
+            String num = parts[i].replaceAll("\\D+", "");
+            long val = 0L;
+            if (!num.isEmpty()) {
+                try {
+                    val = Long.parseLong(num.substring(0, Math.min(4, num.length())));
+                } catch (NumberFormatException ignored) {
+                    val = 0L;
+                }
+            }
+            rank = rank * 1000L + Math.min(999L, val);
+        }
+        return rank;
+    }
+
+    /** 纯 Java 排序与过滤（支持直接运行 JVM 单元测试）：过滤失效/未生效文档、同相关度下优先新版，并附带来源元数据。 */
+    public static List<KnowledgeChunkEntity> rankAndSelect(String query,
+                                                           List<KnowledgeDocEntity> docs,
+                                                           List<KnowledgeChunkEntity> candidateChunks,
+                                                           int topN, long nowMs) {
+        List<KnowledgeChunkEntity> result = new ArrayList<>();
+        if (query == null || query.trim().isEmpty() || topN <= 0 || candidateChunks == null || candidateChunks.isEmpty()) {
+            return result;
+        }
+        List<String> tokens = buildTokens(query);
+        if (tokens.isEmpty()) {
+            return result;
+        }
+        Map<Long, KnowledgeDocEntity> activeDocById = new HashMap<>();
+        long newestUpdatedAt = 0L;
+        if (docs != null) {
+            for (KnowledgeDocEntity doc : docs) {
+                if (isDocActiveAt(doc, nowMs)) {
+                    activeDocById.put(doc.id, doc);
+                    if (doc.updatedAt > newestUpdatedAt) {
+                        newestUpdatedAt = doc.updatedAt;
+                    }
+                }
+            }
+        }
+        List<ScoredChunk> scored = new ArrayList<>();
+        for (KnowledgeChunkEntity chunk : candidateChunks) {
+            if (chunk == null) {
+                continue;
+            }
+            KnowledgeDocEntity doc = activeDocById.get(chunk.docId);
+            if (docs != null && doc == null) {
+                continue;
+            }
+            String title = doc == null || doc.title == null ? "" : doc.title.toLowerCase(Locale.CHINA);
+            int rawScore = score(chunk, title, tokens);
+            if (rawScore > 0) {
+                int effectiveScore = rawScore;
+                if (doc != null && newestUpdatedAt > 0L && doc.updatedAt == newestUpdatedAt) {
+                    effectiveScore += 1;
+                }
+                chunk.docTitle = doc == null || doc.title == null ? "" : doc.title;
+                chunk.docVersion = doc == null || doc.versionTag == null ? "v1" : doc.versionTag;
+                chunk.docUpdatedAt = doc == null ? 0L : doc.updatedAt;
+                chunk.docSource = doc == null || doc.sourceUri == null ? "" : doc.sourceUri;
+                scored.add(new ScoredChunk(chunk, effectiveScore, doc));
+            }
+        }
+        Collections.sort(scored, new Comparator<ScoredChunk>() {
+            @Override
+            public int compare(ScoredChunk left, ScoredChunk right) {
+                if (left.score != right.score) {
+                    return Integer.compare(right.score, left.score);
+                }
+                long leftUp = left.doc == null ? 0L : left.doc.updatedAt;
+                long rightUp = right.doc == null ? 0L : right.doc.updatedAt;
+                if (leftUp != rightUp) {
+                    return Long.compare(rightUp, leftUp);
+                }
+                long leftVer = parseVersionRank(left.doc == null ? "" : left.doc.versionTag);
+                long rightVer = parseVersionRank(right.doc == null ? "" : right.doc.versionTag);
+                if (leftVer != rightVer) {
+                    return Long.compare(rightVer, leftVer);
+                }
+                if (left.chunk.docId != right.chunk.docId) {
+                    return Long.compare(left.chunk.docId, right.chunk.docId);
+                }
+                return Integer.compare(left.chunk.chunkIndex, right.chunk.chunkIndex);
+            }
+        });
+        for (int index = 0; index < scored.size() && result.size() < topN; index++) {
+            result.add(scored.get(index).chunk);
+        }
+        return result;
+    }
+
+    /** 检查单个切片是否直接命中了给定查询词。 */
+    public static boolean chunkMatchesQuery(KnowledgeChunkEntity chunk, String query) {
+        if (chunk == null || query == null || query.trim().isEmpty()) {
+            return false;
+        }
+        List<String> tokens = buildTokens(query);
+        if (tokens.isEmpty()) {
+            return false;
+        }
+        String title = chunk.docTitle == null ? "" : chunk.docTitle.toLowerCase(Locale.CHINA);
+        return score(chunk, title, tokens) > 0;
     }
 
     /**
@@ -329,10 +429,12 @@ public final class KnowledgeRepository {
     private static final class ScoredChunk {
         private final KnowledgeChunkEntity chunk;
         private final int score;
+        private final KnowledgeDocEntity doc;
 
-        private ScoredChunk(KnowledgeChunkEntity chunk, int score) {
+        private ScoredChunk(KnowledgeChunkEntity chunk, int score, KnowledgeDocEntity doc) {
             this.chunk = chunk;
             this.score = score;
+            this.doc = doc;
         }
     }
 }

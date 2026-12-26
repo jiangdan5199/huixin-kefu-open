@@ -58,7 +58,16 @@ public final class KbDocPreviewSheet {
 
         typeView.setText(doc.docType);
         titleView.setText(doc.title);
+        String ver = doc.versionTag == null || doc.versionTag.trim().isEmpty()
+                ? "v1" : doc.versionTag.trim();
+        String expiry = doc.expiresAt <= 0L
+                ? "长期有效"
+                : (System.currentTimeMillis() > doc.expiresAt
+                        ? "已过期"
+                        : "有效期至 " + java.time.Instant.ofEpochMilli(doc.expiresAt)
+                                .atZone(java.time.ZoneId.systemDefault()).toLocalDate());
         metaView.setText("分类：" + (doc.category == null || doc.category.isEmpty() ? "未分类" : doc.category)
+                + " · " + ver + " · " + expiry
                 + " · 切片 " + doc.chunkCount
                 + " · 命中 " + doc.hitCount + " 次"
                 + " · 更新 " + TimeUtil.formatRelative(doc.updatedAt));

@@ -6,6 +6,9 @@ import com.huixin.outbound.data.db.entity.KnowledgeChunkEntity;
 import com.huixin.outbound.data.repository.KnowledgeRepository;
 import com.huixin.outbound.data.repository.RepositoryCallback;
 
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -13,12 +16,13 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 本地知识库检索：同义词扩展 + 单次全库评分召回 Top-N 切片，供通话中毫秒级注入 Prompt。
+ * 本地知识库检索：同义词扩展 + 版本有效期过滤 + 来源冲突提示，供通话中毫秒级注入 Prompt。
  */
 public class LocalRagEngine {
 
     private static final int DEFAULT_TOP_N = 3;
     private static final int MAX_TOKENS = 6;
+    private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd");
 
     private final KnowledgeRepository repository;
     private final RagSynonymExpander synonymExpander;
@@ -35,6 +39,22 @@ public class LocalRagEngine {
 
     public boolean isFactualPolicyQuestion(String query) {
         return synonymExpander.isFactualPolicyQuestion(query);
+    }
+
+    /** 判断召回切片是否直接命中了客户原始提问（排除仅靠阶段主题泛词带出的无关切片）。 */
+    public boolean hasDirectMatchForUserQuestion(String rawUserText, String lastAiSentence,
+                                                 List<KnowledgeChunkEntity> chunks) {
+        if (chunks == null || chunks.isEmpty() || rawUserText == null || rawUserText.trim().isEmpty()) {
+            return false;
+        }
+        String expandedUser = synonymExpander.expandQuery(rawUserText.trim(), lastAiSentence);
+        for (KnowledgeChunkEntity chunk : chunks) {
+            if (KnowledgeRepository.chunkMatchesQuery(chunk, rawUserText)
+                    || KnowledgeRepository.chunkMatchesQuery(chunk, expandedUser)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -89,21 +109,65 @@ public class LocalRagEngine {
     }
 
     public static String formatForPrompt(List<KnowledgeChunkEntity> chunks, boolean factualQuestion) {
+        return formatForPrompt(chunks, factualQuestion, true);
+    }
+
+    public static String formatForPrompt(List<KnowledgeChunkEntity> chunks, boolean factualQuestion,
+                                         boolean directQuestionMatched) {
         if (chunks == null || chunks.isEmpty()) {
             return factualQuestion
                     ? "【警告：未召回到任何相关知识条目！高风险事实禁区，严禁编造或猜测任何具体金额、百分比、折扣或承诺，只能告知记录后发文字明细核对】"
                     : "无（本轮未召回到知识库内容，严禁编造价格、比例与未提及的政策）";
         }
         StringBuilder builder = new StringBuilder();
+        Set<Long> distinctDocs = new LinkedHashSet<>();
         for (int i = 0; i < chunks.size(); i++) {
             KnowledgeChunkEntity chunk = chunks.get(i);
-            builder.append("[").append(i + 1).append("] ");
+            if (chunk.docId > 0L) {
+                distinctDocs.add(chunk.docId);
+            }
+            builder.append("[").append(i + 1).append("]");
+            String provenance = formatProvenance(chunk);
+            if (!provenance.isEmpty()) {
+                builder.append("（").append(provenance).append("）");
+            } else {
+                builder.append(' ');
+            }
             builder.append(chunk.chunkText == null ? "" : chunk.chunkText.trim());
             if (i < chunks.size() - 1) {
                 builder.append('\n');
             }
         }
+        if (distinctDocs.size() >= 2) {
+            builder.append("\n【多条来源一致性提示：若不同文档间的价格、折扣或政策存在冲突，严禁各取一半或混用；")
+                    .append("必须仅采信版本更高、更新日期更近且在有效期内的条目，仍存疑时直说需记录核对】");
+        }
+        if (factualQuestion && !directQuestionMatched) {
+            builder.append("\n【边界警示：客户当前追问的具体事实问题未在上方条目中找到直接依据，严禁挪用无关条目的数字替代回答，请告知记录核实后发文字明细！】");
+        }
         return builder.toString();
+    }
+
+    private static String formatProvenance(KnowledgeChunkEntity chunk) {
+        if (chunk == null) {
+            return "";
+        }
+        StringBuilder meta = new StringBuilder();
+        if (chunk.docTitle != null && !chunk.docTitle.trim().isEmpty()) {
+            meta.append("来源：《").append(chunk.docTitle.trim()).append("》");
+        }
+        if (chunk.docVersion != null && !chunk.docVersion.trim().isEmpty()) {
+            if (meta.length() > 0) meta.append(" · ");
+            meta.append(chunk.docVersion.trim());
+        }
+        if (chunk.docUpdatedAt > 0L) {
+            if (meta.length() > 0) meta.append(" · 更新 ");
+            meta.append(Instant.ofEpochMilli(chunk.docUpdatedAt)
+                    .atZone(ZoneId.systemDefault())
+                    .toLocalDate()
+                    .format(DATE_FORMATTER));
+        }
+        return meta.toString();
     }
 
     /** 2-gram + 整句分词，去重并限制数量。 */

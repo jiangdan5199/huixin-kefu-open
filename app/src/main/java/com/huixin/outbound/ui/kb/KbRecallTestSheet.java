@@ -110,11 +110,22 @@ public final class KbRecallTestSheet {
                         return;
                     }
                     emptyView.setVisibility(View.GONE);
+                    boolean needsTitleLookup = false;
                     for (KnowledgeChunkEntity chunk : chunks) {
-                        hits.add(new Hit(chunk));
+                        Hit hit = new Hit(chunk);
+                        if (chunk.docTitle != null && !chunk.docTitle.trim().isEmpty()) {
+                            String ver = chunk.docVersion == null || chunk.docVersion.trim().isEmpty()
+                                    ? "" : "（" + chunk.docVersion.trim() + "）";
+                            hit.docTitle = chunk.docTitle.trim() + ver;
+                        } else {
+                            needsTitleLookup = true;
+                        }
+                        hits.add(hit);
                     }
                     render(context, resultContainer, hits, queryHolder[0]);
-                    resolveTitles(context, dialog, resultContainer, hits, queryHolder[0]);
+                    if (needsTitleLookup) {
+                        resolveTitles(context, dialog, resultContainer, hits, queryHolder[0]);
+                    }
                     if (listener != null) {
                         listener.onRecalled();
                     }

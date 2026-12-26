@@ -46,7 +46,7 @@ import com.huixin.outbound.data.db.entity.TaskQueueItemEntity;
                 KnowledgeChunkEntity.class,
                 CallbackReminderEntity.class
         },
-        version = 3,
+        version = 4,
         exportSchema = true
 )
 public abstract class AppDatabase extends RoomDatabase {
@@ -75,7 +75,7 @@ public abstract class AppDatabase extends RoomDatabase {
                                     context.getApplicationContext(),
                                     AppDatabase.class,
                                     DB_NAME)
-                            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                             .build();
                 }
             }
@@ -107,6 +107,18 @@ public abstract class AppDatabase extends RoomDatabase {
             database.execSQL("ALTER TABLE call_attempts ADD COLUMN silenceRecoveredCount INTEGER NOT NULL DEFAULT 0");
             database.execSQL("ALTER TABLE call_attempts ADD COLUMN customerTurnCount INTEGER NOT NULL DEFAULT 0");
             database.execSQL("ALTER TABLE call_attempts ADD COLUMN estimatedCostMilliYuan INTEGER NOT NULL DEFAULT 0");
+        }
+    };
+
+    /**
+     * 3 → 4：新增知识库版本标签与生效/失效时间窗口，防止过期资料与新旧政策混淆。
+     */
+    public static final Migration MIGRATION_3_4 = new Migration(3, 4) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase database) {
+            database.execSQL("ALTER TABLE knowledge_docs ADD COLUMN versionTag TEXT NOT NULL DEFAULT 'v1'");
+            database.execSQL("ALTER TABLE knowledge_docs ADD COLUMN effectiveAt INTEGER NOT NULL DEFAULT 0");
+            database.execSQL("ALTER TABLE knowledge_docs ADD COLUMN expiresAt INTEGER NOT NULL DEFAULT 0");
         }
     };
 }

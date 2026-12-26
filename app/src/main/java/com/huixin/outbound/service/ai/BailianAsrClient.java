@@ -53,6 +53,8 @@ public class BailianAsrClient {
     private final OkHttpClient httpClient;
     private final Deque<byte[]> pendingFrames = new ArrayDeque<>();
     private final Object lock = new Object();
+    private volatile android.os.Handler reconnectHandler;
+    private final Runnable reconnectRunnable = this::connect;
 
     private volatile WebSocket webSocket;
     private volatile boolean taskStarted;
@@ -75,6 +77,7 @@ public class BailianAsrClient {
 
     /** 建立连接并开启识别任务。 */
     public void start() {
+        cancelPendingReconnect();
         closed = false;
         reconnectAttempts = 0;
         connect();
@@ -129,8 +132,10 @@ public class BailianAsrClient {
 
     public void stop() {
         closed = true;
+        cancelPendingReconnect();
         WebSocket socket = webSocket;
         webSocket = null;
+        taskId = null;
         taskStarted = false;
         streamOriginWallMs = 0L;
         if (socket != null) {
@@ -212,6 +217,13 @@ public class BailianAsrClient {
         }
     }
 
+    private void cancelPendingReconnect() {
+        android.os.Handler h = reconnectHandler;
+        if (h != null) {
+            h.removeCallbacks(reconnectRunnable);
+        }
+    }
+
     private void scheduleReconnect() {
         if (closed || reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
             if (listener != null) {
@@ -222,13 +234,29 @@ public class BailianAsrClient {
         long delay = BACKOFF_MS[Math.min(reconnectAttempts, BACKOFF_MS.length - 1)];
         reconnectAttempts++;
         Logger.w(TAG, "asr reconnect in " + delay + "ms (attempt " + reconnectAttempts + ")");
-        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(this::connect, delay);
+        android.os.Handler h = reconnectHandler;
+        if (h == null) {
+            try {
+                h = new android.os.Handler(android.os.Looper.getMainLooper());
+                reconnectHandler = h;
+            } catch (RuntimeException ignored) {
+                h = null;
+            }
+        }
+        if (h != null) {
+            h.removeCallbacks(reconnectRunnable);
+            h.postDelayed(reconnectRunnable, delay);
+        }
     }
 
     private final class AsrWebSocketListener extends WebSocketListener {
 
         @Override
         public void onOpen(WebSocket socket, Response response) {
+            if (closed) {
+                socket.close(1000, "closed before open");
+                return;
+            }
             webSocket = socket;
             Logger.i(TAG, "asr socket opened");
             socket.send(buildRunTask());

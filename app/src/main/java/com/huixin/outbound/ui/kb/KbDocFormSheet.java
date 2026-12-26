@@ -54,6 +54,8 @@ public final class KbDocFormSheet {
         TextView categoryView = content.findViewById(R.id.kbFormCategory);
         TextView typeView = content.findViewById(R.id.kbFormType);
         EditText contentInput = content.findViewById(R.id.kbFormContent);
+        EditText versionInput = content.findViewById(R.id.kbFormVersion);
+        EditText expiresInput = content.findViewById(R.id.kbFormExpires);
         TextView hintView = content.findViewById(R.id.kbFormHint);
         TextView saveButton = content.findViewById(R.id.kbFormSave);
         View cancelView = content.findViewById(R.id.kbFormCancel);
@@ -76,6 +78,13 @@ public final class KbDocFormSheet {
 
         if (!isNew) {
             titleInput.setText(existing.title);
+            versionInput.setText(TextUtils.isEmpty(existing.versionTag) ? "v1" : existing.versionTag);
+            if (existing.expiresAt > 0L) {
+                expiresInput.setText(java.time.Instant.ofEpochMilli(existing.expiresAt)
+                        .atZone(java.time.ZoneId.systemDefault())
+                        .toLocalDate()
+                        .toString());
+            }
             hintView.setText("正在载入原文…");
             KnowledgeRepository.get(context).loadChunks(existing.id,
                     new RepositoryCallback<List<KnowledgeChunkEntity>>() {
@@ -101,6 +110,7 @@ public final class KbDocFormSheet {
                     });
         } else {
             hintView.setText("Q/A 之间空一行可自动拆分为多个切片");
+            versionInput.setText("v1");
         }
 
         cancelView.setOnClickListener(v -> dialog.dismiss());
@@ -109,6 +119,22 @@ public final class KbDocFormSheet {
             final String title = titleInput.getText().toString().trim();
             final String body = contentInput.getText().toString().trim();
             final String category = categoryView.getText().toString();
+            final String versionTag = versionInput.getText().toString().trim().isEmpty()
+                    ? "v1" : versionInput.getText().toString().trim();
+            final String expiresText = expiresInput.getText().toString().trim();
+            long parsedExpiresAt = 0L;
+            if (!expiresText.isEmpty()) {
+                try {
+                    parsedExpiresAt = java.time.LocalDate.parse(expiresText)
+                            .plusDays(1)
+                            .atStartOfDay(java.time.ZoneId.systemDefault())
+                            .toInstant()
+                            .toEpochMilli() - 1L;
+                } catch (Exception e) {
+                    hintView.setText("有效期格式请填写 YYYY-MM-DD，或留空长期有效");
+                    return;
+                }
+            }
             if (title.isEmpty()) {
                 hintView.setText("请填写知识标题");
                 return;
@@ -119,16 +145,17 @@ public final class KbDocFormSheet {
             }
             hintView.setText("正在切分并入库…");
             saveButton.setEnabled(false);
-            saveDocument(context, existing, docType, title, category, body, dialog, hintView, saveButton, listener);
+            saveDocument(context, existing, docType, title, category, versionTag, parsedExpiresAt,
+                    body, dialog, hintView, saveButton, listener);
         });
 
         dialog.show();
     }
 
     private static void saveDocument(Context context, KnowledgeDocEntity existing, String docType,
-                                     String title, String category, String body,
-                                     BottomSheetDialog dialog, TextView hintView, TextView saveButton,
-                                     OnSavedListener listener) {
+                                     String title, String category, String versionTag, long expiresAt,
+                                     String body, BottomSheetDialog dialog, TextView hintView,
+                                     TextView saveButton, OnSavedListener listener) {
         AppExecutors.io().execute(() -> {
             try {
                 List<String> pieces = "FAQ".equals(docType)
@@ -150,10 +177,13 @@ public final class KbDocFormSheet {
                     target.sourceUri = existing.sourceUri;
                     target.hitCount = existing.hitCount;
                     target.enabled = existing.enabled;
+                    target.effectiveAt = existing.effectiveAt;
                 }
                 target.title = title;
                 target.category = category;
                 target.docType = docType;
+                target.versionTag = versionTag;
+                target.expiresAt = expiresAt;
                 target.contentPreview = KbChunkFactory.previewOf(body);
 
                 KnowledgeRepository.get(context).saveDoc(target, chunks, new RepositoryCallback<Long>() {

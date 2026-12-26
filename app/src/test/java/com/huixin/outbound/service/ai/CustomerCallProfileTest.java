@@ -87,13 +87,21 @@ public class CustomerCallProfileTest {
         Assert.assertFalse(hardProfile.tryConsumeSoftDeclineRetention("已经换别家了不用", false, false));
         Assert.assertFalse(hardProfile.tryConsumeSoftDeclineRetention("不需要了再见", false, false));
 
-        // 核对权益播报状态与定制挽留文案
+        // 核对权益播报状态与去硬编码后的挽留指令（严格依赖知识库而非写死八折/巡检）
         AgentEntity renewalAgent = new AgentEntity();
         renewalAgent.scenario = "老客续费 / 满意度回访";
-        Assert.assertTrue(profile.buildSoftDeclineRetentionInstruction(renewalAgent).contains("八折优惠"));
+        String retentionInstr = profile.buildSoftDeclineRetentionInstruction(renewalAgent);
+        Assert.assertTrue(retentionInstr.contains("【知识库参考】"));
+        Assert.assertFalse(retentionInstr.contains("八折"));
+        Assert.assertFalse(retentionInstr.contains("上门巡检"));
         Assert.assertFalse(profile.isBenefitPitched());
         profile.onAiSentenceCompleted("明白，今天也不是催着定，老客这月直接八折还送一次免费上门巡检。");
         Assert.assertTrue(profile.isBenefitPitched());
+
+        // 客户明显急躁时不耐烦再说暂时不需要 -> 严禁再触发软挽留
+        CustomerCallProfile impatientProfile = new CustomerCallProfile();
+        impatientProfile.updateMoodSignal("negative", "别啰嗦，暂时不需要");
+        Assert.assertFalse(impatientProfile.tryConsumeSoftDeclineRetention("暂时不需要", false, false));
     }
 
     @Test

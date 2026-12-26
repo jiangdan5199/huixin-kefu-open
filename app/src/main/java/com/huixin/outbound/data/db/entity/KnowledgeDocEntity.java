@@ -44,6 +44,19 @@ public class KnowledgeDocEntity {
     @ColumnInfo(name = "enabled")
     public boolean enabled = true;
 
+    /** 版本号（用于新旧报价/政策共存时优先采信最新版本）。 */
+    @NonNull
+    @ColumnInfo(name = "versionTag")
+    public String versionTag = "v1";
+
+    /** 生效时间戳（毫秒；0 表示立即生效）。 */
+    @ColumnInfo(name = "effectiveAt")
+    public long effectiveAt;
+
+    /** 失效时间戳（毫秒；0 表示长期有效）。 */
+    @ColumnInfo(name = "expiresAt")
+    public long expiresAt;
+
     @ColumnInfo(name = "updatedAt")
     public long updatedAt;
 }

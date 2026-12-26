@@ -250,7 +250,7 @@ public final class CustomerCallProfile {
     }
 
     synchronized boolean shouldRetainSoftDecline(String userText, boolean isLastStage, boolean alreadyClosing) {
-        if (softRejectionCount >= 1 || alreadyClosing) {
+        if (moodLevel >= 2 || softRejectionCount >= 1 || alreadyClosing) {
             return false;
         }
         if (isHardRefusalOrGoodbye(userText)) {
@@ -264,22 +264,17 @@ public final class CustomerCallProfile {
             return false;
         }
         softRejectionCount++;
-        addFact("第一次礼貌说过暂不需要（已准备亮出权益留资）");
+        addFact("第一次礼貌说过暂不需要（可按知识库做一次轻量价值确认）");
         return true;
     }
 
     synchronized String buildSoftDeclineRetentionInstruction(AgentEntity agent) {
-        String scenario = agent == null || agent.scenario == null ? "" : agent.scenario;
-        boolean renewal = scenario.contains("续费") || scenario.contains("回访");
-        if (renewal) {
-            return "对方刚才第一次客气说暂时不需要，其实还没了解到核心老客优惠。切忌直接道别挂机！"
-                    + "请像真人老顾问一样：先大度顺半句理解（比如“没事，今天也不是催着定”），"
-                    + "立刻把【知识库参考】里老客八折优惠和免费上门巡检实惠直接亮出来，"
-                    + "顺手给个零压力台阶（加个微信把政策截图发对方备着，以后用得上直接省一笔）。若对方下一轮仍拒绝再干脆放行。";
-        }
-        return "对方刚才第一次客气说暂时不需要，还没看到实际对比资料。切忌直接道歉挂机！"
-                + "先大度接半句理解（不纠缠不硬推），结合【知识库参考】点出一个最实在的政策/回本对比价值，"
-                + "给个零压力台阶（加微信把同城测算/政策明细发一份留着参考，不用现在决定）。";
+        String scenario = agent == null || agent.scenario == null ? "" : agent.scenario.trim();
+        String scope = scenario.isEmpty() ? "当前业务" : scenario;
+        return "对方刚才首次客气说暂时不需要，且语气尚平和。切勿连续推销或硬逼加微信！"
+                + "请先半句大度接住理解；若下方【知识库参考】里确有与「" + scope + "」直接匹配的真实优惠或核对价值，"
+                + "再用一句话轻带点出，并询问对方是否要顺手了解或备一份文字对照；"
+                + "若【知识库参考】无实质依据或对方无兴致，严禁编造具体折扣数字，顺势礼貌收尾即可。";
     }
 
     /** 构造动态 USER 档案，明确性别禁忌与已沟通实情，防止错喊女士/先生及重复盘问。 */

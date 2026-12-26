@@ -537,12 +537,23 @@ public class StageIntentOrchestrator {
         String ragQuery = closing
                 ? userText
                 : CustomerCallProfile.buildRagQuery(userText, curStage, nextStage, retentionPitch);
-        ragEngine.recall(ragQuery, 3, new ArrayList<>(kbDocIds), lastAiSentenceSnapshot(), (chunks, ragBlock) -> {
+        final String lastAi = lastAiSentenceSnapshot();
+        ragEngine.recall(ragQuery, 3, new ArrayList<>(kbDocIds), lastAi, (chunks, ragBlock) -> {
             if (isTurnStale(turnId)) return;
-            boolean noRagFactual = guardFacts && (chunks == null || chunks.isEmpty())
-                    && ragEngine.isFactualPolicyQuestion(userText);
+            boolean factual = ragEngine.isFactualPolicyQuestion(userText);
+            boolean directMatched = ragEngine.hasDirectMatchForUserQuestion(userText, lastAi, chunks);
+            boolean noRagFactual = guardFacts && factual && !directMatched;
+            String effectiveRagBlock = noRagFactual
+                    ? LocalRagEngine.formatForPrompt(chunks, true, false)
+                    : ragBlock;
+            if (factual) {
+                synchronized (turnLock) {
+                    conversationBrain.noteFactualRecallOutcome(userText, directMatched);
+                    activeRoundBrainBlock = conversationBrain.formatPromptBlock();
+                }
+            }
             engine.setUngroundedFactGuard(noRagFactual);
-            requestReply(assembleMessages(userText, ragBlock, extraInstruction, closing, false), turnId);
+            requestReply(assembleMessages(userText, effectiveRagBlock, extraInstruction, closing, false), turnId);
         });
     }
 

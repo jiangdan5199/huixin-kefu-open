@@ -61,7 +61,12 @@ public final class KbDocAdapter extends RecyclerView.Adapter<KbDocAdapter.Holder
         holder.title.setText(item.title);
         holder.preview.setText(item.contentPreview);
         String category = item.category == null || item.category.isEmpty() ? "未分类" : item.category;
-        holder.meta.setText(category + " · 命中 " + item.hitCount + " 次");
+        String version = item.versionTag == null || item.versionTag.trim().isEmpty()
+                ? "v1" : item.versionTag.trim();
+        String expiryNote = formatExpiryBadge(item.expiresAt);
+        holder.meta.setText(category + " · " + version
+                + (expiryNote.isEmpty() ? "" : " · " + expiryNote)
+                + " · 命中 " + item.hitCount + " 次");
 
         holder.enabled.setOnCheckedChangeListener(null);
         holder.enabled.setChecked(item.enabled);
@@ -93,6 +98,20 @@ public final class KbDocAdapter extends RecyclerView.Adapter<KbDocAdapter.Holder
     @Override
     public int getItemCount() {
         return items.size();
+    }
+
+    private static String formatExpiryBadge(long expiresAtMs) {
+        if (expiresAtMs <= 0L) {
+            return "";
+        }
+        if (System.currentTimeMillis() > expiresAtMs) {
+            return "已过期";
+        }
+        String date = java.time.Instant.ofEpochMilli(expiresAtMs)
+                .atZone(java.time.ZoneId.systemDefault())
+                .toLocalDate()
+                .toString();
+        return "效期至 " + date;
     }
 
     static final class Holder extends RecyclerView.ViewHolder {

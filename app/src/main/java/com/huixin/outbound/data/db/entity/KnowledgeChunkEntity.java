@@ -4,6 +4,7 @@ import androidx.annotation.NonNull;
 import androidx.room.ColumnInfo;
 import androidx.room.Entity;
 import androidx.room.ForeignKey;
+import androidx.room.Ignore;
 import androidx.room.Index;
 import androidx.room.PrimaryKey;
 
@@ -43,4 +44,17 @@ public class KnowledgeChunkEntity {
     /** 可选向量 blob（预留） */
     @ColumnInfo(name = "embeddingBlob", typeAffinity = ColumnInfo.BLOB)
     public byte[] embeddingBlob;
+
+    /** 运行时召回附带的文档来源元数据（不入库）。 */
+    @Ignore
+    public transient String docTitle = "";
+
+    @Ignore
+    public transient String docVersion = "";
+
+    @Ignore
+    public transient long docUpdatedAt;
+
+    @Ignore
+    public transient String docSource = "";
 }

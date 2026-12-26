@@ -106,6 +106,9 @@ final class AdaptiveConversationBrain {
         extractUnresolvedQuestionsLocked(text);
         inferSignalsLocked(text, profile);
         detectRepeatedTopicLocked(text);
+        if (!state.mainConcern.isEmpty() && state.mainConcern.equals(state.lastUngroundedFactualTopic)) {
+            state.repeatedTopic = "";
+        }
 
         ConversationState.ConversationAction action;
         if (closing || state.willingness == ConversationState.Willingness.UNWILLING) {
@@ -204,6 +207,10 @@ final class AdaptiveConversationBrain {
             sb.append("- [事实·客户重复追问] 客户再次问及「").append(state.repeatedTopic)
                     .append("」，说明上次没听清或仍有疑虑；请务必换一种更通俗直观的说法举例讲清，严禁一字不差复读原话！\n");
         }
+        if (state.repeatedUngroundedFactualCount >= 2) {
+            sb.append("- [事实·无依据连环追问] 对方已连续追问多次但知识库仍无明确数值或政策依据：")
+                    .append("严禁绕弯或猜数，请直接坦诚告知“这一块手头资料里暂时没列全，先记下来让专员核实完发您文字明细”。\n");
+        }
         if (state.possibleContradiction) {
             sb.append("- [系统推测·口径校准] 客户正在纠偏或表述与前文有出入；先用半句轻松确认清楚当前真实口径再推进，别擅自替客户下定论。\n");
         }
@@ -218,6 +225,43 @@ final class AdaptiveConversationBrain {
         sb.append("- [本轮建议动作] ").append(state.nextAction.title)
                 .append("：").append(state.nextAction.guidance);
         return sb.toString();
+    }
+
+    synchronized void noteFactualRecallOutcome(String userText, boolean directMatch) {
+        String topic = topicKeyForFactual(userText);
+        if (directMatch || topic.isEmpty()) {
+            if (directMatch) {
+                state.lastUngroundedFactualTopic = "";
+                state.repeatedUngroundedFactualCount = 0;
+            }
+            return;
+        }
+        if (topic.equals(state.lastUngroundedFactualTopic) || hasOverlap(topic, state.lastUngroundedFactualTopic)) {
+            state.repeatedUngroundedFactualCount++;
+        } else {
+            state.lastUngroundedFactualTopic = topic;
+            state.repeatedUngroundedFactualCount = 1;
+        }
+    }
+
+    private static String topicKeyForFactual(String userText) {
+        if (userText == null) {
+            return "";
+        }
+        String compact = userText.replaceAll("[\\s，。！？、,.!?嗯啊哦那请问您我你们的呢吧吗呀]+", "");
+        return compact.length() < 2 ? "" : compact;
+    }
+
+    private static boolean hasOverlap(String a, String b) {
+        if (a == null || b == null || a.isEmpty() || b.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i + 2 <= a.length(); i++) {
+            if (b.contains(a.substring(i, i + 2))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     synchronized List<String> getUnresolvedQuestionsSnapshot() {
