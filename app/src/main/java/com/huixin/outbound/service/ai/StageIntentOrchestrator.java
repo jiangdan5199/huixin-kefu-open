@@ -22,7 +22,7 @@ public class StageIntentOrchestrator {
     public static final String ACTION_END_CALL = "END_CALL";
     public static final String ACTION_HUMAN_HANDOFF = "HUMAN_HANDOFF";
     public static final String ACTION_WRONG_NUMBER = "WRONG_NUMBER";
-    private static final long GATE_OPEN_TIMEOUT_MS = 480L;
+    private static final long GATE_OPEN_TIMEOUT_MS = 1150L;
     private static final long HANGUP_FALLBACK_TIMEOUT_MS = 8000L;
     public static final int MAX_SILENCE_PROBES = 3;
 

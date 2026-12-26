@@ -33,6 +33,9 @@ final class AdaptiveConversationBrain {
     private static final Pattern BUSY_PATTERN = Pattern.compile(
             "(?:在开车|在开会|正忙|忙着呢|这会儿忙|不方便接|待会打|晚点打|过会儿打|晚点联系|一会儿打)");
 
+    private static final Pattern UNSAFE_PRODUCT_ISSUE_WORD = Pattern.compile(
+            "(?:用着|用起来|操作|系统|软件|功能|界面|使用|效果|地方)");
+
     private static final Pattern REVERSAL_MARKER = Pattern.compile(
             "(?:不过|但是|刚才|现在方便|现在可以|这会儿可以|你讲吧|你说吧)");
 
@@ -75,22 +78,35 @@ final class AdaptiveConversationBrain {
     }
 
     /**
-     * 判断是否属于无歧义、无反转词的明确拒绝/挂断触发，避免对“别打了”还要空跑一轮推销话术。
+     * 判断是否属于无歧义、无反转词的明确拒绝/挂断或忙碌回拨触发，避免先漏出主线语音再自掐。
      */
     static boolean isUnambiguousHardRefusal(String userText, AgentGlobalIntentEntity localHit) {
         if (localHit == null || userText == null || userText.trim().isEmpty()) {
             return false;
         }
+        String text = userText.trim();
+        if (REVERSAL_MARKER.matcher(text).find()) {
+            return false;
+        }
         String action = localHit.actionType;
+        if (AgentGlobalIntentEntity.ACTION_CALLBACK_HANGUP.equals(action)) {
+            if (UNSAFE_PRODUCT_ISSUE_WORD.matcher(text).find()) {
+                return false;
+            }
+            if (BUSY_PATTERN.matcher(text).find()) {
+                return true;
+            }
+            String compact = BargeInSpeechTracker.normalizeForBargeIn(text);
+            return compact.length() <= 6 && (compact.contains("不方便") || compact.contains("没空")
+                    || compact.contains("稍后") || compact.contains("改天") || compact.contains("忙"));
+        }
         boolean rejectOrEnd = AgentGlobalIntentEntity.ACTION_REJECT_HANGUP.equals(action)
                 || StageIntentOrchestrator.ACTION_END_CALL.equals(action)
                 || StageIntentOrchestrator.ACTION_WRONG_NUMBER.equals(action);
         if (!rejectOrEnd) {
             return false;
         }
-        String text = userText.trim();
-        return (CustomerCallProfile.isHardRefusalOrGoodbye(text) || SEVERE_ABUSE_PATTERN.matcher(text).find())
-                && !REVERSAL_MARKER.matcher(text).find();
+        return CustomerCallProfile.isHardRefusalOrGoodbye(text) || SEVERE_ABUSE_PATTERN.matcher(text).find();
     }
 
     synchronized ConversationState.ConversationAction onCustomerTurn(

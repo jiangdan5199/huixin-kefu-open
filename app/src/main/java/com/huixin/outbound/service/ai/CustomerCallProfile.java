@@ -45,6 +45,8 @@ public final class CustomerCallProfile {
 
     private static final Pattern POST_OPENING_GREETING_PATTERN =
             Pattern.compile("^(?:喂+|你好+|您好+|嗨|哈喽|请讲|请说|你说|在听|听着呢|听得见|喂你好|喂您好|好嘞)+$");
+    private static final Pattern POST_OPENING_ACK_PATTERN =
+            Pattern.compile("^(?:嗯+|嗯嗯+|哦+|啊+|哎+|唉+|是+)+$");
     private static final Pattern WHO_ARE_YOU_PATTERN =
             Pattern.compile("(?:哪位|找谁|谁呀|谁啊|干嘛的|干啥的|什么事|啥事)");
 
@@ -69,6 +71,7 @@ public final class CustomerCallProfile {
     private String confirmedTitle = "";
     private Gender gender = Gender.UNKNOWN;
     private boolean introSpoken;
+    private int postOpeningGreetingTurns;
     private int substantiveUserTurns;
     private boolean benefitPitched;
     private int softRejectionCount;
@@ -86,6 +89,7 @@ public final class CustomerCallProfile {
         this.confirmedTitle = "";
         this.gender = Gender.UNKNOWN;
         this.introSpoken = false;
+        this.postOpeningGreetingTurns = 0;
         this.substantiveUserTurns = 0;
         this.benefitPitched = false;
         this.softRejectionCount = 0;
@@ -135,7 +139,9 @@ public final class CustomerCallProfile {
         syncIdentityToSlots(targetSlots, collectedSlots);
         recordFactNotes(text);
 
-        if (!postOpeningGreeting) {
+        if (postOpeningGreeting) {
+            postOpeningGreetingTurns++;
+        } else {
             substantiveUserTurns++;
         }
     }
@@ -220,18 +226,26 @@ public final class CustomerCallProfile {
         return !compact.isEmpty() && POST_OPENING_GREETING_PATTERN.matcher(compact).matches();
     }
 
-    /** 刚播报过开场白且客户仅说“喂/你好/在听”等接通信号词，尚未进入正题问答。 */
+    /** 刚播报过开场白且客户仅说“喂/你好/在听/嗯/哦”等接通应答信号，尚未进入正题问答（只触发一次）。 */
     synchronized boolean isPostOpeningGreetingOnly(String userText) {
-        if (!introSpoken || substantiveUserTurns > 0 || userText == null) {
+        if (!introSpoken || substantiveUserTurns > 0 || postOpeningGreetingTurns > 0 || userText == null) {
             return false;
         }
-        return isPickupGreeting(userText);
+        return isPickupGreeting(userText) || isShortAckAfterOpening(userText);
+    }
+
+    private static boolean isShortAckAfterOpening(String text) {
+        if (text == null || WHO_ARE_YOU_PATTERN.matcher(text).find()) {
+            return false;
+        }
+        String compact = text.trim().replaceAll("[\\s，。！？、,.!?~～…]+", "");
+        return !compact.isEmpty() && POST_OPENING_ACK_PATTERN.matcher(compact).matches();
     }
 
     synchronized String buildPostOpeningInstruction() {
-        return "开场白与姓名公司刚刚已经播报过了！对方这句只是接通信号，绝对禁止再重念一遍“您好”或“我是……”，"
+        return "开场白与姓名公司刚刚已经播报过了！对方这句只是接通应声，绝对禁止再重念一遍“您好”或“我是……”，"
                 + "不要用“这次主要想跟您聊聊……顺便……说一声”这种书面念稿腔，也不要每句开头都加“好嘞/嗯/哦”；"
-                + "用温和家常的一句话直接说明来意并确认是否方便（如“没打扰您吧？就是回访下最近用得顺不顺手，这会儿方便聊一分钟吗？”）。";
+                + "用温和家常的一句话直接说明来意并确认这会是否方便聊两句，句意精炼不重复。";
     }
 
     /** 判断客户发言是否具有礼貌婉拒意图（可在首轮先做一次权益挽留）。 */
@@ -379,6 +393,7 @@ public final class CustomerCallProfile {
         final String confirmedTitle;
         final Gender gender;
         final boolean introSpoken;
+        final int postOpeningGreetingTurns;
         final int substantiveUserTurns;
         final boolean benefitPitched;
         final int softRejectionCount;
@@ -386,12 +401,13 @@ public final class CustomerCallProfile {
         final List<String> notedFacts;
 
         ProfileSnapshot(String surname, String confirmedTitle, Gender gender, boolean introSpoken,
-                        int substantiveUserTurns, boolean benefitPitched, int softRejectionCount,
-                        int moodLevel, List<String> notedFacts) {
+                        int postOpeningGreetingTurns, int substantiveUserTurns, boolean benefitPitched,
+                        int softRejectionCount, int moodLevel, List<String> notedFacts) {
             this.surname = surname;
             this.confirmedTitle = confirmedTitle;
             this.gender = gender;
             this.introSpoken = introSpoken;
+            this.postOpeningGreetingTurns = postOpeningGreetingTurns;
             this.substantiveUserTurns = substantiveUserTurns;
             this.benefitPitched = benefitPitched;
             this.softRejectionCount = softRejectionCount;
@@ -402,7 +418,8 @@ public final class CustomerCallProfile {
 
     synchronized ProfileSnapshot captureSnapshot() {
         return new ProfileSnapshot(surname, confirmedTitle, gender, introSpoken,
-                substantiveUserTurns, benefitPitched, softRejectionCount, moodLevel, notedFacts);
+                postOpeningGreetingTurns, substantiveUserTurns, benefitPitched,
+                softRejectionCount, moodLevel, notedFacts);
     }
 
     synchronized void restoreSnapshot(ProfileSnapshot snapshot) {
@@ -411,6 +428,7 @@ public final class CustomerCallProfile {
         this.confirmedTitle = snapshot.confirmedTitle;
         this.gender = snapshot.gender;
         this.introSpoken = snapshot.introSpoken;
+        this.postOpeningGreetingTurns = snapshot.postOpeningGreetingTurns;
         this.substantiveUserTurns = snapshot.substantiveUserTurns;
         this.benefitPitched = snapshot.benefitPitched;
         this.softRejectionCount = snapshot.softRejectionCount;

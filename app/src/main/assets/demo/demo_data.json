@@ -69,7 +69,7 @@
         "triggerExamples": "在开车,不方便,在开会,稍后再说",
         "actionType": "CALLBACK_HANGUP",
         "targetStageSortOrder": -1,
-        "responsePrompt": "立即轻声道歉并停止回访，用一句话确认方便回拨的时间段，播报完毕写入回拨提醒并挂断。",
+        "responsePrompt": "立即轻声致歉并说明改天再联系、请对方先忙（用一句自然陈述句收尾，绝对不要反问几点或上午下午方便些），说完即刻挂断。",
         "enabled": true
       },
       {

@@ -199,6 +199,12 @@ public final class DatabaseSeeder {
                 intent.triggerExamples = "别打了,烦死了,没兴趣别再联系,已经换别家了,不用你们了";
                 intent.responsePrompt = "不争辩不纠缠，一句干脆礼貌道别挂断并将客户标记为 D 类。";
                 agentDao.updateIntent(intent);
+            } else if ("开车/开会".equals(intent.intentName)
+                    && intent.responsePrompt != null
+                    && (intent.responsePrompt.contains("确认方便回拨的时间段")
+                    || intent.responsePrompt.contains("问清方便回拨的时间段"))) {
+                intent.responsePrompt = "立即轻声致歉并说明改天再联系、请对方先忙（用一句自然陈述句收尾，绝对不要反问几点或上午下午方便些），说完即刻挂断。";
+                agentDao.updateIntent(intent);
             }
         }
     }
@@ -302,7 +308,7 @@ public final class DatabaseSeeder {
         busy.triggerExamples = "在开车,不方便,在开会,稍后再说";
         busy.actionType = AgentGlobalIntentEntity.ACTION_CALLBACK_HANGUP;
         busy.targetStageId = 0;
-        busy.responsePrompt = "立刻简短道歉并停止推销，顺口问清方便回拨的时间段，说完写入提醒并挂断。";
+        busy.responsePrompt = "立即轻声致歉并说明改天再联系、请对方先忙（用一句自然陈述句收尾，绝对不要反问几点或上午下午方便些），说完即刻挂断。";
         busy.enabled = true;
         intents.add(busy);
 

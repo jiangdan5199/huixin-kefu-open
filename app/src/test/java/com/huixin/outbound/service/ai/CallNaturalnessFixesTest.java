@@ -11,6 +11,7 @@ import org.junit.Test;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 
 import okhttp3.OkHttpClient;
@@ -180,5 +181,68 @@ public class CallNaturalnessFixesTest {
                 NaturalSpeechController.planForAuditionPreset(NaturalSpeechController.AuditionPreset.WARM_STEADY, zhouQing);
         Assert.assertEquals(0.96f, warmCompare.rate, 0.001f);
         Assert.assertEquals(0.97f, warmCompare.pitch, 0.001f);
+    }
+
+    @Test
+    public void gatedDraftCancelledBeforeOpenDoesNotPolluteTranscriptOrDispatchedSnapshot() {
+        BailianConfig config = BailianConfig.createForTest("", "cn-beijing", "asr", "llm", "tts");
+        BailianTtsClient tts = new BailianTtsClient(config, new OkHttpClient(), null);
+        BargeInSpeechTracker tracker = new BargeInSpeechTracker();
+        List<String> transcript = new ArrayList<>();
+        SpeechOutputGate gate = new SpeechOutputGate(tts, tracker, new SpeechOutputGate.Sink() {
+            @Override
+            public void onSpeakableSentence(String sentence) {
+                transcript.add(sentence);
+            }
+
+            @Override
+            public void onUngroundedTriggered() {}
+
+            @Override
+            public void notifySpeechStart() {}
+        });
+
+        try {
+            gate.setSpeechGate(false);
+            gate.startReplyRound();
+            gate.consumeDelta("您这阵子用得还顺手吧？");
+            Assert.assertTrue("未放行前严禁外发转写污染 UI", transcript.isEmpty());
+            Assert.assertEquals("", gate.getDispatchedTextSnapshot());
+
+            gate.cancelAndClear();
+            gate.setSpeechGate(true);
+            Assert.assertTrue("取消后放行也不得泄露出旧草稿", transcript.isEmpty());
+
+            // 正向放行时：先缓冲，确认放行后再外发一次转写
+            gate.setSpeechGate(false);
+            gate.startReplyRound();
+            gate.consumeDelta("不好意思改天再联系您。");
+            Assert.assertTrue(transcript.isEmpty());
+            gate.setSpeechGate(true);
+            Assert.assertEquals(Collections.singletonList("不好意思改天再联系您。"), transcript);
+            Assert.assertEquals("不好意思改天再联系您。", gate.getDispatchedTextSnapshot());
+        } finally {
+            tts.close();
+        }
+    }
+
+    @Test
+    public void unambiguousBusyCallbackAndOneShotPostOpeningAckPreventDoubleReply() {
+        AgentGlobalIntentEntity busyIntent = new AgentGlobalIntentEntity();
+        busyIntent.intentName = "开车/开会";
+        busyIntent.actionType = AgentGlobalIntentEntity.ACTION_CALLBACK_HANGUP;
+        busyIntent.triggerExamples = "在开车,不方便,在开会,稍后再说";
+
+        Assert.assertTrue(AdaptiveConversationBrain.isUnambiguousHardRefusal("不方便。", busyIntent));
+        Assert.assertTrue(AdaptiveConversationBrain.isUnambiguousHardRefusal("我现在在开车呢", busyIntent));
+        Assert.assertFalse(AdaptiveConversationBrain.isUnambiguousHardRefusal("用起来不太方便", busyIntent));
+        Assert.assertFalse(AdaptiveConversationBrain.isUnambiguousHardRefusal("刚才不方便但现在方便你讲", busyIntent));
+
+        CustomerCallProfile profile = new CustomerCallProfile();
+        profile.onOpeningSpoken();
+        Assert.assertTrue(profile.isPostOpeningGreetingOnly("嗯。"));
+        profile.onCustomerSentence("嗯。", "客户称呼,是否方便通话", new LinkedHashMap<>());
+        Assert.assertFalse("首轮接通应声仅消费一次，禁止第二轮继续当作刚接通",
+                profile.isPostOpeningGreetingOnly("嗯。"));
     }
 }

@@ -15,6 +15,16 @@ final class SpeechOutputGate {
 
     private static final int MAX_TAIL_CHARS = 55;
 
+    private static final class PendingGatedLine {
+        final String displayText;
+        final String ttsText;
+
+        PendingGatedLine(String displayText, String ttsText) {
+            this.displayText = displayText;
+            this.ttsText = ttsText;
+        }
+    }
+
     interface Sink {
         void onSpeakableSentence(String sentence);
         void onUngroundedTriggered();
@@ -24,7 +34,7 @@ final class SpeechOutputGate {
     private final Object lock = new Object();
     private final StringBuilder sentenceBuffer = new StringBuilder();
     private final StringBuilder dispatchedText = new StringBuilder();
-    private final List<String> gatedSentences = new ArrayList<>();
+    private final List<PendingGatedLine> gatedSentences = new ArrayList<>();
     private final BailianTtsClient ttsClient;
     private final BargeInSpeechTracker speechTracker;
     private final Sink sink;
@@ -157,8 +167,8 @@ final class SpeechOutputGate {
     String collectPendingTextSnapshot() {
         synchronized (lock) {
             StringBuilder sb = new StringBuilder();
-            for (String s : gatedSentences) {
-                sb.append(s);
+            for (PendingGatedLine s : gatedSentences) {
+                sb.append(s.displayText);
             }
             sb.append(sentenceBuffer);
             return sb.toString();
@@ -243,10 +253,18 @@ final class SpeechOutputGate {
         if (sentence == null || sentence.trim().isEmpty()) {
             return;
         }
-        appendToTts(sentence);
+        String trimmed = sentence.trim();
+        synchronized (lock) {
+            if (!speechGateOpen) {
+                gatedSentences.add(new PendingGatedLine(trimmed, trimmed));
+                return;
+            }
+            appendToTtsLocked(trimmed);
+        }
     }
 
     void setSpeechGate(boolean open) {
+        List<PendingGatedLine> pendingToEmit = null;
         synchronized (lock) {
             if (open == speechGateOpen) {
                 return;
@@ -255,12 +273,26 @@ final class SpeechOutputGate {
             if (!open) {
                 return;
             }
-            List<String> pending = new ArrayList<>(gatedSentences);
-            gatedSentences.clear();
-            for (String sentence : pending) {
-                appendToTtsLocked(sentence);
+            if (!gatedSentences.isEmpty()) {
+                pendingToEmit = new ArrayList<>(gatedSentences);
+                gatedSentences.clear();
             }
-            if (!replyInFlight) {
+        }
+        if (pendingToEmit != null) {
+            for (PendingGatedLine item : pendingToEmit) {
+                sink.onSpeakableSentence(item.displayText);
+                synchronized (lock) {
+                    if (!speechGateOpen) {
+                        gatedSentences.add(item);
+                        continue;
+                    }
+                    dispatchedText.append(item.displayText);
+                    appendToTtsLocked(item.ttsText);
+                }
+            }
+        }
+        synchronized (lock) {
+            if (speechGateOpen && !replyInFlight) {
                 closeTtsRoundLocked();
             }
         }
@@ -278,20 +310,22 @@ final class SpeechOutputGate {
             sink.onUngroundedTriggered();
             return;
         }
-        sink.onSpeakableSentence(sanitized);
-        synchronized (lock) {
-            dispatchedText.append(sanitized);
-        }
-        appendToTts(TtsTextSanitizer.normalizeForSpeech(sanitized));
-    }
-
-    private void appendToTts(String sentence) {
+        String ttsText = TtsTextSanitizer.normalizeForSpeech(sanitized);
+        boolean emitNow;
         synchronized (lock) {
             if (!speechGateOpen) {
-                gatedSentences.add(sentence);
+                // 意图闸门未放行前严禁外发转写或写入已播快照，防止被取消的主线草稿污染通话记录
+                gatedSentences.add(new PendingGatedLine(sanitized, ttsText));
                 return;
             }
-            appendToTtsLocked(sentence);
+            dispatchedText.append(sanitized);
+            emitNow = true;
+        }
+        if (emitNow) {
+            sink.onSpeakableSentence(sanitized);
+            synchronized (lock) {
+                appendToTtsLocked(ttsText);
+            }
         }
     }
 
