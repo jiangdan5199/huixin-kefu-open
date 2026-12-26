@@ -70,6 +70,11 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
     private long uplinkDropped;
     private long pendingAiMs;
     private long roundPlayedAiMs;
+    private volatile long activeRoundGen;
+    private long roundSubmittedAiMs;
+    private volatile boolean softBargeInPaused;
+    private boolean softPauseFadePending;
+    private long softPauseUntilNs;
     private volatile long lastAiSpeechAtMs;
     private volatile short lastUplinkSample;
     private volatile boolean roundAudible;
@@ -148,6 +153,10 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
                 nextUplinkDeadlineNs = 0L;
                 pendingAiMs = 0L;
                 roundPlayedAiMs = 0L;
+                roundSubmittedAiMs = 0L;
+                activeRoundGen = 0L;
+                softBargeInPaused = false;
+                softPauseFadePending = false;
                 lastAiSpeechAtMs = 0L;
                 lastUplinkSample = 0;
                 roundAudible = false;
@@ -192,6 +201,10 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
             uplinkTail = new byte[0];
             nextUplinkDeadlineNs = 0L;
             pendingAiMs = 0L;
+            roundSubmittedAiMs = 0L;
+            softBargeInPaused = false;
+            softPauseFadePending = false;
+            activeRoundGen++;
             uplinkFlushGeneration++;
             uplinkLock.notifyAll();
         }
@@ -229,12 +242,20 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
 
     /** 上行：AI 语音（8kHz 零重采样；16kHz 先降到 SCO 采样率）。 */
     public void onAiAudio(byte[] pcm16Mono, int sampleRate) {
+        onAiAudio(pcm16Mono, sampleRate, 0L);
+    }
+
+    /** 带轮次屏障的上行音频入队：若传入的 roundGen 与当前轮次不一致，直接丢弃迟到旧帧。 */
+    public void onAiAudio(byte[] pcm16Mono, int sampleRate, long roundGen) {
         if (pcm16Mono == null || pcm16Mono.length == 0 || !callActive) {
             return;
         }
         int rate = sampleRate > 0 ? sampleRate : scoSampleRate;
         long chunkMs = pcmDurationMs(pcm16Mono.length, rate);
         synchronized (uplinkLock) {
+            if (roundGen > 0L && activeRoundGen > 0L && roundGen != activeRoundGen) {
+                return;
+            }
             while (uplinkQueue.size() >= UPLINK_QUEUE_CAPACITY) {
                 UplinkChunk dropped = uplinkQueue.pollFirst();
                 uplinkDropped += 1;
@@ -242,11 +263,12 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
                     pendingAiMs = Math.max(0L, pendingAiMs - pcmDurationMs(dropped.pcm.length, dropped.sampleRate));
                 }
                 if (uplinkDropped % 100 == 1) {
-                    Logger.w(TAG, "uplink queue full, drop oldest total=" + uplinkDropped);
+                    Logger.w(TAG, "uplink queue full, drop oldest total=" + downlinkDropped + "/" + uplinkDropped);
                 }
             }
             uplinkQueue.addLast(new UplinkChunk(pcm16Mono, rate, ChunkKind.AI_SPEECH));
             pendingAiMs += chunkMs;
+            roundSubmittedAiMs += chunkMs;
             uplinkLock.notifyAll();
         }
     }
@@ -288,50 +310,104 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
         AppExecutors.audio().execute(() -> takeoverAudio.applyTakeoverAudio(takeover));
     }
 
-    /** 打断：立即暂停并清空本地播放；仅当本轮确曾播出过 AI 语音且非零采样时追加 20ms 淡出帧。 */
     @Override
-    public void flushAiPlayback() {
+    public void setSoftBargeInPause(boolean paused) {
+        synchronized (uplinkLock) {
+            if (paused) {
+                if (!softBargeInPaused) {
+                    softBargeInPaused = true;
+                    softPauseFadePending = (pendingAiMs > 0L || roundPlayedAiMs > 0L) && lastUplinkSample != 0;
+                    softPauseUntilNs = System.nanoTime() + 1_500_000_000L;
+                    uplinkLock.notifyAll();
+                }
+            } else if (softBargeInPaused) {
+                softBargeInPaused = false;
+                softPauseFadePending = false;
+                nextUplinkDeadlineNs = 0L;
+                uplinkLock.notifyAll();
+            }
+        }
+    }
+
+    boolean isSoftBargeInPausedForTest() {
+        return softBargeInPaused;
+    }
+
+    /** 打断：立即冻结双进度并清空本地播放；仅当本轮确曾播出过 AI 语音且非零采样时追加 20ms 淡出帧。 */
+    @Override
+    public BailianDuplexVoiceEngine.PlaybackSnapshot freezeAndFlushAiPlayback() {
         short tail = lastUplinkSample;
         boolean emittedFade = false;
+        BailianDuplexVoiceEngine.PlaybackSnapshot frozen;
         synchronized (uplinkLock) {
+            frozen = new BailianDuplexVoiceEngine.PlaybackSnapshot(roundPlayedAiMs, roundSubmittedAiMs, activeRoundGen);
             boolean hadAiAudio = pendingAiMs > 0L || roundPlayedAiMs > 0L;
             uplinkQueue.clear();
             uplinkTail = new byte[0];
             pendingAiMs = 0L;
             roundPlayedAiMs = 0L;
+            roundSubmittedAiMs = 0L;
             roundAudible = false;
+            softBargeInPaused = false;
+            softPauseFadePending = false;
             lastAiSpeechAtMs = 0L;
             if (hadAiAudio && tail != 0 && frameBytes > 0) {
-                byte[] fade = new byte[frameBytes];
-                int samples = frameBytes / 2;
-                int denom = Math.max(1, samples - 1);
-                for (int i = 0; i < samples; i++) {
-                    double gain = 1.0d - (double) i / denom;
-                    short value = (short) Math.round(tail * gain);
-                    fade[i * 2] = (byte) (value & 0xFF);
-                    fade[i * 2 + 1] = (byte) ((value >> 8) & 0xFF);
+                byte[] fade = buildFadeFrame(tail, frameBytes);
+                if (fade != null) {
+                    uplinkQueue.addLast(new UplinkChunk(fade, scoSampleRate, ChunkKind.FADE));
+                    emittedFade = true;
                 }
-                uplinkQueue.addLast(new UplinkChunk(fade, scoSampleRate, ChunkKind.FADE));
-                emittedFade = true;
             }
             nextUplinkDeadlineNs = 0L;
+            activeRoundGen = frozen.roundGen + 1L;
             uplinkFlushGeneration++;
             uplinkLock.notifyAll();
         }
         lastUplinkSample = 0;
         takeoverAudio.flushPlayback();
         if (emittedFade) {
-            Logger.i(TAG, "flush ai playback (with 20ms fade)");
+            Logger.i(TAG, "flush ai playback (with 20ms fade, playedMs=" + frozen.playedMs + ")");
         }
+        return frozen;
+    }
+
+    @Override
+    public void flushAiPlayback() {
+        freezeAndFlushAiPlayback();
     }
 
     @Override
     public void beginReplyRound() {
+        beginReplyRound(activeRoundGen + 1L);
+    }
+
+    @Override
+    public void beginReplyRound(long roundGen) {
         synchronized (uplinkLock) {
+            activeRoundGen = roundGen;
             roundAudible = false;
             roundPlayedAiMs = 0L;
+            roundSubmittedAiMs = 0L;
+            softBargeInPaused = false;
+            softPauseFadePending = false;
             lastAiSpeechAtMs = 0L;
         }
+    }
+
+    private static byte[] buildFadeFrame(short tailSample, int frameByteLen) {
+        if (tailSample == 0 || frameByteLen <= 1) {
+            return null;
+        }
+        byte[] fade = new byte[frameByteLen];
+        int samples = frameByteLen / 2;
+        int denom = Math.max(1, samples - 1);
+        for (int i = 0; i < samples; i++) {
+            double gain = 1.0d - (double) i / denom;
+            short value = (short) Math.round(tailSample * gain);
+            fade[i * 2] = (byte) (value & 0xFF);
+            fade[i * 2 + 1] = (byte) ((value >> 8) & 0xFF);
+        }
+        return fade;
     }
 
     @Override
@@ -358,6 +434,13 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
             }
             long last = lastAiSpeechAtMs;
             return last > 0L && (TurnMetrics.elapsedNowMs() - last) < 220L;
+        }
+    }
+
+    @Override
+    public long getSubmittedAiMs() {
+        synchronized (uplinkLock) {
+            return roundSubmittedAiMs;
         }
     }
 
@@ -420,23 +503,51 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
             UplinkChunk uplinkChunk;
             long flushGenSnapshot;
             boolean emitAmbient;
+            boolean emitSoftFade = false;
             synchronized (uplinkLock) {
-                while (workerRunning && uplinkQueue.isEmpty() && !shouldEmitAmbientLocked()) {
+                if (softBargeInPaused && System.nanoTime() > softPauseUntilNs) {
+                    softBargeInPaused = false;
+                    softPauseFadePending = false;
+                }
+                while (workerRunning
+                        && (uplinkQueue.isEmpty()
+                        || (softBargeInPaused && uplinkQueue.peekFirst().kind == ChunkKind.AI_SPEECH))
+                        && !shouldEmitAmbientLocked()
+                        && !(softBargeInPaused && softPauseFadePending)) {
                     try {
                         uplinkLock.wait(200L);
                     } catch (InterruptedException error) {
                         Thread.currentThread().interrupt();
                         return;
                     }
+                    if (softBargeInPaused && System.nanoTime() > softPauseUntilNs) {
+                        softBargeInPaused = false;
+                        softPauseFadePending = false;
+                    }
                 }
                 if (!workerRunning) {
                     break;
                 }
-                uplinkChunk = uplinkQueue.pollFirst();
+                if (softBargeInPaused && softPauseFadePending) {
+                    emitSoftFade = true;
+                    softPauseFadePending = false;
+                }
+                UplinkChunk head = uplinkQueue.peekFirst();
+                if (!softBargeInPaused || (head != null && head.kind != ChunkKind.AI_SPEECH)) {
+                    uplinkChunk = uplinkQueue.pollFirst();
+                } else {
+                    uplinkChunk = null;
+                }
                 flushGenSnapshot = uplinkFlushGeneration;
-                emitAmbient = uplinkChunk == null && shouldEmitAmbientLocked();
+                emitAmbient = uplinkChunk == null && !emitSoftFade && shouldEmitAmbientLocked();
             }
-            if (uplinkChunk != null) {
+            if (emitSoftFade) {
+                byte[] fade = buildFadeFrame(lastUplinkSample, frameBytes);
+                lastUplinkSample = 0;
+                if (fade != null && waitForNextUplinkSlot(flushGenSnapshot)) {
+                    sendUplinkFrame(fade, ChunkKind.FADE, false);
+                }
+            } else if (uplinkChunk != null) {
                 handleUplinkChunk(uplinkChunk, flushGenSnapshot);
             } else if (emitAmbient && waitForNextUplinkSlot(flushGenSnapshot)) {
                 byte[] ambient = ambientMixer.nextFrame(frameBytes);

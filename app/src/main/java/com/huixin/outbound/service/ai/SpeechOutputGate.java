@@ -36,6 +36,7 @@ final class SpeechOutputGate {
     private volatile boolean ungroundedFactGuard;
     private volatile boolean ungroundedTripped;
     private volatile String guardedFallbackReply = "";
+    private long activeRoundGen = 1L;
 
     SpeechOutputGate(BailianTtsClient ttsClient, BargeInSpeechTracker speechTracker, Sink sink) {
         this.ttsClient = ttsClient;
@@ -48,8 +49,21 @@ final class SpeechOutputGate {
     }
 
     void startReplyRound() {
+        long gen;
         synchronized (lock) {
-            speechTracker.resetRound();
+            gen = ++activeRoundGen;
+        }
+        startReplyRound(gen);
+    }
+
+    void startReplyRound(long roundGen) {
+        synchronized (lock) {
+            this.activeRoundGen = roundGen;
+            if (roundGen > 0L) {
+                speechTracker.beginRound(roundGen);
+            } else {
+                speechTracker.resetRound();
+            }
             guardedFallbackReply = "";
             ungroundedTripped = false;
             replyInFlight = true;
@@ -58,7 +72,7 @@ final class SpeechOutputGate {
         }
         BailianDuplexVoiceEngine.AudioFlushControl control = audioFlushControl;
         if (control != null) {
-            control.beginReplyRound();
+            control.beginReplyRound(roundGen);
         }
     }
 
@@ -188,10 +202,24 @@ final class SpeechOutputGate {
     }
 
     void speakFixed(String text) {
+        long gen;
         synchronized (lock) {
-            sentenceBuffer.setLength(0);
+            gen = ++activeRoundGen;
         }
-        speechTracker.resetRound();
+        speakFixed(text, gen);
+    }
+
+    void speakFixed(String text, long roundGen) {
+        synchronized (lock) {
+            this.activeRoundGen = roundGen;
+            sentenceBuffer.setLength(0);
+            dispatchedText.setLength(0);
+            if (roundGen > 0L) {
+                speechTracker.beginRound(roundGen);
+            } else {
+                speechTracker.resetRound();
+            }
+        }
         consumeDelta(text);
         flushTail();
         synchronized (lock) {
@@ -274,7 +302,7 @@ final class SpeechOutputGate {
             if (control != null) {
                 control.resetAiRoundPlayback();
             }
-            ttsClient.beginRound();
+            ttsClient.beginRound(activeRoundGen);
             ttsRoundOpen = true;
         }
         for (String chunk : chunks) {

@@ -47,4 +47,43 @@ public class ScoAudioRouterTest {
         Assert.assertFalse(router.isAiPlaybackActive());
         Assert.assertFalse(router.isAiAudibleNow());
     }
+
+    @Test
+    public void freezesDualProgressAndDropsStaleRoundGenFramesOnBargeIn() {
+        ScoAudioRouter router = new ScoAudioRouter();
+        router.setUplinkWriter(pcm -> {});
+        router.startCallAudio(8000);
+        try {
+            byte[] frame320 = new byte[320];
+            ByteBuffer.wrap(frame320).order(ByteOrder.LITTLE_ENDIAN).putShort(159, (short) 800);
+
+            router.beginReplyRound(10L);
+            // 旧轮次 roundGen=9 迟到音频必须被彻底拦截
+            router.onAiAudio(frame320, 8000, 9L);
+            Assert.assertEquals(0L, router.getSubmittedAiMs());
+            Assert.assertEquals(0L, router.pendingUplinkMs());
+
+            // 当前轮次 roundGen=10 正常入队并累计 submittedMs
+            router.onAiAudio(frame320, 8000, 10L);
+            router.onAiAudio(frame320, 8000, 10L);
+            Assert.assertEquals(40L, router.getSubmittedAiMs());
+
+            // Stage 1 暂歇暂停
+            router.setSoftBargeInPause(true);
+            Assert.assertTrue(router.isSoftBargeInPausedForTest());
+            router.setSoftBargeInPause(false);
+            Assert.assertFalse(router.isSoftBargeInPausedForTest());
+
+            // 打断瞬间冻结双进度并清零队列
+            com.huixin.outbound.service.ai.BailianDuplexVoiceEngine.PlaybackSnapshot frozen =
+                    router.freezeAndFlushAiPlayback();
+            Assert.assertEquals(10L, frozen.roundGen);
+            Assert.assertEquals(40L, frozen.submittedMs);
+            Assert.assertEquals(0L, router.getPlayedAiMs());
+            Assert.assertEquals(0L, router.getSubmittedAiMs());
+            Assert.assertEquals(0L, router.pendingUplinkMs());
+        } finally {
+            router.stopCallAudio();
+        }
+    }
 }

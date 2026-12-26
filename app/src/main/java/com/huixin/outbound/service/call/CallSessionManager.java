@@ -668,9 +668,14 @@ public class CallSessionManager {
 
         @Override
         public void onAiAudio(byte[] pcm) {
+            onAiAudio(pcm, 0L);
+        }
+
+        @Override
+        public void onAiAudio(byte[] pcm, long roundGen) {
             if (!callActive) return;
             int ttsRate = bailianConfig == null ? 8000 : bailianConfig.getTtsSampleRate();
-            audioRouter.onAiAudio(pcm, ttsRate);
+            audioRouter.onAiAudio(pcm, ttsRate, roundGen);
         }
 
         @Override

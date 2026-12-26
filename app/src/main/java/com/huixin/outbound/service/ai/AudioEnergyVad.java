@@ -11,10 +11,10 @@ package com.huixin.outbound.service.ai;
 public final class AudioEnergyVad {
 
     /** 打断灵敏度对应连续有效语音时长（毫秒）。 */
-    public static final int HIGH_SENSITIVITY_MS = 200;
-    public static final int MEDIUM_SENSITIVITY_MS = 450;
-    /** 低灵敏度：要求更长的连续语音，且必须由 ASR 文本确认后才打断。 */
-    public static final int LOW_SENSITIVITY_MS = 600;
+    public static final int HIGH_SENSITIVITY_MS = 180;
+    public static final int MEDIUM_SENSITIVITY_MS = 280;
+    /** 低灵敏度：要求更长的连续语音，原则上等待 ASR 文本确认（超长持续语音除外）。 */
+    public static final int LOW_SENSITIVITY_MS = 400;
 
     /** 固定门槛下限（16-bit PCM RMS）。 */
     private static final double DEFAULT_THRESHOLD = 480.0d;
@@ -33,7 +33,9 @@ public final class AudioEnergyVad {
     private double windowMinRms = Double.MAX_VALUE;
     private long windowStartMs;
     private int consecutiveVoicedMs;
+    private int peakBurstVoicedMs;
     private long lastFrameAtMs;
+    private long lastVoicedAtMs;
 
     public AudioEnergyVad(int sampleRate) {
         this(sampleRate, DEFAULT_THRESHOLD);
@@ -89,13 +91,23 @@ public final class AudioEnergyVad {
         }
         double rms = rmsOf(pcm16);
         int frameMs = (int) Math.round((pcm16.length / 2) * 1000.0d / sampleRate);
+        long now = System.currentTimeMillis();
         if (rms >= effectiveThreshold()) {
             consecutiveVoicedMs += frameMs;
+            peakBurstVoicedMs = Math.max(peakBurstVoicedMs, consecutiveVoicedMs);
+            lastVoicedAtMs = now;
         } else {
             consecutiveVoicedMs = 0;
         }
-        lastFrameAtMs = System.currentTimeMillis();
+        lastFrameAtMs = now;
         return consecutiveVoicedMs >= requiredMs;
+    }
+
+    /** ASR 未及吐字超时时，判断近几百毫秒内是否仍存在连续人声（用于低档位兜底防无法打断）。 */
+    public boolean isActivelyVoicedRecently(long maxSilenceGapMs) {
+        return lastVoicedAtMs > 0L
+                && (System.currentTimeMillis() - lastVoicedAtMs) <= Math.max(0L, maxSilenceGapMs)
+                && (consecutiveVoicedMs >= HIGH_SENSITIVITY_MS || peakBurstVoicedMs >= LOW_SENSITIVITY_MS);
     }
 
     /** 当前有效门槛（固定下限 + 底噪增益）。 */
@@ -109,6 +121,7 @@ public final class AudioEnergyVad {
 
     public void reset() {
         consecutiveVoicedMs = 0;
+        peakBurstVoicedMs = 0;
     }
 
     public int getConsecutiveVoicedMs() {

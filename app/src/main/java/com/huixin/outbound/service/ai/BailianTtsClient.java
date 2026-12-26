@@ -1,10 +1,13 @@
 package com.huixin.outbound.service.ai;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.huixin.outbound.util.Logger;
 
-import org.json.JSONObject;
-
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
@@ -29,6 +32,23 @@ public class BailianTtsClient {
     /** 队列内的「结束本轮」标记。 */
     private static final String END_ROUND_MARKER = "__END_ROUND__";
 
+    /** 百炼词/字级时间戳单元（来自 sentence-begin/sentence-end 的 words 字段）。 */
+    public static final class WordTimestamp {
+        public final String text;
+        public final int beginIndex;
+        public final int endIndex;
+        public final long beginTimeMs;
+        public final long endTimeMs;
+
+        public WordTimestamp(String text, int beginIndex, int endIndex, long beginTimeMs, long endTimeMs) {
+            this.text = text == null ? "" : text;
+            this.beginIndex = Math.max(0, beginIndex);
+            this.endIndex = Math.max(this.beginIndex, endIndex);
+            this.beginTimeMs = Math.max(0L, beginTimeMs);
+            this.endTimeMs = Math.max(this.beginTimeMs, endTimeMs);
+        }
+    }
+
     /** 合成回调。 */
     public interface Listener {
         void onRoundStarted(String taskId);
@@ -36,9 +56,22 @@ public class BailianTtsClient {
         /** 一段 8kHz/16kHz 16-bit 单声道 PCM。 */
         void onAudio(byte[] pcm);
 
+        /** 带轮次编号的音频回调，供语音引擎过滤旧轮次迟到音频帧。 */
+        default void onAudio(byte[] pcm, long roundGen) {
+            onAudio(pcm);
+        }
+
         void onSentenceBegin(String text);
 
+        default void onSentenceBegin(String text, long streamOffsetMs, long roundGen) {
+            onSentenceBegin(text);
+        }
+
         void onSentenceEnd(String text);
+
+        default void onSentenceEnd(String text, long streamOffsetMs, List<WordTimestamp> words, long roundGen) {
+            onSentenceEnd(text);
+        }
 
         void onRoundFinished();
 
@@ -61,6 +94,9 @@ public class BailianTtsClient {
     private volatile boolean taskStarted;
     private volatile boolean closed;
     private volatile String taskId;
+    private volatile long roundGen;
+    private volatile long roundAudioBytes;
+    private long nextLocalRoundGen = 1L;
     private volatile String voiceOverride;
     private volatile String instructionOverride;
     private volatile float roundRate = 1.0f;
@@ -181,11 +217,25 @@ public class BailianTtsClient {
 
     /** 开启新一轮合成（每轮使用全新 task_id；若主连接失效则优先无感晋升热备连接）。 */
     public void beginRound() {
+        long gen;
+        synchronized (lock) {
+            gen = ++nextLocalRoundGen;
+        }
+        beginRound(gen);
+    }
+
+    /** 开启指定轮次编号的新一轮合成，用于与引擎/音频通道保持严格轮次隔离。 */
+    public void beginRound(long expectedRoundGen) {
         WebSocket socketToSend = null;
         boolean needConnect = false;
         synchronized (lock) {
             roundActive = true;
             taskStarted = false;
+            roundGen = expectedRoundGen;
+            roundAudioBytes = 0L;
+            if (expectedRoundGen >= nextLocalRoundGen) {
+                nextLocalRoundGen = expectedRoundGen + 1L;
+            }
             taskId = UUID.randomUUID().toString().replace("-", "");
             pendingChunks = new ArrayList<>();
             if (webSocket != null && connected) {
@@ -302,6 +352,7 @@ public class BailianTtsClient {
             hadActiveRound = roundActive;
             roundActive = false;
             taskStarted = false;
+            roundGen = 0L;
             pendingChunks = new ArrayList<>();
             if (hadActiveRound) {
                 socket = webSocket;
@@ -372,42 +423,45 @@ public class BailianTtsClient {
 
     private String buildRunTask() {
         try {
-            JSONObject header = new JSONObject();
-            header.put("action", "run-task");
-            header.put("task_id", taskId);
-            header.put("streaming", "duplex");
+            JsonObject header = new JsonObject();
+            header.addProperty("action", "run-task");
+            header.addProperty("task_id", taskId);
+            header.addProperty("streaming", "duplex");
 
-            JSONObject parameters = new JSONObject();
-            parameters.put("text_type", "PlainText");
+            JsonObject parameters = new JsonObject();
+            parameters.addProperty("text_type", "PlainText");
             String activeVoice = voiceOverride != null && !voiceOverride.isEmpty()
                     ? voiceOverride : config.getTtsVoice();
-            parameters.put("voice", activeVoice);
-            parameters.put("format", "pcm");
-            parameters.put("sample_rate", config.getTtsSampleRate());
-            parameters.put("volume", 55);
-            parameters.put("rate", roundRate);
-            parameters.put("pitch", roundPitch);
-            parameters.put("seed", roundSeed);
-            parameters.put("language_hints", new org.json.JSONArray().put("zh"));
-            parameters.put("enable_markdown_filter", true);
+            parameters.addProperty("voice", activeVoice);
+            parameters.addProperty("format", "pcm");
+            parameters.addProperty("sample_rate", config.getTtsSampleRate());
+            parameters.addProperty("volume", 55);
+            parameters.addProperty("rate", roundRate);
+            parameters.addProperty("pitch", roundPitch);
+            parameters.addProperty("seed", roundSeed);
+            JsonArray langHints = new JsonArray();
+            langHints.add("zh");
+            parameters.add("language_hints", langHints);
+            parameters.addProperty("enable_markdown_filter", true);
+            parameters.addProperty("word_timestamp_enabled", true);
             String baseInstr = instructionOverride != null && !instructionOverride.isEmpty()
                     ? instructionOverride : config.getTtsInstruction();
             String combinedInstr = combineInstructions(baseInstr, roundInstruction);
             if (!combinedInstr.isEmpty()) {
-                parameters.put("instruction", combinedInstr);
+                parameters.addProperty("instruction", combinedInstr);
             }
 
-            JSONObject payload = new JSONObject();
-            payload.put("task_group", "audio");
-            payload.put("task", "tts");
-            payload.put("function", "SpeechSynthesizer");
-            payload.put("model", config.getTtsModel());
-            payload.put("parameters", parameters);
-            payload.put("input", new JSONObject());
+            JsonObject payload = new JsonObject();
+            payload.addProperty("task_group", "audio");
+            payload.addProperty("task", "tts");
+            payload.addProperty("function", "SpeechSynthesizer");
+            payload.addProperty("model", config.getTtsModel());
+            payload.add("parameters", parameters);
+            payload.add("input", new JsonObject());
 
-            JSONObject root = new JSONObject();
-            root.put("header", header);
-            root.put("payload", payload);
+            JsonObject root = new JsonObject();
+            root.add("header", header);
+            root.add("payload", payload);
             return root.toString();
         } catch (Exception error) {
             Logger.e(TAG, "build tts run-task failed", error);
@@ -417,17 +471,17 @@ public class BailianTtsClient {
 
     private String buildContinueTask(String text) {
         try {
-            JSONObject header = new JSONObject();
-            header.put("action", "continue-task");
-            header.put("task_id", taskId);
-            header.put("streaming", "duplex");
-            JSONObject input = new JSONObject();
-            input.put("text", text);
-            JSONObject payload = new JSONObject();
-            payload.put("input", input);
-            JSONObject root = new JSONObject();
-            root.put("header", header);
-            root.put("payload", payload);
+            JsonObject header = new JsonObject();
+            header.addProperty("action", "continue-task");
+            header.addProperty("task_id", taskId);
+            header.addProperty("streaming", "duplex");
+            JsonObject input = new JsonObject();
+            input.addProperty("text", text);
+            JsonObject payload = new JsonObject();
+            payload.add("input", input);
+            JsonObject root = new JsonObject();
+            root.add("header", header);
+            root.add("payload", payload);
             return root.toString();
         } catch (Exception error) {
             Logger.e(TAG, "build continue-task failed", error);
@@ -437,15 +491,15 @@ public class BailianTtsClient {
 
     private String buildFinishTask() {
         try {
-            JSONObject header = new JSONObject();
-            header.put("action", "finish-task");
-            header.put("task_id", taskId);
-            header.put("streaming", "duplex");
-            JSONObject payload = new JSONObject();
-            payload.put("input", new JSONObject());
-            JSONObject root = new JSONObject();
-            root.put("header", header);
-            root.put("payload", payload);
+            JsonObject header = new JsonObject();
+            header.addProperty("action", "finish-task");
+            header.addProperty("task_id", taskId);
+            header.addProperty("streaming", "duplex");
+            JsonObject payload = new JsonObject();
+            payload.add("input", new JsonObject());
+            JsonObject root = new JsonObject();
+            root.add("header", header);
+            root.add("payload", payload);
             return root.toString();
         } catch (Exception error) {
             Logger.e(TAG, "build tts finish-task failed", error);
@@ -569,12 +623,25 @@ public class BailianTtsClient {
 
         @Override
         public void onMessage(WebSocket socket, ByteString bytes) {
-            if (!isActiveSocket(socket) || !roundActive || bytes == null) {
-                return;
+            final long activeGen;
+            synchronized (lock) {
+                if (!isActiveSocket(socket) || !roundActive || bytes == null) {
+                    return;
+                }
+                activeGen = roundGen;
             }
             byte[] pcm = bytes.toByteArray();
-            if (pcm.length > 0 && listener != null) {
-                listener.onAudio(pcm);
+            if (pcm.length <= 0) {
+                return;
+            }
+            synchronized (lock) {
+                if (activeGen != roundGen || !roundActive) {
+                    return;
+                }
+                roundAudioBytes += pcm.length;
+            }
+            if (listener != null) {
+                listener.onAudio(pcm, activeGen);
             }
         }
 
@@ -657,13 +724,13 @@ public class BailianTtsClient {
 
     private void handleTextEvent(String text) {
         try {
-            JSONObject root = new JSONObject(text);
-            JSONObject header = root.optJSONObject("header");
+            JsonObject root = parseObject(text);
+            JsonObject header = root == null ? null : optObject(root, "header");
             if (header == null) {
                 return;
             }
-            String event = header.optString("event");
-            String eventTaskId = header.optString("task_id", "");
+            String event = optString(header, "event", "");
+            String eventTaskId = optString(header, "task_id", "");
             String activeTaskId = taskId;
             if (!eventTaskId.isEmpty() && (activeTaskId == null || !eventTaskId.equals(activeTaskId))) {
                 Logger.i(TAG, "ignore stale tts event " + event + " task=" + eventTaskId);
@@ -698,7 +765,7 @@ public class BailianTtsClient {
                     }
                     break;
                 case "task-failed":
-                    String message = header.optString("error_message", "语音合成任务失败");
+                    String message = optString(header, "error_message", "语音合成任务失败");
                     Logger.e(TAG, "tts task-failed: " + message);
                     boolean wasActive = roundActive;
                     taskStarted = false;
@@ -723,18 +790,98 @@ public class BailianTtsClient {
         return base + " " + scene;
     }
 
-    private void notifySentence(JSONObject root, boolean begin) {
-        JSONObject payload = root.optJSONObject("payload");
+    private long currentAudioOffsetMs() {
+        int rate = (config == null || config.getTtsSampleRate() <= 0) ? 8000 : config.getTtsSampleRate();
+        long bytes;
+        synchronized (lock) {
+            bytes = roundAudioBytes;
+        }
+        return (bytes * 1000L) / (rate * 2L);
+    }
+
+    private void notifySentence(JsonObject root, boolean begin) {
+        JsonObject payload = optObject(root, "payload");
         if (payload == null || listener == null) {
             return;
         }
-        JSONObject output = payload.optJSONObject("output");
-        JSONObject sentence = output == null ? null : output.optJSONObject("sentence");
-        String text = sentence == null ? "" : sentence.optString("text", "");
-        if (begin) {
-            listener.onSentenceBegin(text);
-        } else {
-            listener.onSentenceEnd(text);
+        JsonObject output = optObject(payload, "output");
+        JsonObject sentence = output == null ? null : optObject(output, "sentence");
+        String text = sentence == null ? "" : optString(sentence, "text", "");
+        if (text.isEmpty() && output != null) {
+            text = optString(output, "original_text", "");
         }
+        long streamOffsetMs = currentAudioOffsetMs();
+        long currentGen = roundGen;
+        if (currentGen == 0L && roundActive) {
+            currentGen = nextLocalRoundGen;
+        }
+        if (begin) {
+            listener.onSentenceBegin(text, streamOffsetMs, currentGen);
+        } else {
+            List<WordTimestamp> words = parseWords(sentence);
+            if (!words.isEmpty()) {
+                Logger.i(TAG, "tts sentence-end audioMs=" + streamOffsetMs + " words=" + words.size());
+            } else {
+                Logger.i(TAG, "tts sentence-end audioMs=" + streamOffsetMs + " len=" + text.length());
+            }
+            listener.onSentenceEnd(text, streamOffsetMs, words, currentGen);
+        }
+    }
+
+    private static List<WordTimestamp> parseWords(JsonObject sentence) {
+        if (sentence == null) {
+            return Collections.emptyList();
+        }
+        JsonElement wordsEl = sentence.get("words");
+        if (wordsEl == null || !wordsEl.isJsonArray()) {
+            return Collections.emptyList();
+        }
+        JsonArray array = wordsEl.getAsJsonArray();
+        if (array.size() == 0) {
+            return Collections.emptyList();
+        }
+        List<WordTimestamp> words = new ArrayList<>(array.size());
+        for (int i = 0; i < array.size(); i++) {
+            JsonElement el = array.get(i);
+            if (el == null || !el.isJsonObject()) {
+                continue;
+            }
+            JsonObject item = el.getAsJsonObject();
+            words.add(new WordTimestamp(
+                    optString(item, "text", ""),
+                    optInt(item, "begin_index", 0),
+                    optInt(item, "end_index", 0),
+                    optLong(item, "begin_time", 0L),
+                    optLong(item, "end_time", 0L)));
+        }
+        return words;
+    }
+
+    private static JsonObject parseObject(String json) {
+        if (json == null || json.trim().isEmpty()) {
+            return null;
+        }
+        JsonElement el = JsonParser.parseString(json);
+        return el != null && el.isJsonObject() ? el.getAsJsonObject() : null;
+    }
+
+    private static JsonObject optObject(JsonObject obj, String key) {
+        JsonElement el = obj.get(key);
+        return el != null && el.isJsonObject() ? el.getAsJsonObject() : null;
+    }
+
+    private static String optString(JsonObject obj, String key, String fallback) {
+        JsonElement el = obj.get(key);
+        return el != null && el.isJsonPrimitive() ? el.getAsString() : fallback;
+    }
+
+    private static int optInt(JsonObject obj, String key, int fallback) {
+        JsonElement el = obj.get(key);
+        return el != null && el.isJsonPrimitive() ? el.getAsInt() : fallback;
+    }
+
+    private static long optLong(JsonObject obj, String key, long fallback) {
+        JsonElement el = obj.get(key);
+        return el != null && el.isJsonPrimitive() ? el.getAsLong() : fallback;
     }
 }

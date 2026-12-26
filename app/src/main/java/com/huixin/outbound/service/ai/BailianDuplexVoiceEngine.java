@@ -7,6 +7,8 @@ import com.huixin.outbound.util.Logger;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Pattern;
 
 import okhttp3.OkHttpClient;
 
@@ -22,14 +24,19 @@ public class BailianDuplexVoiceEngine {
     private static final long FILLER_DELAY_MS = 1650L;
     private static final String FILLER_ASSET = "prompts/filler_lines.txt";
     private static final String BACKCHANNEL_ASSET = "prompts/backchannel_words.txt";
-    /** 软打断决策窗口（毫秒）：VAD 触发后等 ASR 文本再决定是否真打断。 */
-    private static final long WINDOW_HIGH_MS = 350L;
-    private static final long WINDOW_MID_MS = 1000L;
-    private static final long WINDOW_LOW_MS = 1200L;
+    /** 软打断决策窗口（毫秒）：VAD 触发后立即进入一层暂歇，等待 ASR 文本语义裁决。 */
+    private static final long WINDOW_HIGH_MS = 320L;
+    private static final long WINDOW_MID_MS = 650L;
+    private static final long WINDOW_LOW_MS = 850L;
+    /** 低灵敏度超时但声音仍持续时的最大滞后容错间隔（毫秒）。 */
+    private static final long ACTIVE_VAD_FALLBACK_GAP_MS = 350L;
     /** 判定为实质内容的最小字数（不含标点）。 */
     private static final int SUBSTANTIVE_MIN_CHARS = 3;
     /** 附和词豁免后的冷却时间：连续附和不再反复开窗。 */
     private static final long BACKCHANNEL_COOLDOWN_MS = 1200L;
+    /** 短促明确止语指令（哪怕仅 1~2 字也立即让出话权）。 */
+    private static final Pattern IMMEDIATE_INTERRUPT_CUE = Pattern.compile(
+            "^(?:停|停下|先停|等等|等下|等一下|等会|等会儿|打断|别说|别讲).*");
 
     /** 引擎事件回调（均在主线程）。 */
     public interface Listener {
@@ -60,6 +67,11 @@ public class BailianDuplexVoiceEngine {
         /** AI 语音 PCM（8kHz/16kHz 16-bit 单声道），交由音频层写入 SCO。 */
         void onAiAudio(byte[] pcm);
 
+        /** 带轮次屏障的音频输出回调，支持音频通道精确隔离迟到旧音频帧。 */
+        default void onAiAudio(byte[] pcm, long roundGen) {
+            onAiAudio(pcm);
+        }
+
         void onAiRoundFinished();
 
         void onBargeIn(BargeInSpeechTracker.InterruptedSpeech speech);
@@ -83,14 +95,35 @@ public class BailianDuplexVoiceEngine {
         }
     }
 
+    /** 音频层返回的冻结播放进度快照（避免清队列前后读写竞态）。 */
+    public static final class PlaybackSnapshot {
+        public final long playedMs;
+        public final long submittedMs;
+        public final long roundGen;
+
+        public PlaybackSnapshot(long playedMs, long submittedMs, long roundGen) {
+            this.playedMs = Math.max(0L, playedMs);
+            this.submittedMs = Math.max(0L, submittedMs);
+            this.roundGen = roundGen;
+        }
+    }
+
     /** 音频层提供的打断清理、轮次声学状态与听众短音注入能力。 */
     public interface AudioFlushControl {
         void flushAiPlayback();
         default void beginReplyRound() {}
+        default void beginReplyRound(long roundGen) { beginReplyRound(); }
         default void resetAiRoundPlayback() {}
+        default void setSoftBargeInPause(boolean paused) {}
+        default PlaybackSnapshot freezeAndFlushAiPlayback() {
+            long played = getPlayedAiMs();
+            flushAiPlayback();
+            return new PlaybackSnapshot(played, played, 0L);
+        }
         default boolean isAiPlaybackActive() { return false; }
         default boolean isAiAudibleNow() { return isAiPlaybackActive(); }
         default long getPlayedAiMs() { return 0L; }
+        default long getSubmittedAiMs() { return getPlayedAiMs(); }
         default long pendingUplinkMs() { return 0L; }
         default void injectListenerClip(byte[] pcm16Mono, int sampleRate) {}
         default void configureAmbientAudio(String bgAudio, int bgVolume) {}
@@ -149,6 +182,8 @@ public class BailianDuplexVoiceEngine {
     private volatile boolean ipuActive;
     private volatile long currentRoundStartWallMs;
     private volatile long currentRoundFirstAudibleWallMs;
+    private final AtomicLong roundGenSeq = new AtomicLong(0L);
+    private volatile long activeReplyRoundGen;
     private int fillerIndex;
 
     private final Runnable fillerRunnable = this::playFiller;
@@ -166,20 +201,23 @@ public class BailianDuplexVoiceEngine {
         speechGate.enqueueRawSentence(filler);
     }
 
-    /** 决策窗口超时：仍无 ASR 文本时按档位决定是否打断。 */
-    private final Runnable bargeInTimeoutRunnable = () -> {
+    private final Runnable bargeInTimeoutRunnable = this::onBargeInWindowTimeout;
+
+    private void onBargeInWindowTimeout() {
         if (!bargeInPending) {
             return;
         }
-        if (requireTextConfirm) {
-            Logger.i(TAG, "barge-in window timeout, level=low -> keep playing");
+        if (requireTextConfirm && !vad.isActivelyVoicedRecently(ACTIVE_VAD_FALLBACK_GAP_MS)) {
+            Logger.i(TAG, "barge-in window timeout, level=low & quiet -> resume playback");
             closeBargeInWindow(false);
             return;
         }
-        Logger.i(TAG, "barge-in window timeout, no asr text -> barge in");
+        Logger.i(TAG, requireTextConfirm
+                ? "barge-in window timeout, level=low but still voiced -> barge in"
+                : "barge-in window timeout, no asr text -> barge in");
         lastTimeoutBargeInAtMs = System.currentTimeMillis();
         bargeIn();
-    };
+    }
     private final Runnable dispatchTurnRunnable = this::dispatchPendingTurn;
 
     public BailianDuplexVoiceEngine(android.content.Context context, BailianConfig config, Listener listener) {
@@ -374,19 +412,27 @@ public class BailianDuplexVoiceEngine {
         }
     }
 
-    /** VAD 命中后开启决策窗口：先不打断，等 ASR 文本确认客户是不是在「插话」。 */
+    /** 第一级打断（声音感知）：VAD 命中后先暂歇播报让出听觉空间，等待 ASR 二级语义裁决。 */
     private void openBargeInWindow() {
         bargeInPending = true;
+        AudioFlushControl control = audioFlushControl;
+        if (control != null) {
+            control.setSoftBargeInPause(true);
+        }
         scheduler.removeCallbacks(bargeInTimeoutRunnable);
         scheduler.postDelayed(bargeInTimeoutRunnable, bargeInWindowMs);
-        Logger.i(TAG, "vad triggered, open barge-in window " + bargeInWindowMs + "ms");
+        Logger.i(TAG, "vad triggered, stage-1 pause & open barge-in window " + bargeInWindowMs + "ms");
     }
 
-    /** 关闭决策窗口；{@code cooldown} 为 true 时进入附和词冷却，避免连续附和反复开窗。 */
+    /** 关闭决策窗口并恢复暂歇播放；{@code cooldown} 为 true 时进入附和词冷却，避免连续附和反复开窗。 */
     private void closeBargeInWindow(boolean cooldown) {
         bargeInPending = false;
         scheduler.removeCallbacks(bargeInTimeoutRunnable);
         vad.reset();
+        AudioFlushControl control = audioFlushControl;
+        if (control != null) {
+            control.setSoftBargeInPause(false);
+        }
         if (cooldown) {
             long window = bargeInWindowMs;
             bargeInCooldownUntilMs = System.currentTimeMillis()
@@ -394,17 +440,29 @@ public class BailianDuplexVoiceEngine {
         }
     }
 
-    /** 用 ASR 文本裁决软打断：附和词豁免，实质内容立即打断。 */
+    /** 第二级/第三级软打断语义裁决：反问/停顿指令/实质表达立即打断；纯附和词豁免并恢复播报。 */
     private void decideBargeIn(String text, boolean sentenceEnd) {
         if (!bargeInPending) {
+            return;
+        }
+        if (BargeInSpeechTracker.hasQuestionPunctuation(text)) {
+            Logger.i(TAG, "barge-in confirmed by question tone: " + text);
+            lastTimeoutBargeInAtMs = 0L;
+            bargeIn();
             return;
         }
         String normalized = BargeInSpeechTracker.normalizeForBargeIn(text);
         if (normalized.isEmpty()) {
             return;
         }
+        if (IMMEDIATE_INTERRUPT_CUE.matcher(normalized).matches()) {
+            Logger.i(TAG, "barge-in confirmed by stop cue: " + normalized);
+            lastTimeoutBargeInAtMs = 0L;
+            bargeIn();
+            return;
+        }
         if (BargeInSpeechTracker.isBackchannel(backchannelLists.combined, normalized)) {
-            Logger.i(TAG, "barge-in exempted, backchannel: " + normalized);
+            Logger.i(TAG, "barge-in exempted, backchannel & resume: " + normalized);
             lastBackchannelExemptedAtMs = System.currentTimeMillis();
             closeBargeInWindow(true);
             return;
@@ -452,11 +510,13 @@ public class BailianDuplexVoiceEngine {
     }
 
     /**
-     * 请求一轮 AI 回复：流式生成、按标点切句、边出边播。
+     * 请求一轮 AI 回复：流式生成、按标点切句、边出边播（带唯一 roundGen 轮次屏障）。
      */
     public void requestReply(List<BailianLlmClient.Message> messages, ReplyCallback callback) {
         cancelReply();
-        speechGate.startReplyRound();
+        final long gen = roundGenSeq.incrementAndGet();
+        activeReplyRoundGen = gen;
+        speechGate.startReplyRound(gen);
         currentRoundFullReply = "";
         currentRoundStartWallMs = TurnMetrics.elapsedNowMs();
         currentRoundFirstAudibleWallMs = 0L;
@@ -471,7 +531,8 @@ public class BailianDuplexVoiceEngine {
                 new BailianLlmClient.Callback() {
                     @Override
                     public void onToken(String delta) {
-                        if (!speechGate.isReplyInFlight() || speechGate.isUngroundedTripped()) {
+                        if (gen != activeReplyRoundGen || !speechGate.isReplyInFlight()
+                                || speechGate.isUngroundedTripped()) {
                             return;
                         }
                         if (llmFirstTokenMs <= 0L) {
@@ -483,11 +544,12 @@ public class BailianDuplexVoiceEngine {
 
                     @Override
                     public void onComplete(String fullText) {
-                        if (speechGate.isUngroundedTripped() || !speechGate.isReplyInFlight()) {
+                        if (gen != activeReplyRoundGen || speechGate.isUngroundedTripped()
+                                || !speechGate.isReplyInFlight()) {
                             return;
                         }
                         speechGate.flushTail();
-                        if (speechGate.isUngroundedTripped()) {
+                        if (gen != activeReplyRoundGen || speechGate.isUngroundedTripped()) {
                             return;
                         }
                         scheduler.removeCallbacks(fillerRunnable);
@@ -502,7 +564,7 @@ public class BailianDuplexVoiceEngine {
 
                     @Override
                     public void onError(Throwable error) {
-                        if (speechGate.isUngroundedTripped()) {
+                        if (gen != activeReplyRoundGen || speechGate.isUngroundedTripped()) {
                             return;
                         }
                         scheduler.removeCallbacks(fillerRunnable);
@@ -532,6 +594,7 @@ public class BailianDuplexVoiceEngine {
 
     /** 取消当前回复与播报（打断 / 挂断）。 */
     public void cancelReply() {
+        activeReplyRoundGen = 0L;
         activeReplyCallback = null;
         scheduler.removeCallbacks(fillerRunnable);
         closeBargeInWindow(false);
@@ -583,18 +646,20 @@ public class BailianDuplexVoiceEngine {
         return true;
     }
 
-    /** 触发打断：快照已说出口内容后取消 LLM/TTS 并清空尚未播放的尾音。 */
+    /** 第三级触发正式打断：立即失效旧轮次，原子冻结播放双进度并快照定位后取消 LLM/TTS。 */
     public void bargeIn() {
         Logger.i(TAG, "barge-in triggered");
+        activeReplyRoundGen = 0L;
         scheduler.removeCallbacks(dispatchTurnRunnable);
         turnCoalescer.reset();
         AudioFlushControl control = audioFlushControl;
-        long playedMs = control != null ? control.getPlayedAiMs() : 0L;
+        PlaybackSnapshot frozen = control != null
+                ? control.freezeAndFlushAiPlayback()
+                : new PlaybackSnapshot(0L, 0L, 0L);
         BargeInSpeechTracker.InterruptedSpeech interrupted = speechTracker.snapshotOnBargeIn(
-                playedMs, currentRoundFullReply, speechGate.collectPendingTextSnapshot());
+                frozen.playedMs, frozen.submittedMs, currentRoundFullReply, speechGate.collectPendingTextSnapshot());
         currentRoundFullReply = "";
         cancelReply();
-        if (control != null) control.flushAiPlayback();
         if (interrupted != null && interrupted.anythingSpoken) {
             listenerBackchannel.onAudibleBargeIn(control);
         }
@@ -653,7 +718,7 @@ public class BailianDuplexVoiceEngine {
             listenerBackchannel.resetUtterance();
             String normalized = BargeInSpeechTracker.normalizeForBargeIn(text);
             BargeInSpeechTracker.BackchannelKind bcKind =
-                    BargeInSpeechTracker.classifyBackchannel(backchannelLists, normalized);
+                    BargeInSpeechTracker.classifyBackchannelRaw(backchannelLists, text);
             long sinceExemptMs = System.currentTimeMillis() - lastBackchannelExemptedAtMs;
             boolean aiAudible = hasAudibleAiPlayback();
             boolean midSpeech = aiAudible && (audioFlushControl == null || audioFlushControl.pendingUplinkMs() >= 350L);
@@ -716,22 +781,48 @@ public class BailianDuplexVoiceEngine {
 
         @Override
         public void onAudio(byte[] pcm) {
+            onAudio(pcm, activeReplyRoundGen);
+        }
+
+        @Override
+        public void onAudio(byte[] pcm, long roundGen) {
+            if (roundGen > 0L && roundGen != activeReplyRoundGen) {
+                return;
+            }
             audioReceived = true;
             if (currentRoundFirstAudibleWallMs <= 0L) {
                 currentRoundFirstAudibleWallMs = TurnMetrics.elapsedNowMs();
             }
             scheduler.removeCallbacks(fillerRunnable);
-            if (pcm != null) speechTracker.onAudioReceived(pcm.length, config.getTtsSampleRate());
+            if (pcm != null) {
+                speechTracker.onAudioReceived(pcm.length, config.getTtsSampleRate(), roundGen);
+                long chunkMs = (pcm.length * 1000L) / (Math.max(8000, config.getTtsSampleRate()) * 2L);
+                speechTracker.onAudioSubmitted(chunkMs, roundGen);
+            }
             if (ttsFirstAudioMs <= 0L && requestStartedAtMs > 0L) {
                 ttsFirstAudioMs = System.currentTimeMillis() - requestStartedAtMs;
                 publishMetrics();
             }
-            if (listener != null) listener.onAiAudio(pcm);
+            if (listener != null) listener.onAiAudio(pcm, roundGen);
             if (hasAudibleAiPlayback()) turnCoalescer.clearReclaimableDispatched();
         }
 
         @Override public void onSentenceBegin(String text) {}
+        @Override public void onSentenceBegin(String text, long streamOffsetMs, long roundGen) {
+            if (roundGen > 0L && roundGen != activeReplyRoundGen) {
+                return;
+            }
+            speechTracker.onSentenceBegin(text, streamOffsetMs, roundGen);
+        }
+
         @Override public void onSentenceEnd(String text) {}
+        @Override public void onSentenceEnd(String text, long streamOffsetMs,
+                                            List<BailianTtsClient.WordTimestamp> words, long roundGen) {
+            if (roundGen > 0L && roundGen != activeReplyRoundGen) {
+                return;
+            }
+            speechTracker.onSentenceEnd(text, streamOffsetMs, words, roundGen);
+        }
 
         @Override
         public void onRoundFinished() {
@@ -761,15 +852,42 @@ public class BailianDuplexVoiceEngine {
         llmClient.completeOnce(messages, temperature, maxTokens, callback);
     }
 
-    /** 一次性播报固定文本（开场白、垫场、礼貌收尾），统一走文本净化与字幕回调。 */
+    /** 一次性播报固定文本（开场白、垫场、礼貌收尾），统一走文本净化、轮次隔离与字幕回调。 */
     public void speakFixed(String text) {
         if (text == null || text.trim().isEmpty()) return;
+        long gen = roundGenSeq.incrementAndGet();
+        activeReplyRoundGen = gen;
         AudioFlushControl control = audioFlushControl;
-        if (control != null) control.beginReplyRound();
+        if (control != null) control.beginReplyRound(gen);
         currentRoundStartWallMs = TurnMetrics.elapsedNowMs();
         currentRoundFirstAudibleWallMs = 0L;
         currentRoundFullReply = TtsTextSanitizer.sanitize(text);
-        speechGate.speakFixed(text);
+        speechGate.speakFixed(text, gen);
+    }
+
+    long getActiveReplyRoundGenForTest() {
+        return activeReplyRoundGen;
+    }
+
+    void setActiveReplyRoundGenForTest(long gen) {
+        activeReplyRoundGen = gen;
+        if (gen > roundGenSeq.get()) {
+            roundGenSeq.set(gen);
+        }
+        speechTracker.beginRound(gen);
+    }
+
+    void deliverTtsAudioForTest(byte[] pcm, long roundGen) {
+        new TtsListener().onAudio(pcm, roundGen);
+    }
+
+    void onDownlinkVadFrameForTest(byte[] pcmFrame) {
+        pushDownlinkAudio(pcmFrame);
+    }
+
+    void clearBargeInCooldownForTest() {
+        bargeInCooldownUntilMs = 0L;
+        lastBackchannelExemptedAtMs = 0L;
     }
 
     /** 供纯 JVM 单测直驱 ASR final / TurnCoalescer 分派链路。 */

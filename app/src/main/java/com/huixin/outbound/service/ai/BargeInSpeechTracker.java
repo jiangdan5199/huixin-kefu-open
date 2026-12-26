@@ -62,16 +62,55 @@ public final class BargeInSpeechTracker {
         }
     }
 
+    static final class SentenceSegment {
+        String text;
+        final long startAudioMs;
+        long endAudioMs = -1L;
+        boolean finished;
+        final List<BailianTtsClient.WordTimestamp> words = new ArrayList<>();
+
+        SentenceSegment(String text, long startAudioMs) {
+            this.text = text == null ? "" : text;
+            this.startAudioMs = Math.max(0L, startAudioMs);
+        }
+    }
+
     private final Object lock = new Object();
     private final StringBuilder sentText = new StringBuilder();
+    private final List<SentenceSegment> segments = new ArrayList<>();
+    private long roundGen;
     private long receivedAudioMs;
+    private long submittedAudioMs;
+    private long frozenPlayedMs;
     private boolean ttsFinished;
+    private boolean interrupted;
+    private boolean completed;
 
     void resetRound() {
         synchronized (lock) {
+            roundGen = 0L;
             sentText.setLength(0);
+            segments.clear();
             receivedAudioMs = 0L;
+            submittedAudioMs = 0L;
+            frozenPlayedMs = 0L;
             ttsFinished = false;
+            interrupted = false;
+            completed = false;
+        }
+    }
+
+    void beginRound(long roundGen) {
+        synchronized (lock) {
+            sentText.setLength(0);
+            segments.clear();
+            this.roundGen = roundGen;
+            receivedAudioMs = 0L;
+            submittedAudioMs = 0L;
+            frozenPlayedMs = 0L;
+            ttsFinished = false;
+            interrupted = false;
+            completed = false;
         }
     }
 
@@ -88,7 +127,60 @@ public final class BargeInSpeechTracker {
         }
     }
 
+    void onSentenceBegin(String text, long startAudioMs, long eventRoundGen) {
+        synchronized (lock) {
+            if (roundGen > 0L && eventRoundGen > 0L && eventRoundGen != roundGen) {
+                return;
+            }
+            String clean = text == null ? "" : text.trim();
+            long start = Math.max(0L, startAudioMs);
+            if (!segments.isEmpty()) {
+                SentenceSegment last = segments.get(segments.size() - 1);
+                if (!last.finished && last.endAudioMs < 0L) {
+                    last.endAudioMs = Math.max(last.startAudioMs, start);
+                    last.finished = true;
+                }
+            }
+            segments.add(new SentenceSegment(clean, start));
+        }
+    }
+
+    void onSentenceEnd(String text, long endAudioMs, List<BailianTtsClient.WordTimestamp> words,
+                       long eventRoundGen) {
+        synchronized (lock) {
+            if (roundGen > 0L && eventRoundGen > 0L && eventRoundGen != roundGen) {
+                return;
+            }
+            String clean = text == null ? "" : text.trim();
+            SentenceSegment target = null;
+            for (int i = segments.size() - 1; i >= 0; i--) {
+                if (!segments.get(i).finished) {
+                    target = segments.get(i);
+                    break;
+                }
+            }
+            if (target == null) {
+                long prevEnd = segments.isEmpty() ? 0L : Math.max(0L, segments.get(segments.size() - 1).endAudioMs);
+                target = new SentenceSegment(clean, prevEnd);
+                segments.add(target);
+            }
+            if (!clean.isEmpty()) {
+                target.text = clean;
+            }
+            target.endAudioMs = Math.max(target.startAudioMs, endAudioMs);
+            target.finished = true;
+            target.words.clear();
+            if (words != null && !words.isEmpty()) {
+                target.words.addAll(words);
+            }
+        }
+    }
+
     void onAudioReceived(int byteCount, int sampleRate) {
+        onAudioReceived(byteCount, sampleRate, 0L);
+    }
+
+    void onAudioReceived(int byteCount, int sampleRate, long eventRoundGen) {
         if (byteCount <= 0 || sampleRate <= 0) {
             return;
         }
@@ -97,25 +189,70 @@ public final class BargeInSpeechTracker {
             return;
         }
         synchronized (lock) {
+            if (roundGen > 0L && eventRoundGen > 0L && eventRoundGen != roundGen) {
+                return;
+            }
             receivedAudioMs += durationMs;
+        }
+    }
+
+    void onAudioSubmitted(long durationMs, long eventRoundGen) {
+        if (durationMs <= 0L) {
+            return;
+        }
+        synchronized (lock) {
+            if (roundGen > 0L && eventRoundGen > 0L && eventRoundGen != roundGen) {
+                return;
+            }
+            submittedAudioMs += durationMs;
         }
     }
 
     void onTtsFinished() {
         synchronized (lock) {
             ttsFinished = true;
+            if (!interrupted) {
+                completed = true;
+            }
         }
     }
 
-    /** 根据底层 SCO 实际已播放毫秒数与已合成内容，计算精准打断前缀与剩余未播内容。 */
+    long getRoundGen() { synchronized (lock) { return roundGen; } }
+    long getAudioReceivedMs() { synchronized (lock) { return receivedAudioMs; } }
+    long getAudioSubmittedMs() { synchronized (lock) { return submittedAudioMs; } }
+    long getFrozenPlayedMs() { synchronized (lock) { return frozenPlayedMs; } }
+    boolean isInterrupted() { synchronized (lock) { return interrupted; } }
+    boolean isCompleted() { synchronized (lock) { return completed; } }
+
     InterruptedSpeech snapshotOnBargeIn(long playedMs, String fullCompletedReply, String pendingText) {
+        return snapshotOnBargeIn(playedMs, -1L, fullCompletedReply, pendingText);
+    }
+
+    /** 根据底层 SCO 实际已播放毫秒数与分句/词时间戳区间，计算精准打断前缀与剩余未播内容。 */
+    InterruptedSpeech snapshotOnBargeIn(long playedMs, long submittedMs,
+                                        String fullCompletedReply, String pendingText) {
         final String sent;
         final long audioMs;
         final boolean finished;
+        final List<SentenceSegment> segCopy;
         synchronized (lock) {
+            this.interrupted = true;
+            this.completed = false;
+            this.frozenPlayedMs = Math.max(0L, playedMs);
+            if (submittedMs >= 0L) {
+                this.submittedAudioMs = Math.max(this.submittedAudioMs, submittedMs);
+            }
             sent = sentText.toString();
             audioMs = receivedAudioMs;
             finished = ttsFinished;
+            segCopy = new ArrayList<>(segments.size());
+            for (SentenceSegment s : segments) {
+                SentenceSegment clone = new SentenceSegment(s.text, s.startAudioMs);
+                clone.endAudioMs = s.endAudioMs;
+                clone.finished = s.finished;
+                clone.words.addAll(s.words);
+                segCopy.add(clone);
+            }
         }
         String pending = pendingText == null ? "" : pendingText.trim();
         String completed = fullCompletedReply == null ? "" : fullCompletedReply.trim();
@@ -125,12 +262,18 @@ public final class BargeInSpeechTracker {
             return new InterruptedSpeech("", totalPlan, 0.0d, false);
         }
 
+        if (!segCopy.isEmpty()) {
+            InterruptedSpeech segmented = alignBySegments(segCopy, sent, completed, pending, audioMs, playedMs);
+            if (segmented != null) {
+                return segmented;
+            }
+        }
+
         int spokenChars = estimateSpokenChars(sent.length(), playedMs, audioMs, finished);
         String spokenPrefix = sent.substring(0, spokenChars);
         String sentTail = spokenChars < sent.length() ? sent.substring(spokenChars) : "";
         String remainder = (sentTail + pending).trim();
         if (remainder.isEmpty() && !completed.isEmpty() && spokenChars < completed.length()) {
-            // 若已完成全句格式与分段标点略有差异，按等比例截取尾部作未说出提示
             int estCompletedPos = Math.min(completed.length(),
                     (int) Math.round(completed.length() * ((double) spokenChars / Math.max(1, sent.length()))));
             remainder = completed.substring(estCompletedPos).trim();
@@ -138,6 +281,100 @@ public final class BargeInSpeechTracker {
         int totalLen = Math.max(1, spokenPrefix.length() + remainder.length());
         double ratio = Math.min(1.0d, (double) spokenPrefix.length() / totalLen);
         return new InterruptedSpeech(spokenPrefix, remainder, ratio, !spokenPrefix.isEmpty());
+    }
+
+    private static InterruptedSpeech alignBySegments(List<SentenceSegment> segs, String sent,
+                                                     String completed, String pending,
+                                                     long totalReceivedAudioMs, long playedMs) {
+        StringBuilder spoken = new StringBuilder();
+        StringBuilder rem = new StringBuilder();
+        int sentCursor = 0;
+        boolean interruptedAtSeg = false;
+
+        for (int i = 0; i < segs.size(); i++) {
+            SentenceSegment seg = segs.get(i);
+            String segText = seg.text;
+            if (segText.isEmpty() && sentCursor < sent.length()) {
+                int endGuess = (i == segs.size() - 1) ? sent.length() : Math.min(sent.length(), sentCursor + 12);
+                segText = sent.substring(sentCursor, endGuess);
+            }
+            if (!segText.isEmpty()) {
+                int found = sent.indexOf(segText, sentCursor);
+                if (found >= sentCursor) {
+                    sentCursor = found + segText.length();
+                } else {
+                    sentCursor = Math.min(sent.length(), sentCursor + segText.length());
+                }
+            }
+            if (interruptedAtSeg || seg.startAudioMs >= playedMs) {
+                interruptedAtSeg = true;
+                rem.append(segText);
+                continue;
+            }
+            if (seg.finished && seg.endAudioMs > seg.startAudioMs && seg.endAudioMs <= playedMs) {
+                spoken.append(segText);
+                continue;
+            }
+            // 当前分句正覆盖 playedMs
+            interruptedAtSeg = true;
+            int cut = locateCutInsideSegment(seg, segText, totalReceivedAudioMs, playedMs);
+            spoken.append(segText, 0, cut);
+            if (cut < segText.length()) {
+                rem.append(segText.substring(cut));
+            }
+        }
+        if (spoken.length() == 0) {
+            return null;
+        }
+        if (sentCursor < sent.length()) {
+            rem.append(sent.substring(sentCursor));
+        }
+        if (!pending.isEmpty()) {
+            rem.append(pending);
+        }
+        String spokenPrefix = spoken.toString();
+        String remainder = rem.toString().trim();
+        if (remainder.isEmpty() && !completed.isEmpty() && spokenPrefix.length() < completed.length()) {
+            int pos = completed.indexOf(spokenPrefix);
+            if (pos >= 0) {
+                remainder = completed.substring(pos + spokenPrefix.length()).trim();
+            }
+        }
+        int totalLen = Math.max(1, spokenPrefix.length() + remainder.length());
+        double ratio = Math.min(1.0d, (double) spokenPrefix.length() / totalLen);
+        return new InterruptedSpeech(spokenPrefix, remainder, ratio, true);
+    }
+
+    private static int locateCutInsideSegment(SentenceSegment seg, String segText,
+                                              long totalReceivedAudioMs, long playedMs) {
+        if (segText.isEmpty()) {
+            return 0;
+        }
+        if (!seg.words.isEmpty()) {
+            long firstBegin = seg.words.get(0).beginTimeMs;
+            long baseOffset = (seg.startAudioMs > 0L && firstBegin < seg.startAudioMs / 2L)
+                    ? seg.startAudioMs : 0L;
+            int cutIdx = 0;
+            for (BailianTtsClient.WordTimestamp w : seg.words) {
+                long wBegin = baseOffset + w.beginTimeMs;
+                long wEnd = baseOffset + Math.max(w.beginTimeMs, w.endTimeMs);
+                long wMid = (wBegin + wEnd) / 2L;
+                if (wMid <= playedMs && w.endIndex > cutIdx && w.endIndex <= segText.length()) {
+                    cutIdx = w.endIndex;
+                }
+            }
+            if (cutIdx <= 0 && baseOffset + firstBegin <= playedMs) {
+                cutIdx = Math.min(segText.length(), Math.max(1, seg.words.get(0).endIndex));
+            }
+            return Math.max(1, Math.min(segText.length(), cutIdx));
+        }
+        long elapsedInSeg = Math.max(0L, playedMs - seg.startAudioMs);
+        long segDur = (seg.finished && seg.endAudioMs > seg.startAudioMs)
+                ? (seg.endAudioMs - seg.startAudioMs)
+                : Math.max((long) segText.length() * AVG_CHAR_DURATION_MS,
+                        Math.max(1L, totalReceivedAudioMs - seg.startAudioMs));
+        int cut = (int) Math.round(segText.length() * Math.min(1.0d, (double) elapsedInSeg / Math.max(1L, segDur)));
+        return Math.max(1, Math.min(segText.length(), cut));
     }
 
     static int estimateSpokenChars(int sentLen, long playedMs, long audioMs, boolean ttsFinished) {
@@ -250,7 +487,19 @@ public final class BargeInSpeechTracker {
         }
     }
 
-    /** 分级识别附和词：全由 pureTone 组成返回 PURE_TONE；含肯定答复词但仍属短应答则返回 ANSWERABLE。 */
+    /** 原始文本中带问号（如“嗯？”、“对吗？”）属于反问/追问，绝不可按附和词吞掉。 */
+    static boolean hasQuestionPunctuation(String rawText) {
+        return rawText != null && (rawText.indexOf('？') >= 0 || rawText.indexOf('?') >= 0);
+    }
+
+    static BackchannelKind classifyBackchannelRaw(BackchannelWordLists lists, String rawText) {
+        if (hasQuestionPunctuation(rawText)) {
+            return BackchannelKind.NONE;
+        }
+        return classifyBackchannel(lists, normalizeForBargeIn(rawText));
+    }
+
+    /** 保留旧签名的纯规整化分类；若需识别问号反问请调用 {@link #classifyBackchannelRaw}。 */
     static BackchannelKind classifyBackchannel(BackchannelWordLists lists, String normalized) {
         if (lists == null || normalized == null || normalized.isEmpty()) {
             return BackchannelKind.NONE;
