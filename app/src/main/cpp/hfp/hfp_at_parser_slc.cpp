@@ -23,6 +23,8 @@ void HfpStackEngine::markSlcEstablished(std::vector<NativeEvent>& out) {
         slcCmdRetryCount_ = 0;
         stage_ = (scoActive_ && scoHandle_ != 0) ? STAGE_SCO_ACTIVE : STAGE_HFP_SLC;
         emitStatus(out, stage_, "HFP service level connection established");
+        // 启用来电号码显示，不阻塞 SLC 完成态（即使部分手机返回 ERROR 也不影响建链）。
+        appendSlcAtCommand(out, 0x2005, "AT+CLIP=1\r", "HFP SLC: AT+CLIP=1");
     }
 }
 
@@ -129,7 +131,44 @@ void HfpStackEngine::handleSlcResponses(
         }
     }
 
-    if (sawCindStatus && slcPhase_ == 4) {
+    if (sawCindStatus && slcPhase_ <= 4) {
+        const size_t cindPos = upperText.find("+CIND:");
+        if (cindPos != std::string::npos) {
+            size_t scanPos = cindPos + 6;
+            size_t lineEnd = text.find_first_of("\r\n", scanPos);
+            if (lineEnd == std::string::npos) {
+                lineEnd = text.size();
+            }
+            int indicatorPos = 0;
+            while (scanPos < lineEnd) {
+                while (scanPos < lineEnd && (text[scanPos] == ' ' || text[scanPos] == ',' || text[scanPos] == '\t')) {
+                    scanPos++;
+                }
+                if (scanPos >= lineEnd || !std::isdigit(static_cast<unsigned char>(text[scanPos]))) {
+                    break;
+                }
+                int val = 0;
+                while (scanPos < lineEnd && std::isdigit(static_cast<unsigned char>(text[scanPos]))) {
+                    val = val * 10 + (text[scanPos] - '0');
+                    scanPos++;
+                }
+                indicatorPos += 1;
+                if (indicatorPos == callIndicatorIndex_) {
+                    callIndicatorValue_ = val;
+                    callActive_ = val > 0;
+                } else if (indicatorPos == callSetupIndicatorIndex_) {
+                    callSetupIndicatorValue_ = val;
+                    callSetupActive_ = val > 0;
+                }
+            }
+        }
+        if (slcPhase_ == 4 && upperText.find("OK") != std::string::npos) {
+            auto next = queueSlcCommands();
+            out.insert(out.end(), next.begin(), next.end());
+        }
+    }
+
+    if (slcPhaseBeforeText == 4 && !sawCindStatus && upperText.find("OK") != std::string::npos) {
         auto next = queueSlcCommands();
         out.insert(out.end(), next.begin(), next.end());
     }

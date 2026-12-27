@@ -108,7 +108,6 @@
         <item name="android:minHeight">36dp</item>
         <item name="android:paddingStart">12dp</item>
         <item name="android:paddingEnd">12dp</item>
-        <item name="android:paddingHorizontal">12dp</item>
         <item name="android:textSize">11sp</item>
         <item name="android:textStyle">bold</item>
         <item name="android:textAllCaps">false</item>
@@ -122,7 +121,6 @@
         <item name="android:minHeight">36dp</item>
         <item name="android:paddingStart">12dp</item>
         <item name="android:paddingEnd">12dp</item>
-        <item name="android:paddingHorizontal">12dp</item>
         <item name="android:textSize">11sp</item>
         <item name="android:textStyle">bold</item>
         <item name="android:textAllCaps">false</item>
@@ -136,7 +134,6 @@
         <item name="android:minHeight">36dp</item>
         <item name="android:paddingStart">12dp</item>
         <item name="android:paddingEnd">12dp</item>
-        <item name="android:paddingHorizontal">12dp</item>
         <item name="android:textSize">11sp</item>
         <item name="android:textStyle">bold</item>
         <item name="android:textAllCaps">false</item>
@@ -165,7 +162,6 @@
         <item name="android:textColor">@color/brand_primary</item>
         <item name="android:paddingStart">8dp</item>
         <item name="android:paddingEnd">8dp</item>
-        <item name="android:paddingHorizontal">8dp</item>
         <item name="android:minHeight">22dp</item>
         <item name="android:gravity">center</item>
     </style>
@@ -176,7 +172,6 @@
         <item name="android:textColor">@color/semantic_green</item>
         <item name="android:paddingStart">8dp</item>
         <item name="android:paddingEnd">8dp</item>
-        <item name="android:paddingHorizontal">8dp</item>
         <item name="android:minHeight">22dp</item>
         <item name="android:gravity">center</item>
     </style>
@@ -187,7 +182,6 @@
         <item name="android:textColor">@color/semantic_orange</item>
         <item name="android:paddingStart">8dp</item>
         <item name="android:paddingEnd">8dp</item>
-        <item name="android:paddingHorizontal">8dp</item>
         <item name="android:minHeight">22dp</item>
         <item name="android:gravity">center</item>
     </style>
@@ -198,7 +192,6 @@
         <item name="android:textColor">@color/semantic_danger</item>
         <item name="android:paddingStart">8dp</item>
         <item name="android:paddingEnd">8dp</item>
-        <item name="android:paddingHorizontal">8dp</item>
         <item name="android:minHeight">22dp</item>
         <item name="android:gravity">center</item>
     </style>
@@ -209,7 +202,6 @@
         <item name="android:textColor">@color/neutral_action_text</item>
         <item name="android:paddingStart">8dp</item>
         <item name="android:paddingEnd">8dp</item>
-        <item name="android:paddingHorizontal">8dp</item>
         <item name="android:minHeight">22dp</item>
         <item name="android:gravity">center</item>
     </style>
@@ -220,7 +212,6 @@
         <item name="android:textColor">@color/semantic_amber</item>
         <item name="android:paddingStart">8dp</item>
         <item name="android:paddingEnd">8dp</item>
-        <item name="android:paddingHorizontal">8dp</item>
         <item name="android:minHeight">22dp</item>
         <item name="android:gravity">center</item>
     </style>

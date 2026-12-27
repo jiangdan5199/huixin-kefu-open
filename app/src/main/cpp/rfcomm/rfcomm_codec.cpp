@@ -56,8 +56,8 @@ std::vector<uint8_t> rfcommBuildFrame(
     if (infoLen < 128) {
         frame.push_back(static_cast<uint8_t>((infoLen << 1) | 0x01));
     } else {
-        // Current SLC/RFCOMM control payloads are short; keep single-octet length semantics.
-        frame.push_back(static_cast<uint8_t>(((infoLen & 0x7F) << 1) | 0x01));
+        frame.push_back(static_cast<uint8_t>((infoLen & 0x7F) << 1));
+        frame.push_back(static_cast<uint8_t>((infoLen >> 7) & 0xFF));
     }
 
     if (includeCredit) {

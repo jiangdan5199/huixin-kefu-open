@@ -113,35 +113,23 @@ public final class CustomerDetailSheet {
             List<CustomerNote> notes = new ArrayList<>(CustomerNote.parse(customer.notesJson));
             notes.add(0, new CustomerNote(text, TimeUtil.now()));
             final String updatedNotesJson = CustomerNote.serialize(notes);
-            CustomerEntity pending = new CustomerEntity();
-            pending.id = customer.id;
-            pending.name = customer.name;
-            pending.phone = customer.phone;
-            pending.intentGrade = customer.intentGrade;
-            pending.followStatus = customer.followStatus;
-            pending.doNotCall = customer.doNotCall;
-            pending.dncReason = customer.dncReason;
-            pending.tag = customer.tag;
-            pending.customVarsJson = customer.customVarsJson;
-            pending.notesJson = updatedNotesJson;
-            pending.lastCallAt = customer.lastCallAt;
-            pending.createdAt = customer.createdAt;
-            CustomerRepository.get(context).save(pending, new RepositoryCallback<Long>() {
-                @Override
-                public void onSuccess(Long result) {
-                    customer.notesJson = updatedNotesJson;
-                    if (dialog.isShowing()) {
-                        binding.crmDetailNoteInput.setText("");
-                        refreshNotes.run();
-                    }
-                    Toast.makeText(context, "已保存跟进记录", Toast.LENGTH_SHORT).show();
-                }
+            CustomerRepository.get(context).updateNotesJson(customer.id, updatedNotesJson,
+                    new RepositoryCallback<Boolean>() {
+                        @Override
+                        public void onSuccess(Boolean result) {
+                            customer.notesJson = updatedNotesJson;
+                            if (dialog.isShowing()) {
+                                binding.crmDetailNoteInput.setText("");
+                                refreshNotes.run();
+                            }
+                            Toast.makeText(context, "已保存跟进记录", Toast.LENGTH_SHORT).show();
+                        }
 
-                @Override
-                public void onError(Throwable error) {
-                    Toast.makeText(context, "保存跟进记录失败", Toast.LENGTH_SHORT).show();
-                }
-            });
+                        @Override
+                        public void onError(Throwable error) {
+                            Toast.makeText(context, "保存跟进记录失败", Toast.LENGTH_SHORT).show();
+                        }
+                    });
         });
 
         binding.crmDetailClose.setOnClickListener(v -> dialog.dismiss());

@@ -177,10 +177,10 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
             callActive = true;
             workerRunning = true;
             downlinkThread = new Thread(this::runDownlinkLoop, "hx-sco-downlink");
-            downlinkThread.setPriority(Thread.NORM_PRIORITY);
+            downlinkThread.setPriority(Thread.MAX_PRIORITY);
             downlinkThread.start();
             uplinkThread = new Thread(this::runUplinkLoop, "hx-sco-uplink");
-            uplinkThread.setPriority(Thread.NORM_PRIORITY);
+            uplinkThread.setPriority(Thread.MAX_PRIORITY);
             uplinkThread.start();
         }
         Logger.i(TAG, "start call audio scoRate=" + scoSampleRate + " asrRate=" + asrSampleRate
@@ -193,10 +193,12 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
         Thread upThread;
         synchronized (this) {
             if (!callActive && !workerRunning) {
+                earlyMediaScreening = false;
                 return;
             }
             callActive = false;
             workerRunning = false;
+            earlyMediaScreening = false;
             downThread = downlinkThread;
             downlinkThread = null;
             upThread = uplinkThread;
@@ -205,12 +207,14 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
         synchronized (downlinkLock) {
             downlinkQueue.clear();
             downlinkTail = new byte[0];
+            downlinkResampleState = PcmResampler.createUpsampleState();
             downlinkLock.notifyAll();
         }
         synchronized (uplinkLock) {
             uplinkQueue.clear();
             uplinkTail = new byte[0];
             uplinkPreResampleTail = new byte[0];
+            uplinkResampleState = PcmResampler.createDownsampleState();
             nextUplinkDeadlineNs = 0L;
             pendingAiMs = 0L;
             roundSubmittedAiMs = 0L;
@@ -226,6 +230,8 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
         if (upThread != null) {
             upThread.interrupt();
         }
+        joinWorkerQuietly(downThread);
+        joinWorkerQuietly(upThread);
         boolean wasTakeover = humanTakeover;
         humanTakeover = false;
         takeoverAudio.stopAll(wasTakeover);
@@ -233,6 +239,17 @@ public class ScoAudioRouter implements HfpBridgeController.ScoAudioBridge,
         ambientBgVolume = 0;
         ambientMixer.configure("", 0, scoSampleRate);
         Logger.i(TAG, "stop call audio");
+    }
+
+    private static void joinWorkerQuietly(Thread thread) {
+        if (thread == null || thread == Thread.currentThread()) {
+            return;
+        }
+        try {
+            thread.join(300L);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Override

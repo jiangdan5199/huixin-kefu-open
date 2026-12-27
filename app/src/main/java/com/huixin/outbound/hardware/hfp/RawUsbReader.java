@@ -25,6 +25,8 @@ final class RawUsbReader {
     private static final long SCO_IDLE_SLEEP_MS = 120L;
     private static final int FAST_ERROR_THRESHOLD_MS = 15;
     private static final int MAX_CONSECUTIVE_FAST_ERRORS = 20;
+    private static final int MAX_PENDING_BYTES = 16 * 1024;
+    private static final long READER_JOIN_TIMEOUT_MS = 250L;
 
     private final RawUsbTransport transport;
     private final Object scoPendingLock = new Object();
@@ -32,6 +34,7 @@ final class RawUsbReader {
     private volatile byte[] hciAclPending = new byte[0];
     private volatile byte[] hciEventPending = new byte[0];
     private volatile byte[] hciScoPending = new byte[0];
+    private volatile byte[] h4BulkPending = new byte[0];
     private volatile boolean running;
     private volatile Thread eventReaderThread;
     private volatile Thread aclReaderThread;
@@ -171,20 +174,31 @@ final class RawUsbReader {
         }
     }
 
-    /** 停止读循环并中断读线程。 */
+    /** 停止读循环并等待读线程安全退出。 */
     void stopReadLoop() {
         running = false;
-        interruptThread(eventReaderThread);
+        Thread eventThread = eventReaderThread;
         eventReaderThread = null;
-        interruptThread(aclReaderThread);
+        Thread aclThread = aclReaderThread;
         aclReaderThread = null;
-        interruptThread(scoReaderThread);
+        Thread scoThread = scoReaderThread;
         scoReaderThread = null;
+        interruptAndJoin(eventThread);
+        interruptAndJoin(aclThread);
+        interruptAndJoin(scoThread);
     }
 
-    private static void interruptThread(Thread thread) {
-        if (thread != null) {
-            thread.interrupt();
+    private static void interruptAndJoin(Thread thread) {
+        if (thread == null) {
+            return;
+        }
+        thread.interrupt();
+        if (thread != Thread.currentThread()) {
+            try {
+                thread.join(READER_JOIN_TIMEOUT_MS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
@@ -192,6 +206,7 @@ final class RawUsbReader {
     void clearPending() {
         hciAclPending = new byte[0];
         hciEventPending = new byte[0];
+        h4BulkPending = new byte[0];
         clearScoPending();
     }
 
@@ -207,7 +222,7 @@ final class RawUsbReader {
             return;
         }
         if (transport.rawProtocol != RawUsbProtocol.USB_HCI) {
-            deliver(payload);
+            dispatchH4BulkStream(payload);
             return;
         }
         switch (endpoint.getType()) {
@@ -216,13 +231,60 @@ final class RawUsbReader {
                 break;
             case UsbConstants.USB_ENDPOINT_XFER_ISOC:
                 synchronized (scoPendingLock) {
-                    dispatchUsbHciScoStream(payload);
+                    dispatchUsbHciScoStreamLocked(payload);
                 }
                 break;
             default:
                 dispatchHciStream(0x02, 4, payload);
                 break;
         }
+    }
+
+    /** H4_BULK 传输分帧：按 H4 类型字节 [0x01/0x02/0x03/0x04] 重组完整 HCI 报文。 */
+    private void dispatchH4BulkStream(byte[] chunk) {
+        byte[] pending = h4BulkPending;
+        byte[] merged = mergeBounded(pending, chunk);
+        int offset = 0;
+        while (offset < merged.length) {
+            int typeByte = merged[offset] & 0xFF;
+            int headerBytes;
+            int maxPayload;
+            if (typeByte == 0x04) {
+                headerBytes = 2;
+                maxPayload = 255;
+            } else if (typeByte == 0x02) {
+                headerBytes = 4;
+                maxPayload = 4096;
+            } else if (typeByte == 0x03 || typeByte == 0x01) {
+                headerBytes = 3;
+                maxPayload = 255;
+            } else {
+                offset++;
+                continue;
+            }
+            if (offset + 1 + headerBytes > merged.length) {
+                break;
+            }
+            int payloadLen;
+            if (headerBytes == 2) {
+                payloadLen = merged[offset + 2] & 0xFF;
+            } else if (headerBytes == 4) {
+                payloadLen = (merged[offset + 3] & 0xFF) | ((merged[offset + 4] & 0xFF) << 8);
+            } else {
+                payloadLen = merged[offset + 3] & 0xFF;
+            }
+            if (payloadLen > maxPayload || (typeByte == 0x03 && payloadLen == 0)) {
+                offset++;
+                continue;
+            }
+            int frameLen = 1 + headerBytes + payloadLen;
+            if (offset + frameLen > merged.length) {
+                break;
+            }
+            deliver(Arrays.copyOfRange(merged, offset, offset + frameLen));
+            offset += frameLen;
+        }
+        h4BulkPending = trimRemainder(merged, offset);
     }
 
     /**
@@ -239,9 +301,7 @@ final class RawUsbReader {
             pending = hciScoPending;
         }
 
-        byte[] merged = new byte[pending.length + chunk.length];
-        System.arraycopy(pending, 0, merged, 0, pending.length);
-        System.arraycopy(chunk, 0, merged, pending.length, chunk.length);
+        byte[] merged = mergeBounded(pending, chunk);
 
         int offset = 0;
         while (offset + headerBytes <= merged.length) {
@@ -251,7 +311,19 @@ final class RawUsbReader {
             } else if (headerBytes == 4) {
                 payloadLen = (merged[offset + 2] & 0xFF) | ((merged[offset + 3] & 0xFF) << 8);
             } else {
+                if ((merged[offset + 1] & 0xC0) != 0) {
+                    offset++;
+                    continue;
+                }
                 payloadLen = merged[offset + 2] & 0xFF;
+                if (payloadLen == 0 || payloadLen > 240) {
+                    offset++;
+                    continue;
+                }
+            }
+            if (typeByte == 0x02 && payloadLen > 4096) {
+                offset++;
+                continue;
             }
             int frameLen = headerBytes + payloadLen;
             if (offset + frameLen > merged.length) {
@@ -264,7 +336,7 @@ final class RawUsbReader {
             offset += frameLen;
         }
 
-        byte[] remain = offset < merged.length ? Arrays.copyOfRange(merged, offset, merged.length) : new byte[0];
+        byte[] remain = trimRemainder(merged, offset);
         if (typeByte == 0x04) {
             hciEventPending = remain;
         } else if (typeByte == 0x02) {
@@ -274,8 +346,8 @@ final class RawUsbReader {
         }
     }
 
-    /** 已知 SCO 句柄与负载长度时，按定长负载切帧并补 HCI SCO 头。 */
-    private void dispatchUsbHciScoStream(byte[] chunk) {
+    /** USB_HCI SCO 等时流分帧（调用方须持有 {@code scoPendingLock}）：优先按 3 字节 HCI SCO 头分帧，无头时退回定长切帧。 */
+    private void dispatchUsbHciScoStreamLocked(byte[] chunk) {
         int scoHandle = transport.currentScoHandle;
         int payloadBytes = resolveScoIngressPayloadBytes();
         if (scoHandle < 1 || scoHandle > 0x0FFF || payloadBytes < 1 || payloadBytes > 0xFF) {
@@ -283,26 +355,79 @@ final class RawUsbReader {
             return;
         }
 
-        synchronized (scoPendingLock) {
-            byte[] pending = hciScoPending;
-            byte[] merged = new byte[pending.length + chunk.length];
-            System.arraycopy(pending, 0, merged, 0, pending.length);
-            System.arraycopy(chunk, 0, merged, pending.length, chunk.length);
-
+        byte[] merged = mergeBounded(hciScoPending, chunk);
+        if (looksLikeHciScoHeader(merged, 0, scoHandle)) {
             int offset = 0;
-            while (offset + payloadBytes <= merged.length) {
-                byte[] framed = new byte[payloadBytes + 4];
+            while (offset + 3 <= merged.length) {
+                int handle = (merged[offset] & 0xFF) | ((merged[offset + 1] & 0x0F) << 8);
+                int len = merged[offset + 2] & 0xFF;
+                if (handle != scoHandle || (merged[offset + 1] & 0xC0) != 0 || len == 0 || len > 240) {
+                    offset++;
+                    continue;
+                }
+                int frameLen = 3 + len;
+                if (offset + frameLen > merged.length) {
+                    break;
+                }
+                byte[] framed = new byte[frameLen + 1];
                 framed[0] = 0x03;
-                framed[1] = (byte) (scoHandle & 0xFF);
-                framed[2] = (byte) ((scoHandle >> 8) & 0x0F);
-                framed[3] = (byte) payloadBytes;
-                System.arraycopy(merged, offset, framed, 4, payloadBytes);
+                System.arraycopy(merged, offset, framed, 1, frameLen);
                 deliver(framed);
-                offset += payloadBytes;
+                offset += frameLen;
             }
-            hciScoPending = offset < merged.length
-                    ? Arrays.copyOfRange(merged, offset, merged.length) : new byte[0];
+            hciScoPending = trimRemainder(merged, offset);
+            return;
         }
+
+        int offset = 0;
+        while (offset + payloadBytes <= merged.length) {
+            byte[] framed = new byte[payloadBytes + 4];
+            framed[0] = 0x03;
+            framed[1] = (byte) (scoHandle & 0xFF);
+            framed[2] = (byte) ((scoHandle >> 8) & 0x0F);
+            framed[3] = (byte) payloadBytes;
+            System.arraycopy(merged, offset, framed, 4, payloadBytes);
+            deliver(framed);
+            offset += payloadBytes;
+        }
+        hciScoPending = trimRemainder(merged, offset);
+    }
+
+    private static boolean looksLikeHciScoHeader(byte[] data, int offset, int expectedHandle) {
+        if (offset + 3 > data.length) {
+            return false;
+        }
+        int handle = (data[offset] & 0xFF) | ((data[offset + 1] & 0x0F) << 8);
+        int len = data[offset + 2] & 0xFF;
+        return handle == expectedHandle && (data[offset + 1] & 0xC0) == 0 && len > 0 && len <= 240;
+    }
+
+    private static byte[] mergeBounded(byte[] pending, byte[] chunk) {
+        if (pending.length + chunk.length > MAX_PENDING_BYTES) {
+            int keep = Math.max(0, MAX_PENDING_BYTES - chunk.length);
+            int start = Math.max(0, pending.length - keep);
+            byte[] merged = new byte[(pending.length - start) + chunk.length];
+            if (pending.length > start) {
+                System.arraycopy(pending, start, merged, 0, pending.length - start);
+            }
+            System.arraycopy(chunk, 0, merged, pending.length - start, chunk.length);
+            return merged;
+        }
+        byte[] merged = new byte[pending.length + chunk.length];
+        System.arraycopy(pending, 0, merged, 0, pending.length);
+        System.arraycopy(chunk, 0, merged, pending.length, chunk.length);
+        return merged;
+    }
+
+    private static byte[] trimRemainder(byte[] merged, int offset) {
+        if (offset >= merged.length) {
+            return new byte[0];
+        }
+        int remainLen = merged.length - offset;
+        if (remainLen > MAX_PENDING_BYTES) {
+            return Arrays.copyOfRange(merged, merged.length - MAX_PENDING_BYTES, merged.length);
+        }
+        return Arrays.copyOfRange(merged, offset, merged.length);
     }
 
     private void deliver(byte[] packet) {

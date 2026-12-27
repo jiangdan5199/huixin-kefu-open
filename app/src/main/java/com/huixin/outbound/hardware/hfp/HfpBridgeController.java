@@ -18,6 +18,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -25,6 +26,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * HFP 控制面：目标手机 MAC 绑定/解绑、广播名、允许发现、AT 指令与链路状态。
@@ -63,6 +65,8 @@ public class HfpBridgeController {
         return thread;
     });
     private final Object stateLock = new Object();
+    private final Object nativeLock = new Object();
+    private final Object firmwareLock = new Object();
     private final List<StatusListener> statusListeners = new CopyOnWriteArrayList<>();
     private final MutableLiveData<State> stateLiveData = new MutableLiveData<>(State.idle());
     private final HfpLocalDeviceFilter deviceFilter;
@@ -75,7 +79,7 @@ public class HfpBridgeController {
     private volatile int lastStage = HfpNativeEvent.Stage.IDLE;
     private volatile long lastStageChangeAtMs;
     private volatile long scoActiveSinceMs;
-    private volatile long scoRxAudioFrames;
+    private final AtomicLong scoRxAudioFrames = new AtomicLong();
     private volatile boolean scoLinkOpen;
     private volatile boolean callLinkRegistered;
     /** USB 传输（原始端点 + 读循环）是否就绪；未就绪时不允许触发原生搜索。 */
@@ -228,7 +232,7 @@ public class HfpBridgeController {
     public NativeHfpStackBridge bridge() {
         NativeHfpStackBridge local = nativeBridge;
         if (local == null) {
-            synchronized (this) {
+            synchronized (nativeLock) {
                 if (nativeBridge == null) {
                     File filesDir = appContext.getFilesDir();
                     if (filesDir != null && !filesDir.exists() && !filesDir.mkdirs()) {
@@ -244,8 +248,7 @@ public class HfpBridgeController {
 
     /** USB 传输就绪（由 RawUsbTransport 回调）。 */
     public void onUsbTransportReady(int fileDescriptor, int vendorId, int productId) {
-        NativeHfpStackBridge bridge = bridge();
-        if (bridge == null) {
+        if (bridge() == null) {
             return;
         }
         // 必须先把固件落到原生栈，再让原生做 queueStackInit；否则 Realtek 补丁会被跳过。
@@ -259,15 +262,25 @@ public class HfpBridgeController {
             pairingRetryHelper.reset();
             linkStateTracker.reset();
             scoActiveSinceMs = 0L;
-            scoRxAudioFrames = 0L;
+            scoRxAudioFrames.set(0L);
             scoLinkOpen = false;
             cancelDiscoveryRetry("usb_ready");
         }
         // 先落「设置里的广播名」再初始化：原生的初始化序列用缓存的 localName_ 下发
         // Write Local Name，顺序反了就会先广播默认名（HuixinKefu），目标手机上看到的
         // 名字与设置不一致。名称唯一来源是设置项，与搜索到的设备名无关。
-        dispatch(bridge.setLocalName(prefs.getLocalName()));
-        dispatch(bridge.onUsbTransportReady(fileDescriptor, vendorId, productId));
+        List<HfpNativeEvent> nameEvents;
+        List<HfpNativeEvent> readyEvents;
+        synchronized (nativeLock) {
+            NativeHfpStackBridge lockedBridge = nativeBridge;
+            if (lockedBridge == null) {
+                return;
+            }
+            nameEvents = lockedBridge.setLocalName(prefs.getLocalName());
+            readyEvents = lockedBridge.onUsbTransportReady(fileDescriptor, vendorId, productId);
+        }
+        dispatch(nameEvents);
+        dispatch(readyEvents);
         autoConnectOrSearch();
     }
 
@@ -282,13 +295,15 @@ public class HfpBridgeController {
             pairingRetryHelper.reset();
             linkStateTracker.reset();
             scoActiveSinceMs = 0L;
-            scoRxAudioFrames = 0L;
+            scoRxAudioFrames.set(0L);
             scoLinkOpen = false;
             cancelDiscoveryRetry("transport_closed:" + reason);
         }
-        NativeHfpStackBridge bridge = bridge();
-        if (bridge != null) {
-            bridge.onUsbTransportDisconnected();
+        synchronized (nativeLock) {
+            NativeHfpStackBridge lockedBridge = nativeBridge;
+            if (lockedBridge != null) {
+                lockedBridge.onUsbTransportDisconnected();
+            }
         }
         clearDiscovered();
         publishState(HfpNativeEvent.Stage.IDLE, "USB 适配器已断开（" + reason + "）");
@@ -326,23 +341,33 @@ public class HfpBridgeController {
     }
 
     /** 同步版本：在 USB 传输就绪前调用，确保原生初始化时固件已在栈内。 */
-    private synchronized void ensureFirmwareLoadedBlocking() {
-        if (firmwareLoaded) {
-            return;
+    private void ensureFirmwareLoadedBlocking() {
+        synchronized (firmwareLock) {
+            if (firmwareLoaded) {
+                return;
+            }
+            byte[] firmware = readAsset(FIRMWARE_ASSET);
+            byte[] config = readAsset(CONFIG_ASSET);
+            if (firmware == null || firmware.length == 0) {
+                Logger.e(TAG, "firmware asset missing: " + FIRMWARE_ASSET);
+                return;
+            }
+            if (bridge() == null) {
+                return;
+            }
+            Logger.i(TAG, "load realtek firmware bytes=" + firmware.length
+                    + " config=" + (config == null ? 0 : config.length));
+            List<HfpNativeEvent> events;
+            synchronized (nativeLock) {
+                NativeHfpStackBridge lockedBridge = nativeBridge;
+                if (lockedBridge == null) {
+                    return;
+                }
+                events = lockedBridge.setRealtekFirmware(firmware, config == null ? new byte[0] : config);
+                firmwareLoaded = true;
+            }
+            dispatch(events);
         }
-        byte[] firmware = readAsset(FIRMWARE_ASSET);
-        byte[] config = readAsset(CONFIG_ASSET);
-        if (firmware == null || firmware.length == 0) {
-            Logger.e(TAG, "firmware asset missing: " + FIRMWARE_ASSET);
-            return;
-        }
-        NativeHfpStackBridge bridge = bridge();
-        if (bridge == null) {
-            return;
-        }
-        Logger.i(TAG, "load realtek firmware bytes=" + firmware.length + " config=" + (config == null ? 0 : config.length));
-        dispatch(bridge.setRealtekFirmware(firmware, config == null ? new byte[0] : config));
-        firmwareLoaded = true;
     }
 
     /** 绑定目标手机 MAC 并持久化，随后立即发起连接。 */
@@ -372,12 +397,20 @@ public class HfpBridgeController {
             return;
         }
         prefs.setLocalName(normalized);
-        NativeHfpStackBridge bridge = bridge();
-        if (bridge == null) {
+        if (bridge() == null) {
             notify(callback, false, "原生栈未就绪");
             return;
         }
-        dispatch(bridge.setLocalName(normalized));
+        List<HfpNativeEvent> events;
+        synchronized (nativeLock) {
+            NativeHfpStackBridge lockedBridge = nativeBridge;
+            if (lockedBridge == null) {
+                notify(callback, false, "原生栈未就绪");
+                return;
+            }
+            events = lockedBridge.setLocalName(normalized);
+        }
+        dispatch(events);
         publishState(currentState().stage, "蓝牙名称已更新为「" + normalized + "」");
         notify(callback, true, "已保存并重置广播名：「" + normalized + "」，目标手机重新搜索即可看到");
     }
@@ -389,10 +422,14 @@ public class HfpBridgeController {
 
     public void unbindPeer(ResultCallback callback) {
         prefs.setBoundMac("");
-        NativeHfpStackBridge bridge = bridge();
-        if (bridge != null) {
-            dispatch(bridge.clearPeerConfig());
+        List<HfpNativeEvent> events = Collections.emptyList();
+        synchronized (nativeLock) {
+            NativeHfpStackBridge lockedBridge = nativeBridge;
+            if (lockedBridge != null) {
+                events = lockedBridge.clearPeerConfig();
+            }
         }
+        dispatch(events);
         cancelDiscoveryRetry("unbound");
         discoveryDesired = usbTransportReady;
         discoveryRunning = false;
@@ -425,16 +462,25 @@ public class HfpBridgeController {
     }
 
     public void applyPersistedPeerConfig() {
-        NativeHfpStackBridge bridge = bridge();
-        if (bridge == null) {
+        if (bridge() == null) {
             return;
         }
         String mac = prefs.getBoundMac();
         if (mac.isEmpty()) {
             return;
         }
-        dispatch(bridge.setLocalName(prefs.getLocalName()));
-        dispatch(bridge.setPeerConfig(mac, LEGACY_PIN));
+        List<HfpNativeEvent> nameEvents;
+        List<HfpNativeEvent> peerEvents;
+        synchronized (nativeLock) {
+            NativeHfpStackBridge lockedBridge = nativeBridge;
+            if (lockedBridge == null) {
+                return;
+            }
+            nameEvents = lockedBridge.setLocalName(prefs.getLocalName());
+            peerEvents = lockedBridge.setPeerConfig(mac, LEGACY_PIN);
+        }
+        dispatch(nameEvents);
+        dispatch(peerEvents);
     }
 
     /**
@@ -462,7 +508,15 @@ public class HfpBridgeController {
         if (!discoveryRunning) {
             clearDiscovered();
         }
-        List<HfpNativeEvent> events = bridge.startDiscovery();
+        List<HfpNativeEvent> events;
+        synchronized (nativeLock) {
+            NativeHfpStackBridge lockedBridge = nativeBridge;
+            if (lockedBridge == null) {
+                notify(callback, false, "原生栈未就绪");
+                return;
+            }
+            events = lockedBridge.startDiscovery();
+        }
         dispatch(events);
 
         boolean deferred = false;
@@ -560,11 +614,17 @@ public class HfpBridgeController {
      */
     @Nullable
     public String sendAtCommandChecked(String command) {
-        NativeHfpStackBridge bridge = bridge();
-        if (bridge == null || !usbTransportReady) {
+        if (!usbTransportReady) {
             return "USB 蓝牙适配器未就绪";
         }
-        List<HfpNativeEvent> events = bridge.sendAtCommand(command);
+        List<HfpNativeEvent> events;
+        synchronized (nativeLock) {
+            NativeHfpStackBridge lockedBridge = nativeBridge;
+            if (lockedBridge == null) {
+                return "USB 蓝牙适配器未就绪";
+            }
+            events = lockedBridge.sendAtCommand(command);
+        }
         dispatch(events);
         return HfpLinkStateTracker.checkAtDispatchError(events);
     }
@@ -578,65 +638,109 @@ public class HfpBridgeController {
     public void updateScoTransport(int fileDescriptor, int interfaceNumber, int alternateSetting,
                                    int inEndpointAddress, int outEndpointAddress,
                                    int inMaxPacketSize, int outMaxPacketSize) {
-        NativeHfpStackBridge bridge = bridge();
-        if (bridge == null) {
-            return;
+        List<HfpNativeEvent> events;
+        synchronized (nativeLock) {
+            NativeHfpStackBridge lockedBridge = nativeBridge;
+            if (lockedBridge == null) {
+                return;
+            }
+            events = lockedBridge.updateNativeScoTransport(fileDescriptor, interfaceNumber, alternateSetting,
+                    inEndpointAddress, outEndpointAddress, inMaxPacketSize, outMaxPacketSize);
         }
-        dispatch(bridge.updateNativeScoTransport(fileDescriptor, interfaceNumber, alternateSetting,
-                inEndpointAddress, outEndpointAddress, inMaxPacketSize, outMaxPacketSize));
+        dispatch(events);
     }
 
     /** 停止原生 SCO 传输并派发其结束事件。 */
     public void stopScoTransport(String reason) {
-        NativeHfpStackBridge bridge = bridge();
-        if (bridge == null) {
-            return;
+        List<HfpNativeEvent> events;
+        synchronized (nativeLock) {
+            NativeHfpStackBridge lockedBridge = nativeBridge;
+            if (lockedBridge == null) {
+                return;
+            }
+            events = lockedBridge.stopNativeScoTransport(reason);
         }
-        dispatch(bridge.stopNativeScoTransport(reason));
+        dispatch(events);
     }
 
-    public void feedIncoming(byte[] bytes) {        NativeHfpStackBridge bridge = bridge();
-        if (bridge == null || bytes == null || bytes.length == 0) {
+    public void feedIncoming(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) {
             return;
         }
-        dispatch(bridge.feedIncoming(bytes, System.currentTimeMillis()));
+        List<HfpNativeEvent> events;
+        synchronized (nativeLock) {
+            NativeHfpStackBridge lockedBridge = nativeBridge;
+            if (lockedBridge == null) {
+                return;
+            }
+            events = lockedBridge.feedIncoming(bytes, System.currentTimeMillis());
+        }
+        dispatch(events);
     }
 
     public void tick() {
-        NativeHfpStackBridge bridge = nativeBridge;
-        if (bridge == null || !usbTransportReady) {
+        if (!usbTransportReady) {
             return;
         }
-        dispatch(bridge.tick(System.currentTimeMillis()));
+        List<HfpNativeEvent> events;
+        synchronized (nativeLock) {
+            NativeHfpStackBridge lockedBridge = nativeBridge;
+            if (lockedBridge == null) {
+                return;
+            }
+            events = lockedBridge.tick(System.currentTimeMillis());
+        }
+        dispatch(events);
     }
 
     public void forceControlLinkReconnect(String reason) {
-        NativeHfpStackBridge bridge = bridge();
-        if (bridge != null) {
-            dispatch(bridge.forceControlLinkReconnect(reason));
+        List<HfpNativeEvent> events;
+        synchronized (nativeLock) {
+            NativeHfpStackBridge lockedBridge = nativeBridge;
+            if (lockedBridge == null) {
+                return;
+            }
+            events = lockedBridge.forceControlLinkReconnect(reason);
         }
+        dispatch(events);
     }
 
     public void forceScoReconnect(String reason) {
-        NativeHfpStackBridge bridge = bridge();
-        if (bridge != null) {
-            dispatch(bridge.forceScoReconnect(reason));
+        List<HfpNativeEvent> events;
+        synchronized (nativeLock) {
+            NativeHfpStackBridge lockedBridge = nativeBridge;
+            if (lockedBridge == null) {
+                return;
+            }
+            events = lockedBridge.forceScoReconnect(reason);
         }
+        dispatch(events);
     }
 
     public void injectScoAudio(byte[] pcmChunk) {
-        NativeHfpStackBridge bridge = bridge();
-        if (bridge != null && pcmChunk != null && pcmChunk.length > 0) {
-            dispatch(bridge.injectScoAudio(pcmChunk));
+        if (pcmChunk == null || pcmChunk.length == 0) {
+            return;
         }
+        List<HfpNativeEvent> events;
+        synchronized (nativeLock) {
+            NativeHfpStackBridge lockedBridge = nativeBridge;
+            if (lockedBridge == null) {
+                return;
+            }
+            events = lockedBridge.injectScoAudio(pcmChunk);
+        }
+        dispatch(events);
     }
 
     public void close() {
-        NativeHfpStackBridge bridge = nativeBridge;
-        nativeBridge = null;
         firmwareLoaded = false;
-        if (bridge != null) {
-            bridge.close();
+        synchronized (nativeLock) {
+            NativeHfpStackBridge bridge = nativeBridge;
+            nativeBridge = null;
+            if (bridge != null) {
+                bridge.onUsbTransportDisconnected();
+                bridge.close();
+            }
         }
         linkStateTracker.reset();
         publishState(HfpNativeEvent.Stage.IDLE, "链路已关闭");
@@ -681,7 +785,7 @@ public class HfpBridgeController {
                     sink.writeHciPacket(event.payload);
                 }
             } else if (event.isScoAudio()) {
-                scoRxAudioFrames++;
+                scoRxAudioFrames.incrementAndGet();
                 ScoAudioBridge bridge = scoAudioBridge;
                 if (bridge != null) {
                     bridge.onScoPacket(event.payload);
@@ -719,7 +823,7 @@ public class HfpBridgeController {
                 if (scoActiveSinceMs <= 0L) scoActiveSinceMs = System.currentTimeMillis();
             } else {
                 scoActiveSinceMs = 0L;
-                scoRxAudioFrames = 0L;
+                scoRxAudioFrames.set(0L);
             }
             if (safeMessage.contains("start HCI inquiry")) {
                 discoveryRunning = true;
@@ -755,8 +859,8 @@ public class HfpBridgeController {
     public int getLastStage() { return lastStage; }
     public boolean isScoLinkOpen() { return scoLinkOpen; }
     public long getScoActiveSinceMs() { return scoActiveSinceMs; }
-    public long getScoRxAudioFrames() { return scoRxAudioFrames; }
-    public void resetScoRxProbeWindow() { scoActiveSinceMs = System.currentTimeMillis(); scoRxAudioFrames = 0L; }
+    public long getScoRxAudioFrames() { return scoRxAudioFrames.get(); }
+    public void resetScoRxProbeWindow() { scoActiveSinceMs = System.currentTimeMillis(); scoRxAudioFrames.set(0L); }
 
     /** 最近一次链路阶段变化的时间（用于恢复决策的「链路仍在推进」判断）。 */
     public long getLastStageChangeAtMs() {

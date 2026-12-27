@@ -86,7 +86,8 @@ public final class CallAnsweringDetector {
                     + "|(?:通话助手|电话助手|来电助手|小布|小艺|小爱).{0,12}(?:已拒接|拒接|挂断|挂机|已为您留言结束))");
 
     private static final Pattern ENTERPRISE_RBT_WAIT_PATTERN = Pattern.compile(
-            "(?:欢迎致电|感谢致电|正在为您接通|正在为您转接|电话正在接通中|请不要挂机|请稍候|稍等片刻|来电彩铃|视频彩铃)");
+            "(?:欢迎致电|感谢致电|正在为您(?:接通|转接)|电话正在接通中|请不要挂机|来电彩铃|视频彩铃"
+                    + "|(?:为您转接|接通中|分机|按.?键|彩铃).{0,10}(?:请稍候|稍等片刻))");
 
     private static final Pattern IN_ASSISTANT_END_PATTERN = Pattern.compile(
             "(?:已(?:为您|帮您)?(?:记录|转告|传达|发送给机主|留言)"

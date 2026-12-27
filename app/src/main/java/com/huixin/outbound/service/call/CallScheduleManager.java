@@ -91,6 +91,15 @@ public final class CallScheduleManager {
                 .apply();
     }
 
+    static long getNotifiedRemindAt(Context context, long reminderId) {
+        if (context == null || reminderId <= 0L) {
+            return Long.MIN_VALUE;
+        }
+        return context.getApplicationContext()
+                .getSharedPreferences(NOTIFIED_PREFS, Context.MODE_PRIVATE)
+                .getLong(KEY_PREFIX + reminderId, Long.MIN_VALUE);
+    }
+
     static CallbackReminderEntity selectNextUnnotifiedReminder(
             List<CallbackReminderEntity> pending, NotifiedLookup lookup) {
         if (pending == null || pending.isEmpty()) {

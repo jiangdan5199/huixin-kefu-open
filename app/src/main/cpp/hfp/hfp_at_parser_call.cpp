@@ -62,16 +62,6 @@ void HfpStackEngine::handleCallIndicators(
         return normalized;
     };
 
-    auto maskNumberForLog = [](const std::string& num) -> std::string {
-        if (num.size() >= 11) {
-            return num.substr(0, 3) + "****" + num.substr(num.size() - 4);
-        }
-        if (num.size() >= 7) {
-            return num.substr(0, 2) + "****" + num.substr(num.size() - 2);
-        }
-        return num;
-    };
-
     auto emitCallPartyNumber = [&](const std::string& raw, const std::string& prefix, const std::string& source) {
         const std::string normalized = normalizeCallerNumber(raw);
         if (normalized.empty()) {
@@ -330,7 +320,13 @@ void HfpStackEngine::handleCallIndicators(
             callSetupActive_ = true;
             callIndicatorValue_ = 0;
             callSetupIndicatorValue_ = clccSetupValue;
-        } else if (!clccHasHeld) {
+        } else if (clccHasHeld) {
+            if (scoReason19VerifyPending_) {
+                scoReason19VerifyPending_ = false;
+                scoReason19ClccSent_ = false;
+                emitStatus(out, STAGE_READY, "HFP call event sco_audio_preempted");
+            }
+        } else {
             callActive_ = false;
             callSetupActive_ = false;
             callIndicatorValue_ = 0;
@@ -366,7 +362,12 @@ void HfpStackEngine::handleCallIndicators(
     } else if (
         scoReason19VerifyPending_ &&
         scoReason19ClccSent_ &&
-        upperText.find("OK") != std::string::npos
+        upperText.find("OK") != std::string::npos &&
+        upperText.find('+') == std::string::npos &&
+        upperText.find("ERROR") == std::string::npos &&
+        upperText.find("RING") == std::string::npos &&
+        upperText.find("BUSY") == std::string::npos &&
+        upperText.find("NO CARRIER") == std::string::npos
     ) {
         // AT+CLCC 返回空列表（OK 且无 +CLCC 项）→ 远端确实已挂断
         context.observedCallSignal = true;

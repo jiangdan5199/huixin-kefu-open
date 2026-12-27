@@ -214,7 +214,13 @@ public final class HfpPairingDialog {
                         controller.observeDiscovered().getValue(), false, triggerDiscoveryRef[0]);
             }
         };
-        controller.observeState().observeForever(stateObserver);
+        final androidx.lifecycle.LifecycleOwner owner = context instanceof androidx.lifecycle.LifecycleOwner
+                ? (androidx.lifecycle.LifecycleOwner) context : null;
+        if (owner != null) {
+            controller.observeState().observe(owner, stateObserver);
+        } else {
+            controller.observeState().observeForever(stateObserver);
+        }
 
         final Observer<List<DiscoveredDevice>> discoveredObserver = devices -> {
             deviceList.removeAllViews();
@@ -243,7 +249,11 @@ public final class HfpPairingDialog {
                 discoveredObserver.onChanged(controller.observeDiscovered().getValue());
             }
         };
-        controller.observeDiscovered().observeForever(discoveredObserver);
+        if (owner != null) {
+            controller.observeDiscovered().observe(owner, discoveredObserver);
+        } else {
+            controller.observeDiscovered().observeForever(discoveredObserver);
+        }
 
         saveNameButton.setOnClickListener(v -> controller.applyLocalName(
                 nameInput.getText().toString(),
@@ -332,14 +342,35 @@ public final class HfpPairingDialog {
 
         closeButton.setOnClickListener(v -> dialogRef.dismiss());
         doneButton.setOnClickListener(v -> dialogRef.dismiss());
-        dialog.setOnDismissListener(d -> {
+        final boolean[] cleanedUp = {false};
+        final androidx.lifecycle.LifecycleEventObserver[] lifecycleObserverRef = {null};
+        final Runnable cleanup = () -> {
+            if (cleanedUp[0]) {
+                return;
+            }
+            cleanedUp[0] = true;
+            if (owner != null && lifecycleObserverRef[0] != null) {
+                owner.getLifecycle().removeObserver(lifecycleObserverRef[0]);
+            }
             BluetoothStateHelper.unregisterStateReceiver(context, btReceiver);
             controller.removeStatusListener(statusEventListener);
             controller.observeState().removeObserver(stateObserver);
             controller.observeDiscovered().removeObserver(discoveredObserver);
             dongle.removeListener(usbListener);
             uiHandler.removeCallbacksAndMessages(null);
-        });
+        };
+        if (owner != null) {
+            lifecycleObserverRef[0] = (source, event) -> {
+                if (event == androidx.lifecycle.Lifecycle.Event.ON_DESTROY) {
+                    cleanup.run();
+                    if (dialogRef.isShowing()) {
+                        dialogRef.dismiss();
+                    }
+                }
+            };
+            owner.getLifecycle().addObserver(lifecycleObserverRef[0]);
+        }
+        dialog.setOnDismissListener(d -> cleanup.run());
         dialog.show();
 
         if (autoSearch) {

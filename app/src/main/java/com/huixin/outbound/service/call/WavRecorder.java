@@ -42,7 +42,9 @@ public class WavRecorder {
     private OutputStream out;
     private boolean recording;
     private boolean broken;
+    private boolean canceled;
     private long dataBytes;
+    private Thread writerThread;
 
     public WavRecorder(File file, int sampleRate) {
         this.file = file;
@@ -51,7 +53,7 @@ public class WavRecorder {
         this.padThresholdBytes = Math.max(2, bytesPerMs * PAD_AFTER_MS);
     }
 
-    /** 创建文件并写入占位 WAV 头。 */
+    /** 创建文件、写入占位 WAV 头并启动独立异步写盘线程，避免音频采集/播报线程被磁盘 flush 阻塞。 */
     public void start() throws IOException {
         synchronized (lock) {
             if (recording) {
@@ -65,14 +67,19 @@ public class WavRecorder {
             out.write(buildWavHeader(0L));
             dataBytes = 0L;
             broken = false;
+            canceled = false;
             left.clear();
             right.clear();
             recording = true;
+            Thread writer = new Thread(this::runWriterLoop, "hx-wav-writer");
+            writer.setDaemon(true);
+            writerThread = writer;
+            writer.start();
             Logger.i(TAG, "start recording " + file.getName() + " sampleRate=" + sampleRate);
         }
     }
 
-    /** 客户声道（8kHz/16kHz 16-bit 单声道 PCM）。 */
+    /** 客户声道（8kHz/16kHz 16-bit 单声道 PCM），仅入内存缓冲并唤醒写盘线程。 */
     public void writeLeft(byte[] pcm16Mono) {
         if (pcm16Mono == null || pcm16Mono.length == 0) {
             return;
@@ -82,11 +89,11 @@ public class WavRecorder {
                 return;
             }
             left.append(pcm16Mono, 0, pcm16Mono.length);
-            drainLocked(false);
+            lock.notifyAll();
         }
     }
 
-    /** AI 声道（8kHz/16kHz 16-bit 单声道 PCM）。 */
+    /** AI 声道（8kHz/16kHz 16-bit 单声道 PCM），仅入内存缓冲并唤醒写盘线程。 */
     public void writeRight(byte[] pcm16Mono) {
         if (pcm16Mono == null || pcm16Mono.length == 0) {
             return;
@@ -96,34 +103,95 @@ public class WavRecorder {
                 return;
             }
             right.append(pcm16Mono, 0, pcm16Mono.length);
-            drainLocked(false);
+            lock.notifyAll();
         }
     }
 
-    /** 结束录音：把两侧残余全部落盘（缺失一侧补静音），关闭流并回写真实数据长度。 */
+    /** 结束录音：停止异步写盘线程，把两侧残余全部落盘并回写真实 WAV 数据长度。 */
     public void stop() {
+        Thread writer;
         synchronized (lock) {
-            if (!recording) {
+            if (!recording && out == null) {
                 return;
             }
             recording = false;
-            drainLocked(true);
-            closeStreamLocked();
-            rewriteHeaderLocked();
-            Logger.i(TAG, "stop recording bytes=" + dataBytes + " durationMs=" + getDurationMs());
+            writer = writerThread;
+            writerThread = null;
+            lock.notifyAll();
+        }
+        joinWriterQuietly(writer);
+        synchronized (lock) {
+            if (!canceled && out != null) {
+                drainLocked(true);
+                closeStreamLocked();
+                rewriteHeaderLocked();
+                Logger.i(TAG, "stop recording bytes=" + dataBytes + " durationMs=" + getDurationMs());
+            }
         }
     }
 
     /** 关闭并删除文件（用于录音失败或通话被丢弃）。 */
     public void cancel() {
+        Thread writer;
         synchronized (lock) {
             recording = false;
+            canceled = true;
+            writer = writerThread;
+            writerThread = null;
+            lock.notifyAll();
+        }
+        joinWriterQuietly(writer);
+        synchronized (lock) {
             closeStreamLocked();
             if (file.exists() && !file.delete()) {
                 Logger.w(TAG, "delete recording failed: " + file.getName());
             }
             left.clear();
             right.clear();
+        }
+    }
+
+    private void runWriterLoop() {
+        while (true) {
+            synchronized (lock) {
+                while (recording && !canceled && !broken && !hasDrainableDataLocked()) {
+                    try {
+                        lock.wait(100L);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+                if (canceled || broken) {
+                    return;
+                }
+                drainLocked(false);
+                if (!recording) {
+                    return;
+                }
+            }
+        }
+    }
+
+    private boolean hasDrainableDataLocked() {
+        int leftBytes = left.size();
+        int rightBytes = right.size();
+        int paired = Math.min(leftBytes, rightBytes) & ~1;
+        if (paired > 0) {
+            return true;
+        }
+        int ahead = Math.max(leftBytes, rightBytes) & ~1;
+        return ahead >= padThresholdBytes;
+    }
+
+    private static void joinWriterQuietly(Thread writer) {
+        if (writer == null || writer == Thread.currentThread()) {
+            return;
+        }
+        try {
+            writer.join(1500L);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
         }
     }
 

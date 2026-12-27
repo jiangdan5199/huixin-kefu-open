@@ -36,13 +36,15 @@ public final class TaskRepository {
 
     private static volatile TaskRepository instance;
 
+    private final Context appContext;
     private final AppDatabase db;
     private final TaskDao taskDao;
     private final CustomerDao customerDao;
     private final CallDao callDao;
 
     private TaskRepository(Context context) {
-        this.db = AppDatabase.get(context.getApplicationContext());
+        this.appContext = context.getApplicationContext();
+        this.db = AppDatabase.get(this.appContext);
         this.taskDao = db.taskDao();
         this.customerDao = db.customerDao();
         this.callDao = db.callDao();
@@ -91,7 +93,10 @@ public final class TaskRepository {
     }
 
     public void delete(long id, RepositoryCallback<Boolean> cb) {
-        Repositories.run(() -> taskDao.deleteById(id), cb);
+        Repositories.run(() -> {
+            taskDao.deleteById(id);
+            com.huixin.outbound.service.call.OutboundCallService.refresh(appContext);
+        }, cb);
     }
 
     public void setStatus(long taskId, String status, RepositoryCallback<Boolean> cb) {
@@ -284,8 +289,10 @@ public final class TaskRepository {
         int connected = 0;
         int highIntent = 0;
         for (TaskQueueItemEntity item : queue) {
-            // 队列中仍为 PENDING 的号码说明在本任务内尚未拨出，不得被其他历史任务污染计数
-            boolean attempted = !TaskQueueItemEntity.STATUS_PENDING.equals(item.callStatus);
+            // 队列中仍为 PENDING 且未重呼过的号码说明在本任务内尚未拨出，不得被其他历史任务污染计数；
+            // 已进入重呼冷却期（PENDING 但 retryCount > 0）的号码应计入已呼。
+            boolean attempted = !TaskQueueItemEntity.STATUS_PENDING.equals(item.callStatus)
+                    || item.retryCount > 0;
             boolean itemConnected = TaskQueueItemEntity.STATUS_CONNECTED.equals(item.callStatus);
             boolean itemHighIntent = false;
             if (itemConnected) {

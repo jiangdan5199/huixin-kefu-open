@@ -71,6 +71,7 @@ public class CallSessionManager {
     private ScheduledFuture<?> tickFuture;
     private ScheduledFuture<?> supervisorFuture;
     private int earlyMediaVoicedFrames;
+    private int idleTickDivider;
     private long lastIncomingAlertAtMs;
 
     private Context appContext;
@@ -160,10 +161,18 @@ public class CallSessionManager {
                 return;
             }
             try {
-                hfpController.tick();
-                checkCustomerSilence();
-                checkDialWatchdog();
-                checkMaxDuration();
+                boolean activeHardware = callActive
+                        || (hfpController != null && hfpController.isUsbTransportReady() && !hfpController.isHfpReady());
+                if (activeHardware || (idleTickDivider++ % 10 == 0)) {
+                    if (hfpController != null && hfpController.isUsbTransportReady()) {
+                        hfpController.tick();
+                    }
+                }
+                if (callActive) {
+                    checkCustomerSilence();
+                    checkDialWatchdog();
+                    checkMaxDuration();
+                }
             } catch (Exception error) {
                 Logger.w(TAG, "hfp tick failed", error);
             }
@@ -346,93 +355,93 @@ public class CallSessionManager {
             if (appContext != null) {
                 return;
             }
-        }
-        this.appContext = context.getApplicationContext();
-        this.prefs = SecurePrefsManager.get(appContext);
-        this.hfpController = HfpBridgeController.get(appContext);
-        this.usbTransport = RawUsbTransport.get();
-        this.linkSupervisor = new CallLinkSupervisor(appContext, hfpController, usbTransport);
-        this.audioRouter = ScoAudioRouter.get();
-        this.sensitiveWordFilter = SensitiveWordFilter.get();
-        this.sensitiveWordFilter.loadAsync(appContext);
-        this.markerDetector.load(appContext);
+            this.appContext = context.getApplicationContext();
+            this.prefs = SecurePrefsManager.get(appContext);
+            this.hfpController = HfpBridgeController.get(appContext);
+            this.usbTransport = RawUsbTransport.get();
+            this.linkSupervisor = new CallLinkSupervisor(appContext, hfpController, usbTransport);
+            this.audioRouter = ScoAudioRouter.get();
+            this.sensitiveWordFilter = SensitiveWordFilter.get();
+            this.sensitiveWordFilter.loadAsync(appContext);
+            this.markerDetector.load(appContext);
 
-        hfpController.setHciPacketSink(usbTransport);
-        hfpController.setScoAudioBridge(audioRouter);
-        hfpController.setWhisperSink(WhisperQueue.get());
-        hfpController.registerCallLink();
+            hfpController.setHciPacketSink(usbTransport);
+            hfpController.setScoAudioBridge(audioRouter);
+            hfpController.setWhisperSink(WhisperQueue.get());
+            hfpController.registerCallLink();
 
-        usbTransport.setIncomingPacketListener(hfpController::feedIncoming);
-        usbTransport.setScoTransportListener(new RawUsbTransport.ScoTransportListener() {
-            @Override
-            public void onScoTransportReady(int fileDescriptor, int interfaceNumber, int alternateSetting,
-                                            int inEndpointAddress, int outEndpointAddress,
-                                            int inMaxPacketSize, int outMaxPacketSize) {
-                linkSupervisor.onScoTransportReady(fileDescriptor, interfaceNumber, alternateSetting,
-                        inEndpointAddress, outEndpointAddress, inMaxPacketSize, outMaxPacketSize);
-            }
+            usbTransport.setIncomingPacketListener(hfpController::feedIncoming);
+            usbTransport.setScoTransportListener(new RawUsbTransport.ScoTransportListener() {
+                @Override
+                public void onScoTransportReady(int fileDescriptor, int interfaceNumber, int alternateSetting,
+                                                int inEndpointAddress, int outEndpointAddress,
+                                                int inMaxPacketSize, int outMaxPacketSize) {
+                    linkSupervisor.onScoTransportReady(fileDescriptor, interfaceNumber, alternateSetting,
+                            inEndpointAddress, outEndpointAddress, inMaxPacketSize, outMaxPacketSize);
+                }
 
-            @Override
-            public void onScoTransportStopped(String reason) {
-                linkSupervisor.onScoTransportStopped(reason);
-            }
-        });
-        usbTransport.setTransportErrorListener(reason -> {
-            Logger.w(TAG, "usb transport error callback reason=" + reason);
-            onUsbDetached();
-            UsbBtDongleManager.getInstance(appContext).markTransportFailed(null, reason);
-        });
+                @Override
+                public void onScoTransportStopped(String reason) {
+                    linkSupervisor.onScoTransportStopped(reason);
+                }
+            });
+            usbTransport.setTransportErrorListener(reason -> {
+                Logger.w(TAG, "usb transport error callback reason=" + reason);
+                onUsbDetached();
+                UsbBtDongleManager.getInstance(appContext).markTransportFailed(null, reason);
+            });
 
-        audioRouter.setDownlinkSink((pcm, sampleRate) -> {
-            BailianDuplexVoiceEngine engine = voiceEngine;
-            if (engine == null || !callActive) {
-                return;
-            }
-            if (connectedAtMs <= 0L) {
-                if (dialStartedAtMs > 0L && pcm != null && pcm.length >= 4) {
-                    if (computePcmRms(pcm) > 240.0d) {
-                        earlyMediaVoicedFrames++;
-                        if (earlyMediaVoicedFrames >= 3) {
-                            engine.startEarlyMediaAsrOnly();
+            audioRouter.setDownlinkSink((pcm, sampleRate) -> {
+                BailianDuplexVoiceEngine engine = voiceEngine;
+                if (engine == null || !callActive) {
+                    return;
+                }
+                if (connectedAtMs <= 0L) {
+                    if (dialStartedAtMs > 0L && pcm != null && pcm.length >= 4) {
+                        if (computePcmRms(pcm) > 240.0d) {
+                            earlyMediaVoicedFrames++;
+                            if (earlyMediaVoicedFrames >= 3) {
+                                engine.startEarlyMediaAsrOnly();
+                            }
+                        }
+                        if (engine.hasEarlyMediaAsr()) {
+                            int asrRate = bailianConfig == null ? 8000 : bailianConfig.getAsrSampleRate();
+                            byte[] frame = sampleRate == asrRate ? pcm : PcmResampler.resampleTo(pcm, sampleRate, asrRate);
+                            engine.pushDownlinkAudio(frame);
                         }
                     }
-                    if (engine.hasEarlyMediaAsr()) {
-                        int asrRate = bailianConfig == null ? 8000 : bailianConfig.getAsrSampleRate();
-                        byte[] frame = sampleRate == asrRate ? pcm : PcmResampler.resampleTo(pcm, sampleRate, asrRate);
-                        engine.pushDownlinkAudio(frame);
+                    return;
+                }
+                int asrRate = bailianConfig == null ? 8000 : bailianConfig.getAsrSampleRate();
+                byte[] frame = sampleRate == asrRate ? pcm : PcmResampler.resampleTo(pcm, sampleRate, asrRate);
+                engine.pushDownlinkAudio(frame);
+            });
+            audioRouter.setUplinkWriter(pcm -> {
+                if (hfpController != null) {
+                    hfpController.injectScoAudio(pcm);
+                }
+            });
+
+            UsbBtDongleManager.getInstance(appContext).addListener(new UsbBtDongleManager.Listener() {
+                @Override
+                public void onUsbStateChanged(int state, UsbDevice device) {
+                    if (state == UsbBtDongleManager.STATE_DETACHED) {
+                        onUsbDetached();
                     }
                 }
-                return;
-            }
-            int asrRate = bailianConfig == null ? 8000 : bailianConfig.getAsrSampleRate();
-            byte[] frame = sampleRate == asrRate ? pcm : PcmResampler.resampleTo(pcm, sampleRate, asrRate);
-            engine.pushDownlinkAudio(frame);
-        });
-        audioRouter.setUplinkWriter(pcm -> {
-            if (hfpController != null) {
-                hfpController.injectScoAudio(pcm);
-            }
-        });
 
-        UsbBtDongleManager.getInstance(appContext).addListener(new UsbBtDongleManager.Listener() {
-            @Override
-            public void onUsbStateChanged(int state, UsbDevice device) {
-                if (state == UsbBtDongleManager.STATE_DETACHED) {
-                    onUsbDetached();
+                @Override
+                public void onUsbConnectionReady(UsbDevice device, UsbDeviceConnection connection) {
+                    openUsbTransport(device, connection);
                 }
-            }
+            });
 
-            @Override
-            public void onUsbConnectionReady(UsbDevice device, UsbDeviceConnection connection) {
-                openUsbTransport(device, connection);
-            }
-        });
-
-        hfpController.addStatusListener(this::onHfpStateChanged);
-        // 固件必须在 USB 传输就绪之前预加载（与参考实现一致），否则原生栈初始化时会跳过 Realtek 补丁
-        hfpController.preloadFirmware();
-        UsbBtDongleManager.getInstance(appContext).start();
-        startTick();
+            hfpController.addStatusListener(this::onHfpStateChanged);
+            // 固件必须在 USB 传输就绪之前预加载（与参考实现一致），否则原生栈初始化时会跳过 Realtek 补丁
+            hfpController.preloadFirmware();
+            UsbBtDongleManager.getInstance(appContext).start();
+            startTick();
+        }
     }
 
     private void openUsbTransport(UsbDevice device, UsbDeviceConnection connection) {
@@ -565,6 +574,34 @@ public class CallSessionManager {
             this.activeCustomerId = customerId;
             this.activeCustomerName = customerName == null ? "" : customerName;
             this.activePhone = phone == null ? "" : phone;
+        }
+    }
+
+    /** 同步人工接管与恢复 AI 控制时的静默/看门狗状态，避免接管期间或交还 AI 后误挂断。 */
+    public void setHumanTakeover(boolean takeover) {
+        if (!callActive) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (takeover) {
+            openingCoordinator.reset();
+            deferredMidSpeechAnswer = "";
+            silenceFinalHangupArmed = false;
+            silenceHangupDeadlineMs = 0L;
+            silenceForceEndDeadlineMs = 0L;
+            humanHandoffPendingAtMs = 0L;
+            mainHandler.removeCallbacks(hangupRunnable);
+            BailianDuplexVoiceEngine eng = voiceEngine;
+            if (eng != null) {
+                eng.cancelAndFlushReply();
+            }
+        } else {
+            lastCustomerSpeechAtMs = now;
+            lastSilenceCheckAtMs = now;
+            silenceProbeCount = 0;
+            silenceFinalHangupArmed = false;
+            silenceHangupDeadlineMs = 0L;
+            silenceForceEndDeadlineMs = 0L;
         }
     }
 
@@ -744,8 +781,10 @@ public class CallSessionManager {
         final BailianDuplexVoiceEngine engineForAnalysis = voiceEngine;
         long[] usageStats = engineForAnalysis != null
                 ? engineForAnalysis.getUsageStats() : new long[]{0L, 0L, 0L};
+        int asrBillingSec = Math.max(physicallyConnected ? durationSec : 0,
+                engineForAnalysis != null ? engineForAnalysis.getActiveAsrSeconds() : 0);
         int estimatedCostMilliYuan = CallCostEstimator.estimateMilliYuan(
-                physicallyConnected ? durationSec : 0, usageStats[0], usageStats[1], usageStats[2]);
+                asrBillingSec, usageStats[0], usageStats[1], usageStats[2]);
         int recordedBargeIns = bargeInCount;
         int recordedSilenceProbes = totalSilenceProbes;
         int recordedSilenceRecoveries = silenceRecoveredCount;
@@ -760,9 +799,6 @@ public class CallSessionManager {
         WavRecorder recorderBeforeStop = recorder;
         stopAudioAndEngine();
         if (!effectiveConnected) {
-            if (recorderBeforeStop != null) {
-                recorderBeforeStop.cancel();
-            }
             recordingPath = "";
         }
         if (invalidNumberDetected && customerId > 0L) {
@@ -770,14 +806,36 @@ public class CallSessionManager {
                     customerId, "D", CustomerDncPolicy.STATUS_INVALID_NUMBER,
                     true, effectiveMissReason, null);
         }
-        CallPostProcessor.finishCall(appContext, prefs, engineForAnalysis, recordId, attemptId,
-                customerId, customerName, phone, effectiveConnected,
-                physicallyConnected ? durationSec : 0, recordingPath, effectiveMissReason, lines,
-                recordedBargeIns, recordedSilenceProbes, recordedSilenceRecoveries,
-                recordedCustomerTurns, estimatedCostMilliYuan, pendingTodoNote);
-        CallSession.get().end();
-        if (listener != null) {
-            listener.onCallEnded(recordId, attemptId);
+        final String finalRecordingPath = recordingPath;
+        final String finalMissReason = effectiveMissReason;
+        final boolean finalConnected = effectiveConnected;
+        final int finalDuration = physicallyConnected ? durationSec : 0;
+        Runnable finalizeCall = () -> {
+            if (recorderBeforeStop != null) {
+                try {
+                    if (finalConnected) {
+                        recorderBeforeStop.stop();
+                    } else {
+                        recorderBeforeStop.cancel();
+                    }
+                } catch (Exception error) {
+                    Logger.w(TAG, "finalize recorder failed", error);
+                }
+            }
+            CallPostProcessor.finishCall(appContext, prefs, engineForAnalysis, recordId, attemptId,
+                    customerId, customerName, phone, finalConnected,
+                    finalDuration, finalRecordingPath, finalMissReason, lines,
+                    recordedBargeIns, recordedSilenceProbes, recordedSilenceRecoveries,
+                    recordedCustomerTurns, estimatedCostMilliYuan, pendingTodoNote);
+            CallSession.get().end();
+            if (listener != null) {
+                listener.onCallEnded(recordId, attemptId);
+            }
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            AppExecutors.audio().execute(finalizeCall);
+        } else {
+            finalizeCall.run();
         }
     }
 
@@ -796,17 +854,7 @@ public class CallSessionManager {
             engine.stop();
         }
         audioRouter.stopCallAudio();
-        WavRecorder current = recorder;
         recorder = null;
-        if (current != null) {
-            AppExecutors.audio().execute(() -> {
-                try {
-                    current.stop();
-                } catch (Exception error) {
-                    Logger.w(TAG, "stop recorder failed", error);
-                }
-            });
-        }
         StageIntentOrchestrator orchestratorRef = orchestrator;
         orchestrator = null;
         if (orchestratorRef != null) {
@@ -878,6 +926,11 @@ public class CallSessionManager {
             lastCustomerSpeechAtMs = System.currentTimeMillis();
             silenceProbeCount = 0;
             silenceFinalHangupArmed = false;
+            silenceHangupDeadlineMs = 0L;
+            if (!errorHangupTriggered) {
+                silenceForceEndDeadlineMs = 0L;
+                mainHandler.removeCallbacks(hangupRunnable);
+            }
             if (answerable && text != null && !text.trim().isEmpty()) {
                 deferredMidSpeechAnswer = text.trim();
             }
@@ -903,6 +956,11 @@ public class CallSessionManager {
             lastCustomerSpeechAtMs = System.currentTimeMillis();
             silenceProbeCount = 0;
             silenceFinalHangupArmed = false;
+            silenceHangupDeadlineMs = 0L;
+            if (!errorHangupTriggered) {
+                silenceForceEndDeadlineMs = 0L;
+                mainHandler.removeCallbacks(hangupRunnable);
+            }
             humanHandoffPendingAtMs = 0L;
             consecutiveEngineErrors = 0;
             customerTurnCount++;
@@ -912,7 +970,7 @@ public class CallSessionManager {
             }
             CallSession.get().updateSpeaking(false, false);
             CallSession.get().appendTranscript(new TranscriptLine(
-                    TranscriptLine.ROLE_CUSTOMER, text, relativeMs(beginMs), resolveMarker(text)));
+                    TranscriptLine.ROLE_CUSTOMER, text, relativeMs(beginMs), resolveCustomerMarker(text)));
 
             if (!CallSession.get().current().humanTakeover) {
                 long elapsed = connectedAtMs > 0L ? Math.max(0L, System.currentTimeMillis() - connectedAtMs) : 0L;
@@ -1032,6 +1090,11 @@ public class CallSessionManager {
             deferredMidSpeechAnswer = "";
             lastCustomerSpeechAtMs = System.currentTimeMillis();
             silenceProbeCount = 0;
+            silenceFinalHangupArmed = false;
+            silenceHangupDeadlineMs = 0L;
+            if (!errorHangupTriggered) {
+                silenceForceEndDeadlineMs = 0L;
+            }
             boolean audible = speech != null && speech.anythingSpoken;
             if (audible) {
                 bargeInCount++;
@@ -1211,6 +1274,10 @@ public class CallSessionManager {
         return CallPostProcessor.checkSensitiveAndAlert(
                 appContext, prefs, sensitiveWordFilter, listener, text)
                 ? TranscriptLine.MARKER_SENSITIVE : markerDetector.detect(text);
+    }
+
+    private String resolveCustomerMarker(String text) {
+        return markerDetector.detect(text);
     }
 
     private long relativeMs(long asrBeginMs) {

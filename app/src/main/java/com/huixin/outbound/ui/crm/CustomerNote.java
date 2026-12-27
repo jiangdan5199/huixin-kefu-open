@@ -1,5 +1,6 @@
 package com.huixin.outbound.ui.crm;
 
+import com.google.gson.annotations.SerializedName;
 import com.google.gson.reflect.TypeToken;
 import com.huixin.outbound.util.JsonUtil;
 
@@ -15,7 +16,9 @@ public final class CustomerNote {
     private static final Type LIST_TYPE = new TypeToken<List<CustomerNote>>() {
     }.getType();
 
+    @SerializedName("text")
     public String text = "";
+    @SerializedName("createdAt")
     public long createdAt;
 
     public CustomerNote() {

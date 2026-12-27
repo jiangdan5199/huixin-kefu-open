@@ -77,6 +77,8 @@ public class TaskFormFragment extends BaseFragment {
     private int currentImportTab = TAB_CRM;
     private boolean saving;
     private boolean queueLoading;
+    private boolean skipDirtyCheck;
+    private String initialSnapshot = "";
 
     @Nullable
     @Override
@@ -120,6 +122,29 @@ public class TaskFormFragment extends BaseFragment {
         showImportTab(currentImportTab);
         loadCrmPage();
         refreshPending();
+        requireActivity().getOnBackPressedDispatcher().addCallback(getViewLifecycleOwner(),
+                new androidx.activity.OnBackPressedCallback(true) {
+                    @Override
+                    public void handleOnBackPressed() {
+                        if (skipDirtyCheck || saving || !hasUnsavedChanges()) {
+                            if (nav() != null) {
+                                nav().pop();
+                            }
+                            return;
+                        }
+                        ConfirmDialog.show(requireContext(),
+                                "放弃未保存的修改？",
+                                "当前外呼任务还有未保存的内容，确定返回吗？",
+                                "放弃返回",
+                                true,
+                                () -> {
+                                    skipDirtyCheck = true;
+                                    if (nav() != null) {
+                                        nav().pop();
+                                    }
+                                });
+                    }
+                });
     }
 
     @Override
@@ -188,6 +213,7 @@ public class TaskFormFragment extends BaseFragment {
         task.retryPolicy = defaultRetryPolicy();
         draft = task;
         bindDraftToInputs();
+        captureInitialSnapshot();
     }
 
     private void loadAgents() {
@@ -213,6 +239,10 @@ public class TaskFormFragment extends BaseFragment {
                         }
                     }
                     draft.agentId = preferred.id;
+                    if (taskId <= 0 && !initialSnapshot.isEmpty()
+                            && initialSnapshot.contains("|agent=0|")) {
+                        initialSnapshot = initialSnapshot.replace("|agent=0|", "|agent=" + preferred.id + "|");
+                    }
                 }
                 binding.taskFormAgentValue.setText(agentNameOf(draft.agentId));
             }
@@ -238,6 +268,7 @@ public class TaskFormFragment extends BaseFragment {
                 }
                 draft = result;
                 bindDraftToInputs();
+                captureInitialSnapshot();
                 loadExistingQueue(repository);
             }
 
@@ -263,6 +294,7 @@ public class TaskFormFragment extends BaseFragment {
                 }
                 if (customerIds.isEmpty()) {
                     queueLoading = false;
+                    captureInitialSnapshot();
                     return;
                 }
                 CustomerRepository.get(appContext).loadByIds(customerIds,
@@ -282,6 +314,7 @@ public class TaskFormFragment extends BaseFragment {
                                     crmAdapter.notifyDataSetChanged();
                                 }
                                 refreshPending();
+                                captureInitialSnapshot();
                             }
 
                             @Override
@@ -818,5 +851,33 @@ public class TaskFormFragment extends BaseFragment {
 
     private static String textOf(EditText input) {
         return input.getText() == null ? "" : input.getText().toString().trim();
+    }
+
+    private void captureInitialSnapshot() {
+        if (binding == null || draft == null) {
+            return;
+        }
+        initialSnapshot = currentSnapshot();
+    }
+
+    private boolean hasUnsavedChanges() {
+        if (binding == null || draft == null || initialSnapshot.isEmpty()) {
+            return false;
+        }
+        return !initialSnapshot.equals(currentSnapshot());
+    }
+
+    private String currentSnapshot() {
+        List<Long> ids = new ArrayList<>(store.selected().keySet());
+        java.util.Collections.sort(ids);
+        return "name=" + textOf(binding.taskFormName)
+                + "|note=" + textOf(binding.taskFormNote)
+                + "|win=" + textOf(binding.taskFormScheduleInput)
+                + "|min=" + textOf(binding.taskFormIntervalMin)
+                + "|max=" + textOf(binding.taskFormIntervalMax)
+                + "|agent=" + draft.agentId
+                + "|retry=" + (draft.retryPolicy == null ? "" : draft.retryPolicy)
+                + "|sel=" + ids
+                + "|pend=" + store.pendingCount();
     }
 }

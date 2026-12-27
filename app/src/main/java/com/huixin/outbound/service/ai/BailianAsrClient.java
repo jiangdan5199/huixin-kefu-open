@@ -57,6 +57,7 @@ public class BailianAsrClient {
     private final Runnable reconnectRunnable = this::connect;
 
     private volatile WebSocket webSocket;
+    private volatile WebSocket connectingSocket;
     private volatile boolean taskStarted;
     private volatile boolean closed;
     private volatile int reconnectAttempts;
@@ -64,6 +65,8 @@ public class BailianAsrClient {
     private volatile int maxSentenceSilenceMs = 700;
     /** 首帧音频真正发上当前 ASR 流的时间原点（供 sentence.end_time 转墙钟时间）。 */
     private volatile long streamOriginWallMs;
+    private long activeAsrStartedAtMs;
+    private long accumulatedAsrMs;
 
     public BailianAsrClient(BailianConfig config, OkHttpClient httpClient, Listener listener) {
         this.config = config;
@@ -78,27 +81,47 @@ public class BailianAsrClient {
     /** 建立连接并开启识别任务。 */
     public void start() {
         cancelPendingReconnect();
-        closed = false;
-        reconnectAttempts = 0;
+        synchronized (lock) {
+            closed = false;
+            reconnectAttempts = 0;
+            activeAsrStartedAtMs = 0L;
+            accumulatedAsrMs = 0L;
+        }
         connect();
     }
 
     private void connect() {
-        if (closed) {
-            return;
+        Request request;
+        synchronized (lock) {
+            if (closed) {
+                return;
+            }
+            try {
+                Request.Builder builder = new Request.Builder()
+                        .url(config.websocketUrl())
+                        .addHeader("Authorization", config.authorizationHeader())
+                        .addHeader("user-agent", "HuixinOutbound/2.0 (Android)");
+                if (config.hasWorkspaceId()) {
+                    builder.addHeader("X-DashScope-WorkSpace", config.getWorkspaceId());
+                }
+                request = builder.build();
+            } catch (IllegalArgumentException error) {
+                Logger.e(TAG, "invalid asr request config", error);
+                closed = true;
+                if (listener != null) {
+                    listener.onError("ASR 配置包含非法字符，请检查百炼密钥与空间设置");
+                }
+                return;
+            }
+            taskId = UUID.randomUUID().toString().replace("-", "");
+            taskStarted = false;
+            streamOriginWallMs = 0L;
+            WebSocket prev = connectingSocket;
+            connectingSocket = httpClient.newWebSocket(request, new AsrWebSocketListener());
+            if (prev != null) {
+                prev.close(1000, "superseded");
+            }
         }
-        Request.Builder builder = new Request.Builder()
-                .url(config.websocketUrl())
-                .addHeader("Authorization", config.authorizationHeader())
-                .addHeader("user-agent", "HuixinOutbound/2.0 (Android)");
-        if (config.hasWorkspaceId()) {
-            builder.addHeader("X-DashScope-WorkSpace", config.getWorkspaceId());
-        }
-        Request request = builder.build();
-        taskId = UUID.randomUUID().toString().replace("-", "");
-        taskStarted = false;
-        streamOriginWallMs = 0L;
-        httpClient.newWebSocket(request, new AsrWebSocketListener());
     }
 
     /** 推送一帧下行音频（8kHz/16kHz 16-bit 单声道 PCM）。 */
@@ -131,18 +154,49 @@ public class BailianAsrClient {
     }
 
     public void stop() {
-        closed = true;
-        cancelPendingReconnect();
-        WebSocket socket = webSocket;
-        webSocket = null;
-        taskId = null;
-        taskStarted = false;
-        streamOriginWallMs = 0L;
+        WebSocket socket;
+        WebSocket pending;
+        synchronized (lock) {
+            closed = true;
+            cancelPendingReconnect();
+            pauseAsrClockLocked();
+            socket = webSocket;
+            webSocket = null;
+            pending = connectingSocket;
+            connectingSocket = null;
+            taskId = null;
+            taskStarted = false;
+            streamOriginWallMs = 0L;
+            pendingFrames.clear();
+        }
         if (socket != null) {
             socket.close(1000, "client stop");
         }
+        if (pending != null && pending != socket) {
+            pending.close(1000, "client stop");
+        }
+    }
+
+    public int getActiveAsrSeconds() {
         synchronized (lock) {
-            pendingFrames.clear();
+            long total = accumulatedAsrMs;
+            if (activeAsrStartedAtMs > 0L) {
+                total += Math.max(0L, System.currentTimeMillis() - activeAsrStartedAtMs);
+            }
+            return total <= 0L ? 0 : (int) Math.ceil(total / 1000.0d);
+        }
+    }
+
+    private void startAsrClockLocked() {
+        if (activeAsrStartedAtMs <= 0L) {
+            activeAsrStartedAtMs = System.currentTimeMillis();
+        }
+    }
+
+    private void pauseAsrClockLocked() {
+        if (activeAsrStartedAtMs > 0L) {
+            accumulatedAsrMs += Math.max(0L, System.currentTimeMillis() - activeAsrStartedAtMs);
+            activeAsrStartedAtMs = 0L;
         }
     }
 
@@ -253,11 +307,14 @@ public class BailianAsrClient {
 
         @Override
         public void onOpen(WebSocket socket, Response response) {
-            if (closed) {
-                socket.close(1000, "closed before open");
-                return;
+            synchronized (lock) {
+                if (closed || (connectingSocket != null && socket != connectingSocket)) {
+                    socket.close(1000, "closed or stale before open");
+                    return;
+                }
+                connectingSocket = null;
+                webSocket = socket;
             }
-            webSocket = socket;
             Logger.i(TAG, "asr socket opened");
             socket.send(buildRunTask());
         }
@@ -275,26 +332,41 @@ public class BailianAsrClient {
 
         @Override
         public void onClosed(WebSocket socket, int code, String reason) {
-            if (socket != webSocket) {
-                return;
+            boolean shouldReconnect;
+            synchronized (lock) {
+                if (socket == connectingSocket) {
+                    connectingSocket = null;
+                }
+                if (socket != webSocket) {
+                    return;
+                }
+                pauseAsrClockLocked();
+                taskStarted = false;
+                webSocket = null;
+                shouldReconnect = !closed;
             }
-            taskStarted = false;
-            webSocket = null;
             if (listener != null) {
                 listener.onClosed();
             }
-            if (!closed) {
+            if (shouldReconnect) {
                 scheduleReconnect();
             }
         }
 
         @Override
         public void onFailure(WebSocket socket, Throwable error, Response response) {
-            if (webSocket != null && socket != webSocket) {
-                return;
+            synchronized (lock) {
+                if (socket == connectingSocket) {
+                    connectingSocket = null;
+                } else if (webSocket != null && socket != webSocket) {
+                    return;
+                }
+                pauseAsrClockLocked();
+                taskStarted = false;
+                if (socket == webSocket) {
+                    webSocket = null;
+                }
             }
-            taskStarted = false;
-            webSocket = null;
             int code = response == null ? 0 : response.code();
             String msg = error == null ? (code > 0 ? "HTTP " + code : "unknown") : error.getMessage();
             Logger.e(TAG, "asr socket failure code=" + code + ": " + msg);
@@ -306,8 +378,11 @@ public class BailianAsrClient {
                 }
                 return;
             }
-            if (listener != null && closed) {
-                listener.onClosed();
+            if (closed) {
+                if (listener != null) {
+                    listener.onClosed();
+                }
+                return;
             }
             scheduleReconnect();
         }
@@ -330,8 +405,11 @@ public class BailianAsrClient {
             }
             switch (event) {
                 case "task-started":
-                    taskStarted = true;
-                    reconnectAttempts = 0;
+                    synchronized (lock) {
+                        taskStarted = true;
+                        reconnectAttempts = 0;
+                        startAsrClockLocked();
+                    }
                     Logger.i(TAG, "asr task-started");
                     flushPendingFrames(socket);
                     if (listener != null) {
@@ -345,7 +423,10 @@ public class BailianAsrClient {
                     String message = header.optString("error_message", "识别任务失败");
                     String errCode = header.optString("error_code", "");
                     Logger.e(TAG, "asr task-failed code=" + errCode + " msg=" + message);
-                    taskStarted = false;
+                    synchronized (lock) {
+                        pauseAsrClockLocked();
+                        taskStarted = false;
+                    }
                     if (BailianKeyVerifier.isAuthOrQuotaError(errCode + " " + message)) {
                         closed = true;
                         socket.close(1000, "asr auth/quota failed");
@@ -360,7 +441,19 @@ public class BailianAsrClient {
                     break;
                 case "task-finished":
                     Logger.i(TAG, "asr task-finished");
-                    taskStarted = false;
+                    boolean midCallFinish;
+                    synchronized (lock) {
+                        pauseAsrClockLocked();
+                        taskStarted = false;
+                        midCallFinish = !closed;
+                        if (midCallFinish && socket == webSocket) {
+                            webSocket = null;
+                        }
+                    }
+                    if (midCallFinish) {
+                        socket.close(1000, "asr mid-call task finished");
+                        scheduleReconnect();
+                    }
                     break;
                 default:
                     break;

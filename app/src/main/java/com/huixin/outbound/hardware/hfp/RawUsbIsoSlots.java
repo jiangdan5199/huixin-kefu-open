@@ -76,11 +76,13 @@ final class RawUsbIsoSlots {
                 UsbRequest completed = connection.requestWait(timeoutMs);
                 if (completed == null) {
                     logIsoIssue(ISO_READ_WAIT, "read_wait_timeout", endpoint, "size=" + requestSize);
+                    discardTimedOutSlot(isoReadSlots, endpoint.getAddress(), slot);
                     return -1;
                 }
                 if (completed != slot.request) {
                     logIsoIssue(ISO_READ_WAIT, "read_wait_mismatch", endpoint,
                             "completed=" + RawUsbLog.describeEndpoint(completed.getEndpoint()));
+                    discardTimedOutSlot(isoReadSlots, endpoint.getAddress(), slot);
                     return -1;
                 }
                 int size = Math.min(slot.buffer.position(), requestSize);
@@ -126,6 +128,7 @@ final class RawUsbIsoSlots {
                 UsbRequest completed = connection.requestWait(timeoutMs);
                 if (completed == null) {
                     logIsoIssue(ISO_WRITE_WAIT, "write_wait_timeout", endpoint, "size=" + size);
+                    discardTimedOutSlot(isoWriteSlots, endpoint.getAddress(), slot);
                     return -1;
                 }
                 if (completed == slot.request) {
@@ -133,6 +136,7 @@ final class RawUsbIsoSlots {
                 }
                 logIsoIssue(ISO_WRITE_WAIT, "write_wait_mismatch", endpoint,
                         "completed=" + RawUsbLog.describeEndpoint(completed.getEndpoint()));
+                discardTimedOutSlot(isoWriteSlots, endpoint.getAddress(), slot);
                 return -1;
             } catch (Throwable error) {
                 logIsoIssue(ISO_WRITE_EXCEPTION, "write_exception", endpoint, RawUsbLog.describeError(error));
@@ -184,6 +188,16 @@ final class RawUsbIsoSlots {
         synchronized (isoIoLock) {
             Arrays.fill(isoIssueCounts, 0);
         }
+    }
+
+    private static void discardTimedOutSlot(Map<Integer, IsoRequestSlot> slotMap,
+                                            int endpointAddress, IsoRequestSlot slot) {
+        slotMap.remove(endpointAddress);
+        try {
+            slot.request.cancel();
+        } catch (Throwable ignored) {
+        }
+        closeRequestQuietly(slot.request);
     }
 
     private static void closeRequestQuietly(UsbRequest request) {

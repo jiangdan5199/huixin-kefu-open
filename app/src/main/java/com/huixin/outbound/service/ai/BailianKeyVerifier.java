@@ -172,12 +172,26 @@ public final class BailianKeyVerifier {
     }
 
     private static String fingerprint(BailianConfig config) {
-        return config.getApiKey().length() + ":" + config.getApiKey().hashCode()
-                + ":" + config.getRegion()
-                + ":" + config.getWorkspaceId()
-                + ":" + config.getAsrModel()
-                + ":" + config.getLlmModel()
-                + ":" + config.getTtsModel();
+        String raw = config.getApiKey()
+                + "|" + config.getRegion()
+                + "|" + config.getWorkspaceId()
+                + "|" + config.getAsrModel()
+                + "|" + config.getLlmModel()
+                + "|" + config.getTtsModel();
+        try {
+            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] bytes = digest.digest(raw.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(bytes.length * 2);
+            for (byte b : bytes) {
+                hex.append(Character.forDigit((b >> 4) & 0xF, 16));
+                hex.append(Character.forDigit(b & 0xF, 16));
+            }
+            return hex.toString();
+        } catch (Exception error) {
+            return String.valueOf(config.getApiKey().length())
+                    + ":" + config.getRegion() + ":" + config.getWorkspaceId()
+                    + ":" + config.getAsrModel() + ":" + config.getLlmModel() + ":" + config.getTtsModel();
+        }
     }
 
     private static void notify(Callback callback, Result result) {

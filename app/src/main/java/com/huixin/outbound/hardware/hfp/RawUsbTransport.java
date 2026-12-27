@@ -88,6 +88,7 @@ public class RawUsbTransport implements HfpBridgeController.HciPacketSink {
     volatile int currentScoHandle;
     volatile int currentScoPayloadBytes;
     volatile boolean useNativeScoTransport;
+    volatile boolean scoAltHardwareApplied;
 
     private RawUsbTransport() {
         isoSlots = new RawUsbIsoSlots(this);
@@ -263,38 +264,48 @@ public class RawUsbTransport implements HfpBridgeController.HciPacketSink {
 
         if (activeScoInterface != null) {
             int scoInterfaceId = activeScoInterface.getId();
-            int targetAlt = activeScoInterface.getAlternateSetting();
             UsbInterface scoAlt0 = RawUsbInterfaceSelector.findInterfaceByIdAndAlt(device, scoInterfaceId, 0);
             if (scoAlt0 != null && connection.setInterface(scoAlt0)) {
-                Logger.i(TAG, "set SCO base alt iface=" + scoAlt0.getId() + " alt=0");
-            }
-
-            if (targetAlt > 0) {
-                if (prober.applyScoAltSetting(connection, device, scoInterfaceId, targetAlt)) {
-                    activeScoInterface = rawScoInterface;
-                    activeScoIn = rawScoInEndpoint;
-                    activeScoOut = rawScoOutEndpoint;
-                } else {
-                    Logger.w(TAG, "failed to set SCO alt iface=" + scoInterfaceId + " alt=" + targetAlt);
-                    Integer fallbackAlt = null;
-                    for (Integer alt : scoProbeOrder) {
-                        if (alt != targetAlt && prober.applyScoAltSetting(connection, device, scoInterfaceId, alt)) {
-                            fallbackAlt = alt;
-                            break;
-                        }
-                    }
-                    if (fallbackAlt != null) {
+                scoAltHardwareApplied = false;
+                Logger.i(TAG, "park SCO at base alt iface=" + scoAlt0.getId() + " alt=0 until SCO active");
+            } else if (scoAlt0 == null) {
+                int targetAlt = activeScoInterface.getAlternateSetting();
+                if (targetAlt > 0) {
+                    if (prober.applyScoAltSetting(connection, device, scoInterfaceId, targetAlt)) {
                         activeScoInterface = rawScoInterface;
                         activeScoIn = rawScoInEndpoint;
                         activeScoOut = rawScoOutEndpoint;
-                        Logger.w(TAG, "startup SCO alt fallback " + targetAlt + "->" + fallbackAlt);
+                        scoAltHardwareApplied = true;
                     } else {
-                        activeScoInterface = null;
-                        activeScoIn = null;
-                        activeScoOut = null;
+                        Logger.w(TAG, "failed to set SCO alt iface=" + scoInterfaceId + " alt=" + targetAlt);
+                        Integer fallbackAlt = null;
+                        for (Integer alt : scoProbeOrder) {
+                            if (alt != targetAlt && prober.applyScoAltSetting(connection, device, scoInterfaceId, alt)) {
+                                fallbackAlt = alt;
+                                break;
+                            }
+                        }
+                        if (fallbackAlt != null) {
+                            activeScoInterface = rawScoInterface;
+                            activeScoIn = rawScoInEndpoint;
+                            activeScoOut = rawScoOutEndpoint;
+                            scoAltHardwareApplied = true;
+                            Logger.w(TAG, "startup SCO alt fallback " + targetAlt + "->" + fallbackAlt);
+                        } else {
+                            activeScoInterface = null;
+                            activeScoIn = null;
+                            activeScoOut = null;
+                            scoAltHardwareApplied = false;
+                        }
                     }
+                } else {
+                    scoAltHardwareApplied = false;
                 }
+            } else {
+                scoAltHardwareApplied = false;
             }
+        } else {
+            scoAltHardwareApplied = false;
         }
 
         rawCommandInterface = selection.commandInterface;
@@ -376,6 +387,7 @@ public class RawUsbTransport implements HfpBridgeController.HciPacketSink {
         currentScoPayloadBytes = 0;
         writer.resetScoWriteState();
         useNativeScoTransport = false;
+        scoAltHardwareApplied = false;
         currentConnection = null;
         currentDevice = null;
 
@@ -447,15 +459,85 @@ public class RawUsbTransport implements HfpBridgeController.HciPacketSink {
         });
     }
 
+    /** 在 {@code stateLock} 下安全轮换下一个 SCO alt，避免与关闭/重建并发竞态。 */
+    @androidx.annotation.Nullable
+    Integer recoverNextScoAlt(String reason) {
+        synchronized (stateLock) {
+            return prober.probeNextScoAltLocked(reason);
+        }
+    }
+
+    /** 切换 USB SCO alt 前先停掉原生 SCO 线程并释放旧 ISO URB，避免内核 usbfs EBUSY/卡死。 */
+    void stopNativeScoBeforeAltChangeLocked(String reason) {
+        boolean shouldNotify = useNativeScoTransport;
+        useNativeScoTransport = false;
+        if (shouldNotify) {
+            ScoTransportListener listener = scoTransportListener;
+            if (listener != null) {
+                listener.onScoTransportStopped(reason);
+            }
+        }
+    }
+
+    /** 按通话/SCO 激活态切换 USB SCO alt（空闲时保持 alt=0 省带宽，通话/SCO 时再切到工作 alt）。 */
+    public void setScoInterfaceActive(boolean active) {
+        synchronized (stateLock) {
+            if (transportMode != TransportMode.RAW_USB || rawProtocol != RawUsbProtocol.USB_HCI) {
+                return;
+            }
+            UsbDevice device = currentDevice;
+            UsbDeviceConnection connection = currentConnection;
+            UsbInterface scoInterface = rawScoInterface;
+            if (device == null || connection == null || scoInterface == null) {
+                return;
+            }
+            int scoInterfaceId = scoInterface.getId();
+            if (active) {
+                int targetAlt = scoInterface.getAlternateSetting();
+                if (targetAlt <= 0 && !rawScoProbeOrder.isEmpty()) {
+                    targetAlt = rawScoProbeOrder.get(0);
+                }
+                if (targetAlt <= 0) {
+                    return;
+                }
+                if (!scoAltHardwareApplied) {
+                    if (!prober.applyScoAltSetting(connection, device, scoInterfaceId, targetAlt)) {
+                        for (Integer alt : rawScoProbeOrder) {
+                            if (alt != targetAlt && prober.applyScoAltSetting(connection, device, scoInterfaceId, alt)) {
+                                break;
+                            }
+                        }
+                    }
+                } else {
+                    publishScoTransportConfig();
+                }
+                return;
+            }
+            if (!scoAltHardwareApplied) {
+                return;
+            }
+            stopNativeScoBeforeAltChangeLocked("park_sco_alt0");
+            isoSlots.closeIsoSlots();
+            UsbInterface scoAlt0 = RawUsbInterfaceSelector.findInterfaceByIdAndAlt(device, scoInterfaceId, 0);
+            if (scoAlt0 != null && connection.setInterface(scoAlt0)) {
+                scoAltHardwareApplied = false;
+                Logger.i(TAG, "parked SCO at alt=0 iface=" + scoInterfaceId);
+            }
+        }
+    }
+
     /**
      * 把当前 SCO 等时端点配置回调给监听者。
      *
-     * <p>注意时序：{@code open()} 内部会先发一次，但原生 {@code onUsbTransportReady}
-     * 会重置引擎并 stop 掉已注册的 SCO 传输，因此传输就绪后必须再发一次，否则通话无声。
+     * <p>若当前硬件仍停在 alt=0（空闲省带宽状态），先不上报直到 {@link #setScoInterfaceActive(boolean)}
+     * 切换至工作 alt。
      */
     public void publishScoTransportConfig() {
         ScoTransportListener listener = scoTransportListener;
         if (listener == null || transportMode != TransportMode.RAW_USB || rawProtocol != RawUsbProtocol.USB_HCI) {
+            return;
+        }
+        if (!scoAltHardwareApplied) {
             return;
         }
         UsbDeviceConnection connection = currentConnection;

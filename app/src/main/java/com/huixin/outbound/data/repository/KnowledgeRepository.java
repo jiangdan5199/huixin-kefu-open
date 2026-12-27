@@ -63,7 +63,7 @@ public final class KnowledgeRepository {
 
     public void loadDocPage(String keyword, String category, int page, int pageSize,
                             RepositoryCallback<List<KnowledgeDocEntity>> cb) {
-        final String kw = keyword == null ? "" : keyword.trim();
+        final String kw = CustomerRepository.escapeLikeKeyword(keyword);
         final String cat = category == null ? "" : category.trim();
         final int size = pageSize <= 0 ? 20 : pageSize;
         final int index = page <= 0 ? 1 : page;
@@ -71,7 +71,7 @@ public final class KnowledgeRepository {
     }
 
     public void countDocPage(String keyword, String category, RepositoryCallback<Integer> cb) {
-        final String kw = keyword == null ? "" : keyword.trim();
+        final String kw = CustomerRepository.escapeLikeKeyword(keyword);
         final String cat = category == null ? "" : category.trim();
         Repositories.exec(() -> knowledgeDao.countDocPage(kw, cat), cb);
     }

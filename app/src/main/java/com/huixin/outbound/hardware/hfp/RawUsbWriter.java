@@ -7,6 +7,9 @@ import android.hardware.usb.UsbDeviceConnection;
 import android.hardware.usb.UsbEndpoint;
 import android.hardware.usb.UsbInterface;
 
+import android.os.Process;
+
+import com.huixin.outbound.util.AppExecutors;
 import com.huixin.outbound.util.Logger;
 
 import java.util.Arrays;
@@ -24,8 +27,11 @@ final class RawUsbWriter {
     private final RawUsbTransport transport;
     private final AtomicInteger pendingWrites = new AtomicInteger();
     private final ExecutorService writeExecutor = Executors.newSingleThreadExecutor(runnable -> {
-        Thread thread = new Thread(runnable, "hx-usb-writer");
-        thread.setPriority(Thread.NORM_PRIORITY);
+        Thread thread = new Thread(() -> {
+            AppExecutors.boostThreadPriority(Process.THREAD_PRIORITY_AUDIO, Thread.MAX_PRIORITY);
+            runnable.run();
+        }, "hx-usb-writer");
+        thread.setPriority(Thread.MAX_PRIORITY);
         return thread;
     });
 
@@ -149,7 +155,7 @@ final class RawUsbWriter {
                 }
                 scoIsoFailureStreak += 1;
                 if (scoIsoFailureStreak >= 6) {
-                    Integer switchedAlt = transport.prober.probeNextScoAltLocked("isoc_write_fail");
+                    Integer switchedAlt = transport.recoverNextScoAlt("isoc_write_fail");
                     if (switchedAlt != null) {
                         UsbEndpoint endpoint = transport.rawScoOutEndpoint != null ? transport.rawScoOutEndpoint : scoOutEndpoint;
                         return writeScoIsoHciPacket(connection, endpoint, data, 120);

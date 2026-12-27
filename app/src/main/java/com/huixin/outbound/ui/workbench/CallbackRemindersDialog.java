@@ -84,7 +84,11 @@ public final class CallbackRemindersDialog {
             emptyView.setVisibility(data.isEmpty() ? View.VISIBLE : View.GONE);
             list.setVisibility(data.isEmpty() ? View.GONE : View.VISIBLE);
         };
-        pendingLive.observeForever(observer);
+        if (context instanceof androidx.lifecycle.LifecycleOwner) {
+            pendingLive.observe((androidx.lifecycle.LifecycleOwner) context, observer);
+        } else {
+            pendingLive.observeForever(observer);
+        }
         dialog.setOnDismissListener(d -> pendingLive.removeObserver(observer));
 
         closeView.setOnClickListener(v -> dialog.dismiss());

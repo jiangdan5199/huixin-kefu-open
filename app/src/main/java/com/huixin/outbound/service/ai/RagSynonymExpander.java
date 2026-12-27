@@ -2,6 +2,7 @@ package com.huixin.outbound.service.ai;
 
 import android.content.Context;
 
+import com.google.gson.annotations.SerializedName;
 import com.huixin.outbound.util.JsonUtil;
 import com.huixin.outbound.util.Logger;
 
@@ -25,9 +26,15 @@ public final class RagSynonymExpander {
     private static final int MAX_SYNONYM_ADDITIONS = 6;
 
     private static final class Config {
+        @SerializedName("synonymGroups")
         List<List<String>> synonymGroups;
+        @SerializedName("factualPolicyKeywords")
         List<String> factualPolicyKeywords;
+        @SerializedName("followUpCues")
         List<String> followUpCues;
+
+        Config() {
+        }
     }
 
     private final List<List<String>> synonymGroups;

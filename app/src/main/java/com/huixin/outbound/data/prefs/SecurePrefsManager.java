@@ -155,6 +155,10 @@ public final class SecurePrefsManager {
             this.prefs = securePrefs;
             this.encrypted = true;
             this.fallbackKey = null;
+            try {
+                app.getSharedPreferences(KEY_FILE, Context.MODE_PRIVATE).edit().clear().apply();
+            } catch (Throwable ignored) {
+            }
         } else {
             this.prefs = app.getSharedPreferences(FALLBACK_FILE, Context.MODE_PRIVATE);
             this.encrypted = false;
@@ -229,9 +233,42 @@ public final class SecurePrefsManager {
         return instance;
     }
 
-    /** 当前是否正在使用 Android Keystore 硬件加密存储（false 表示设备 Keystore 异常、密钥仅存内存）。 */
+    /** 当前是否正在使用 Android Keystore 硬件加密存储（false 表示仅软件实现或密钥仅存内存）。 */
     public boolean isUsingHardwareKeystore() {
-        return encrypted || fallbackKey != null;
+        if (encrypted) {
+            return isKeystoreAliasHardwareBacked(MasterKey.DEFAULT_MASTER_KEY_ALIAS);
+        }
+        return fallbackKey != null && isKeyHardwareBacked(fallbackKey);
+    }
+
+    private static boolean isKeystoreAliasHardwareBacked(String alias) {
+        try {
+            KeyStore ks = KeyStore.getInstance(ANDROID_KEYSTORE);
+            ks.load(null);
+            java.security.Key key = ks.getKey(alias, null);
+            return key instanceof SecretKey && isKeyHardwareBacked((SecretKey) key);
+        } catch (Throwable error) {
+            return false;
+        }
+    }
+
+    private static boolean isKeyHardwareBacked(SecretKey key) {
+        try {
+            javax.crypto.SecretKeyFactory factory = javax.crypto.SecretKeyFactory.getInstance(
+                    key.getAlgorithm(), ANDROID_KEYSTORE);
+            android.security.keystore.KeyInfo info = (android.security.keystore.KeyInfo)
+                    factory.getKeySpec(key, android.security.keystore.KeyInfo.class);
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                int sec = info.getSecurityLevel();
+                return sec == android.security.keystore.KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT
+                        || sec == android.security.keystore.KeyProperties.SECURITY_LEVEL_STRONGBOX;
+            }
+            @SuppressWarnings("deprecation")
+            boolean hw = info.isInsideSecureHardware();
+            return hw;
+        } catch (Throwable error) {
+            return false;
+        }
     }
 
     /** Keystore 彻底不可用时敏感配置仅保留在内存会话中，不向磁盘写入明文。 */
@@ -700,11 +737,14 @@ public final class SecurePrefsManager {
             if (mem != null && !mem.isEmpty()) {
                 return mem;
             }
-            // 若旧版本曾留下未加密磁盘值，迁入内存后立即擦除磁盘痕迹
+            // 若旧版本曾留下明确明文值，迁入内存后擦除磁盘；若为不可解密密文则保留原盘，避免瞬时 Keystore 异常误删密钥
             String legacyDisk = prefs.getString(key, null);
             if (legacyDisk != null) {
-                prefs.edit().remove(key).commit();
-                if (legacyDisk.startsWith("sk-") || key.equals(K_BAILIAN_WORKSPACE_ID)) {
+                boolean isLegacyApiKey = K_BAILIAN_API_KEY.equals(key) && legacyDisk.startsWith("sk-");
+                boolean isLegacyWorkspace = K_BAILIAN_WORKSPACE_ID.equals(key)
+                        && legacyDisk.length() <= 64 && legacyDisk.matches("[A-Za-z0-9_-]+");
+                if (isLegacyApiKey || isLegacyWorkspace) {
+                    prefs.edit().remove(key).commit();
                     sessionSecrets.put(key, legacyDisk);
                     return legacyDisk;
                 }
@@ -858,9 +898,15 @@ public final class SecurePrefsManager {
             KeyStore ks = KeyStore.getInstance(ANDROID_KEYSTORE);
             ks.load(null);
             if (ks.containsAlias(KEYSTORE_FALLBACK_ALIAS)) {
-                java.security.Key existing = ks.getKey(KEYSTORE_FALLBACK_ALIAS, null);
-                if (existing instanceof SecretKey) {
-                    return (SecretKey) existing;
+                try {
+                    java.security.Key existing = ks.getKey(KEYSTORE_FALLBACK_ALIAS, null);
+                    if (existing instanceof SecretKey) {
+                        return (SecretKey) existing;
+                    }
+                    ks.deleteEntry(KEYSTORE_FALLBACK_ALIAS);
+                } catch (java.security.UnrecoverableKeyException error) {
+                    Logger.w(TAG, "Keystore 兜底别名损坏，清理后重建", error);
+                    ks.deleteEntry(KEYSTORE_FALLBACK_ALIAS);
                 }
             }
             KeyGenerator generator = KeyGenerator.getInstance(

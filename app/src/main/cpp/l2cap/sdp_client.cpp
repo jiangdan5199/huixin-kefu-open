@@ -55,25 +55,42 @@ std::string HfpStackEngine::parseInquiryNameFromEir(const std::vector<uint8_t>& 
                 static_cast<size_t>(fieldLen - 1)
             );
 
-            name.erase(
-                std::remove_if(
-                    name.begin(),
-                    name.end(),
-                    [](char c) {
-                        const unsigned char uc = static_cast<unsigned char>(c);
-                        // 保留 UTF-8 多字节字符（如中文设备名），仅过滤 ASCII 控制字符。
-                        return uc < 0x20 || uc == 0x7F;
+            // 过滤非法 UTF-8 与 ASCII 控制字符，保证向上传出的设备名是合法 UTF-8。
+            std::string sanitized;
+            sanitized.reserve(name.size());
+            const auto* raw = reinterpret_cast<const uint8_t*>(name.data());
+            size_t pos = 0;
+            while (pos < name.size()) {
+                const uint8_t b0 = raw[pos];
+                if (b0 < 0x80) {
+                    if (b0 >= 0x20 && b0 != 0x7F) {
+                        sanitized.push_back(static_cast<char>(b0));
                     }
-                ),
-                name.end()
-            );
+                    pos += 1;
+                } else if ((b0 & 0xE0) == 0xC0 && pos + 1 < name.size()
+                        && (raw[pos + 1] & 0xC0) == 0x80 && b0 >= 0xC2) {
+                    sanitized.append(name, pos, 2);
+                    pos += 2;
+                } else if ((b0 & 0xF0) == 0xE0 && pos + 2 < name.size()
+                        && (raw[pos + 1] & 0xC0) == 0x80 && (raw[pos + 2] & 0xC0) == 0x80) {
+                    sanitized.append(name, pos, 3);
+                    pos += 3;
+                } else if ((b0 & 0xF8) == 0xF0 && pos + 3 < name.size()
+                        && (raw[pos + 1] & 0xC0) == 0x80 && (raw[pos + 2] & 0xC0) == 0x80
+                        && (raw[pos + 3] & 0xC0) == 0x80 && b0 <= 0xF4) {
+                    sanitized.append(name, pos, 4);
+                    pos += 4;
+                } else {
+                    pos += 1;
+                }
+            }
 
-            if (!name.empty()) {
+            if (!sanitized.empty()) {
                 if (type == 0x09) {
-                    return name;
+                    return sanitized;
                 }
                 if (shortName.empty()) {
-                    shortName = name;
+                    shortName = sanitized;
                 }
             }
         }

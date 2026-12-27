@@ -2,8 +2,9 @@
 -keep class com.huixin.outbound.data.db.entity.** { *; }
 -keep class com.huixin.outbound.data.db.dao.** { *; }
 
-# 百炼协议 DTO、数据库种子模型与笔记模型（Gson 反射字段不可混淆）
+# 百炼协议 DTO、数据库种子模型、同义词配置与笔记模型（Gson 反射字段不可混淆）
 -keep class com.huixin.outbound.service.ai.dto.** { *; }
+-keep class com.huixin.outbound.service.ai.RagSynonymExpander$Config { *; }
 -keep class com.huixin.outbound.data.db.DemoDataModel { *; }
 -keep class com.huixin.outbound.data.db.DemoDataModel$* { *; }
 -keep class com.huixin.outbound.ui.crm.CustomerNote { *; }

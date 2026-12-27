@@ -188,7 +188,7 @@ final class SettingsProfilePage implements SettingsSubPageFragment.Page {
             try {
                 File dir = context.getExternalFilesDir("avatars");
                 if (dir == null) {
-                    throw new IOException("无法访问应用私有目录");
+                    dir = new File(context.getFilesDir(), "avatars");
                 }
                 if (!dir.exists() && !dir.mkdirs()) {
                     throw new IOException("无法创建头像目录");
@@ -205,7 +205,10 @@ final class SettingsProfilePage implements SettingsSubPageFragment.Page {
                         out.write(buffer, 0, read);
                     }
                 }
-                SecurePrefsManager.get(context).setProfileAvatar(Uri.fromFile(target).toString());
+                SecurePrefsManager prefs = SecurePrefsManager.get(context);
+                String previousAvatar = prefs.getProfileAvatar();
+                prefs.setProfileAvatar(Uri.fromFile(target).toString());
+                cleanupOldAvatar(context, previousAvatar, target);
                 Logger.i(TAG, "avatar copied, bytes=" + target.length());
                 AppExecutors.runOnMain(() -> {
                     host.showToast("头像已更新");
@@ -216,6 +219,30 @@ final class SettingsProfilePage implements SettingsSubPageFragment.Page {
                 AppExecutors.runOnMain(() -> host.showError(error));
             }
         });
+    }
+
+    private static void cleanupOldAvatar(Context context, String previousUri, File currentFile) {
+        if (previousUri == null || !previousUri.startsWith("file:")) {
+            return;
+        }
+        try {
+            String path = Uri.parse(previousUri).getPath();
+            if (path == null || path.isEmpty()) {
+                return;
+            }
+            File oldFile = new File(path);
+            if (oldFile.equals(currentFile) || !oldFile.exists()) {
+                return;
+            }
+            File extDir = context.getExternalFilesDir("avatars");
+            File intDir = new File(context.getFilesDir(), "avatars");
+            File parent = oldFile.getParentFile();
+            if (parent != null && (parent.equals(extDir) || parent.equals(intDir))) {
+                //noinspection ResultOfMethodCallIgnored
+                oldFile.delete();
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private int dp(int value) {

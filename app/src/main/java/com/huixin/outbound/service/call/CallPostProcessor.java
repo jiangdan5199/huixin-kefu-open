@@ -32,6 +32,12 @@ public final class CallPostProcessor {
     private static final String TAG = "CallSession";
     private static final long[] RETRY_DELAYS_MS = {2500L, 6000L};
     private static final Set<Long> IN_FLIGHT_ATTEMPTS = ConcurrentHashMap.newKeySet();
+    private static final java.util.concurrent.ScheduledExecutorService RETRY_SCHEDULER =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "hx-postcall-retry");
+                thread.setDaemon(true);
+                return thread;
+            });
 
     private CallPostProcessor() {
     }
@@ -143,17 +149,25 @@ public final class CallPostProcessor {
                     return;
                 }
                 AppDatabase db = AppDatabase.get(appContext);
-                List<CallAttemptEntity> pending = db.callDao().loadPendingAnalysisAttempts(5);
+                List<CallAttemptEntity> pending = db.callDao().loadPendingAnalysisAttempts(20);
                 if (pending == null || pending.isEmpty()) {
                     return;
                 }
-                Logger.i(TAG, "recover pending post-call analyses count=" + pending.size());
+                int recovered = 0;
                 for (CallAttemptEntity attempt : pending) {
                     if (attempt == null) {
                         continue;
                     }
                     CallRecordEntity record = db.callDao().loadRecordById(attempt.recordId);
-                    recoverAttemptInternal(appContext, prefs, record, attempt, null);
+                    if (recoverAttemptInternal(appContext, prefs, record, attempt, null)) {
+                        recovered++;
+                        if (recovered >= 5) {
+                            break;
+                        }
+                    }
+                }
+                if (recovered > 0) {
+                    Logger.i(TAG, "recover pending post-call analyses count=" + recovered);
                 }
             } catch (Throwable error) {
                 Logger.w(TAG, "recover pending analyses failed", error);
@@ -172,22 +186,25 @@ public final class CallPostProcessor {
                 appContext, SecurePrefsManager.get(appContext), record, attempt, onUpdated));
     }
 
-    private static void recoverAttemptInternal(Context appContext, SecurePrefsManager prefs,
-                                               CallRecordEntity record, CallAttemptEntity attempt,
-                                               Runnable onUpdated) {
+    private static boolean recoverAttemptInternal(Context appContext, SecurePrefsManager prefs,
+                                                  CallRecordEntity record, CallAttemptEntity attempt,
+                                                  Runnable onUpdated) {
         if (!prefs.isAutoGenerateSummaryEnabled() || !BailianConfig.from(prefs).isConfigured()) {
-            return;
+            return false;
         }
         if (attempt.id <= 0L || !isAnalysisPending(attempt)) {
-            return;
+            return false;
         }
         String transcriptText = PostCallIntentAnalyzer.buildTranscriptText(
                 CallJsonParser.parseTranscript(attempt.transcriptJson));
         if (transcriptText.trim().isEmpty()) {
-            return;
+            return false;
         }
         if (!IN_FLIGHT_ATTEMPTS.add(attempt.id)) {
-            return;
+            return false;
+        }
+        if (record == null && attempt.recordId > 0L) {
+            record = AppDatabase.get(appContext).callDao().loadRecordById(attempt.recordId);
         }
         long customerId = record == null ? 0L : record.customerId;
         String customerName = record == null ? "" : record.customerName;
@@ -195,6 +212,7 @@ public final class CallPostProcessor {
         PostCallIntentAnalyzer analyzer = new PostCallIntentAnalyzer(appContext);
         analyzeWithRetry(analyzer, transcriptText, attempt.recordId, attempt.id,
                 customerId, customerName, phone, "", 0, onUpdated);
+        return true;
     }
 
     public static boolean isAnalysisPending(CallAttemptEntity attempt) {
@@ -232,20 +250,10 @@ public final class CallPostProcessor {
                             long delay = RETRY_DELAYS_MS[retryCount];
                             Logger.w(TAG, "post analysis failed, retry #" + (retryCount + 1)
                                     + " in " + delay + "ms", error);
-                            AppExecutors.io().execute(() -> {
-                                try {
-                                    Thread.sleep(delay);
-                                } catch (InterruptedException interrupted) {
-                                    Thread.currentThread().interrupt();
-                                    if (attemptId > 0L) {
-                                        IN_FLIGHT_ATTEMPTS.remove(attemptId);
-                                    }
-                                    return;
-                                }
-                                analyzeWithRetry(analyzer, transcriptText, recordId,
-                                        attemptId, customerId, customerName, phone, pendingTodoNote,
-                                        retryCount + 1, onUpdated);
-                            });
+                            RETRY_SCHEDULER.schedule(() -> analyzeWithRetry(
+                                    analyzer, transcriptText, recordId, attemptId, customerId,
+                                    customerName, phone, pendingTodoNote, retryCount + 1, onUpdated),
+                                    delay, java.util.concurrent.TimeUnit.MILLISECONDS);
                             return;
                         }
                         if (attemptId > 0L) {

@@ -176,7 +176,12 @@ std::vector<NativeEvent> HfpStackEngine::sendHfpAtCommand(const std::string& com
         "HFP runtime AT command"
     );
 
-    emitStatus(out, STAGE_HFP_SLC, "runtime HFP AT sent: " + at.substr(0, at.size() - 1));
+    std::string loggedAt = at.substr(0, at.size() - 1);
+    if (runtimeCmdUpper.rfind("ATD", 0) == 0 && loggedAt.size() > 3) {
+        std::string numberPart = loggedAt.substr(3);
+        loggedAt = "ATD" + maskNumberForLog(numberPart);
+    }
+    emitStatus(out, STAGE_HFP_SLC, "runtime HFP AT sent: " + loggedAt);
     return out;
 }
 

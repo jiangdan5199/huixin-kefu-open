@@ -159,12 +159,13 @@ std::vector<uint8_t> HfpStackEngine::l2capSdpSearchPayload() const {
     return {
         0x06,
         0x00, 0x01,
-        0x00, 0x0F,
+        0x00, 0x10,
         0x35, 0x03,
         0x19, 0x11, 0x1F,
         0x02, 0x00,
-        0x35, 0x05,
-        0x0A, 0x00, 0x00, 0xFF, 0xFF,
+        0x35, 0x06,
+        0x09, 0x00, 0x01,
+        0x09, 0x00, 0x04,
         0x00
     };
 }
@@ -238,11 +239,11 @@ std::vector<uint8_t> HfpStackEngine::hciWriteExtendedInquiryResponsePayload(
         cursor += nameLen;
     }
 
-    // Complete List of 16-bit Service Class UUIDs: HFP AG (0x111F), Generic Audio (0x1203)
+    // Complete List of 16-bit Service Class UUIDs: HFP HF (0x111E), Generic Audio (0x1203)
     if (cursor + 6 <= payload.size()) {
         payload[cursor++] = 0x05;
         payload[cursor++] = 0x03;
-        payload[cursor++] = 0x1F;
+        payload[cursor++] = 0x1E;
         payload[cursor++] = 0x11;
         payload[cursor++] = 0x03;
         payload[cursor++] = 0x12;

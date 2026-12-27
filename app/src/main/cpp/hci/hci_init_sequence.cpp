@@ -187,8 +187,8 @@ void HfpStackEngine::queueNextInitCommand(std::vector<NativeEvent>& out) {
             message = "Enable Secure Simple Pairing";
             break;
         case OPCODE_WRITE_CLASS_OF_DEVICE:
-            params = {0x04, 0x20, 0x04};
-            message = "Set Class of Device (audio gateway profile)";
+            params = {0x08, 0x04, 0x20};
+            message = "Set Class of Device (hands-free audio profile)";
             break;
         case OPCODE_WRITE_LOCAL_NAME:
             params = hciWriteLocalNamePayload(localName_);

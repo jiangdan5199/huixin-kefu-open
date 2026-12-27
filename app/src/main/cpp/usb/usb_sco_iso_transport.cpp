@@ -1,5 +1,7 @@
 #include "usb_sco_iso_transport_impl.h"
 
+#include <poll.h>
+
 namespace hfp {
 
 using namespace usb_sco_detail;
@@ -18,8 +20,12 @@ UsbScoIsoTransport::Impl::~Impl() {
 }
 
 bool UsbScoIsoTransport::Impl::start() {
-    if (running_) {
+    if (running_.load()) {
         return true;
+    }
+
+    if (worker_.joinable()) {
+        worker_.join();
     }
 
     if (config_.fileDescriptor < 0 || config_.inMaxPacketSize <= 0 || config_.outMaxPacketSize <= 0) {
@@ -36,27 +42,21 @@ bool UsbScoIsoTransport::Impl::start() {
     lastSubmitErrno_ = 0;
     inboundEmptyUrbs_ = 0;
     inboundLastFrameErr_ = 0;
-    // Alt setting 由 Java RawUsbTransport 在打开设备时已通过 Android USB API 配置完成；
-    // 若在已有 ACL/RFCOMM 会话时重复同步 ioctl(USBDEVFS_SETINTERFACE)，部分芯片会 EP0 5 秒超时并卡死总线。
-    // 因此此处直接进入 ISO URB 提交，仅在内核因接口未设 alt 返回 EINVAL/ENOENT 时再兜底补设一次。
-    running_ = true;
+    {
+        std::lock_guard<std::mutex> lock(queueMutex_);
+        outboundQueue_.clear();
+        rxReassembly_.clear();
+        running_.store(true);
+    }
     worker_ = std::thread([this]() { runLoop(); });
     return true;
 }
 
 void UsbScoIsoTransport::Impl::stop() {
-    if (!running_) {
-        if (worker_.joinable()) {
-            worker_.join();
-        }
-        if (fd_ >= 0) {
-            ::close(fd_);
-            fd_ = -1;
-        }
-        return;
+    {
+        std::lock_guard<std::mutex> lock(queueMutex_);
+        running_.store(false);
     }
-
-    running_ = false;
     cv_.notify_all();
     if (worker_.joinable()) {
         worker_.join();
@@ -72,13 +72,19 @@ void UsbScoIsoTransport::Impl::stop() {
 }
 
 bool UsbScoIsoTransport::Impl::queueOutboundScoPacket(const std::vector<uint8_t>& h4Packet) {
-    if (!running_ || h4Packet.size() <= 1 || h4Packet[0] != HCI_PACKET_SCO) {
+    if (h4Packet.size() <= 1 || h4Packet[0] != HCI_PACKET_SCO) {
         return false;
     }
 
     std::vector<uint8_t> raw(h4Packet.begin() + 1, h4Packet.end());
     {
         std::lock_guard<std::mutex> lock(queueMutex_);
+        if (!running_.load()) {
+            return false;
+        }
+        while (outboundQueue_.size() >= kMaxOutboundQueuePackets) {
+            outboundQueue_.pop_front();
+        }
         outboundQueue_.push_back(std::move(raw));
     }
     cv_.notify_one();
@@ -123,6 +129,11 @@ void UsbScoIsoTransport::Impl::runLoop() {
             reason += " err=" + std::string(std::strerror(lastSubmitErrno_));
         }
         emitStatus(reason);
+        {
+            std::lock_guard<std::mutex> lock(queueMutex_);
+            running_.store(false);
+        }
+        cv_.notify_all();
         drainInflightUrbs(inflight);
         return;
     }
@@ -134,7 +145,7 @@ void UsbScoIsoTransport::Impl::runLoop() {
             " outEp=" + std::to_string(config_.outEndpointAddress)
     );
 
-    while (running_) {
+    while (running_.load()) {
         submitQueuedOutboundUrbs(inflight);
 
         void* completed = nullptr;
@@ -158,10 +169,15 @@ void UsbScoIsoTransport::Impl::runLoop() {
                 ? std::chrono::milliseconds(10)
                 : std::chrono::milliseconds(2);
         cv_.wait_for(lock, waitMs, [this]() {
-            return !running_ || !outboundQueue_.empty();
+            return !running_.load() || !outboundQueue_.empty();
         });
     }
 
+    {
+        std::lock_guard<std::mutex> lock(queueMutex_);
+        running_.store(false);
+    }
+    cv_.notify_all();
     drainInflightUrbs(inflight);
 }
 
@@ -177,13 +193,20 @@ void UsbScoIsoTransport::Impl::drainInflightUrbs(
         ::ioctl(fd_, USBDEVFS_DISCARDURB, entry.second->urb);
     }
 
-    for (int attempt = 0; attempt < 32 && !inflight.empty(); attempt++) {
+    for (int attempt = 0; attempt < 64 && !inflight.empty(); attempt++) {
         void* completed = nullptr;
         const int reapResult = ::ioctl(fd_, USBDEVFS_REAPURBNDELAY, &completed);
-        if (reapResult != 0 || completed == nullptr) {
+        if (reapResult == 0 && completed != nullptr) {
+            inflight.erase(static_cast<usbdevfs_urb*>(completed));
+            continue;
+        }
+        if (reapResult != 0 && errno != EAGAIN && errno != EINTR) {
             break;
         }
-        inflight.erase(static_cast<usbdevfs_urb*>(completed));
+        struct pollfd pfd {};
+        pfd.fd = fd_;
+        pfd.events = POLLOUT | POLLERR | POLLHUP;
+        ::poll(&pfd, 1, 5);
     }
 
     inflight.clear();

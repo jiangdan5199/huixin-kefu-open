@@ -1,10 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<com.huixin.outbound.ui.common.BoundedNestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="@drawable/bg_dialog"
-    android:orientation="vertical"
-    android:paddingBottom="@dimen/space_l">
+    android:overScrollMode="never">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingBottom="@dimen/space_l">
 
     <View
         android:layout_width="40dp"
@@ -158,4 +163,5 @@
         android:textAppearance="@style/TextAppearance.HX.Label"
         android:textColor="@color/neutral_action_text" />
 
-</LinearLayout>
+    </LinearLayout>
+</com.huixin.outbound.ui.common.BoundedNestedScrollView>

@@ -85,11 +85,11 @@ public interface CallDao {
     @Query("SELECT COUNT(*) FROM call_attempts WHERE calledAt >= :dayStart AND calledAt < :dayEnd AND status = 'CONNECTED'")
     int countConnectedInRange(long dayStart, long dayEnd);
 
-    @Query("SELECT COUNT(*) FROM call_attempts WHERE calledAt >= :dayStart AND calledAt < :dayEnd AND intentGrade = 'A'")
+    @Query("SELECT COUNT(DISTINCT recordId) FROM call_attempts WHERE calledAt >= :dayStart AND calledAt < :dayEnd AND (intentGrade = 'A' OR intentGrade = 'A类')")
     int countHighIntentInRange(long dayStart, long dayEnd);
 
-    @Query("SELECT COALESCE(AVG(durationSec), 0) FROM call_attempts WHERE calledAt >= :dayStart AND calledAt < :dayEnd AND status = 'CONNECTED'")
-    int avgDurationInRange(long dayStart, long dayEnd);
+    @Query("SELECT COALESCE(AVG(durationSec), 0.0) FROM call_attempts WHERE calledAt >= :dayStart AND calledAt < :dayEnd AND status = 'CONNECTED'")
+    double avgDurationInRange(long dayStart, long dayEnd);
 
     @Query("SELECT intentGrade AS grade, COUNT(*) AS count FROM call_attempts "
             + "WHERE calledAt >= :dayStart AND calledAt < :dayEnd AND intentGrade != '' GROUP BY intentGrade")

@@ -100,11 +100,10 @@ void HfpStackEngine::handleCallStateTransitions(
                 << " setup=" << (callSetupActive_ ? 1 : 0);
             emitStatus(out, STAGE_READY, oss.str());
 
-            if (!scoActive_) {
+            const bool enteredNewCall = (!context.hadCallActive && !context.hadCallSetup)
+                    && (callActive_ || callSetupActive_);
+            if (enteredNewCall && !scoActive_) {
                 scoRetryBackoffUntilMs_ = 0;
-                if (scoRequested_) {
-                    scoRequested_ = false;
-                }
             }
         } else {
             const bool hadCallSession = context.hadCallActive || context.hadCallSetup || context.hadEverConnected;

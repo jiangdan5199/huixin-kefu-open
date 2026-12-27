@@ -30,6 +30,7 @@ public final class NotificationChannels {
         manager.createNotificationChannel(build(CHANNEL_ALERT, "敏感词与异常预警", NotificationManager.IMPORTANCE_HIGH));
     }
 
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
     private static NotificationChannel build(String id, String name, int importance) {
         NotificationChannel channel = new NotificationChannel(id, name, importance);
         channel.setShowBadge(false);

@@ -29,13 +29,13 @@ public interface KnowledgeDao {
     List<KnowledgeDocEntity> loadEnabledDocs();
 
     @Query("SELECT * FROM knowledge_docs WHERE "
-            + "(:keyword = '' OR title LIKE '%' || :keyword || '%' OR contentPreview LIKE '%' || :keyword || '%') "
+            + "(:keyword = '' OR title LIKE '%' || :keyword || '%' ESCAPE '\\' OR contentPreview LIKE '%' || :keyword || '%' ESCAPE '\\') "
             + "AND (:category = '' OR category = :category) "
             + "ORDER BY updatedAt DESC LIMIT :limit OFFSET :offset")
     List<KnowledgeDocEntity> loadDocPage(String keyword, String category, int limit, int offset);
 
     @Query("SELECT COUNT(*) FROM knowledge_docs WHERE "
-            + "(:keyword = '' OR title LIKE '%' || :keyword || '%' OR contentPreview LIKE '%' || :keyword || '%') "
+            + "(:keyword = '' OR title LIKE '%' || :keyword || '%' ESCAPE '\\' OR contentPreview LIKE '%' || :keyword || '%' ESCAPE '\\') "
             + "AND (:category = '' OR category = :category)")
     int countDocPage(String keyword, String category);
 
@@ -62,7 +62,7 @@ public interface KnowledgeDao {
     /** 召回测试与通话中 RAG：仅检索已启用文档的切片。 */
     @Query("SELECT c.* FROM knowledge_chunks c "
             + "INNER JOIN knowledge_docs d ON d.id = c.docId "
-            + "WHERE d.enabled = 1 AND (c.chunkText LIKE '%' || :keyword || '%' OR c.keywords LIKE '%' || :keyword || '%') "
+            + "WHERE d.enabled = 1 AND (c.chunkText LIKE '%' || :keyword || '%' ESCAPE '\\' OR c.keywords LIKE '%' || :keyword || '%' ESCAPE '\\') "
             + "LIMIT :limit")
     List<KnowledgeChunkEntity> searchChunks(String keyword, int limit);
 

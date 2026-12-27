@@ -64,6 +64,8 @@ public class MainActivity extends AppCompatActivity implements MainNavigator {
     private int currentTab = TAB_WORKBENCH;
     private boolean miniBarShown;
     private boolean lastCallStateActive;
+    private boolean imeVisible;
+    private Runnable pendingNavAction;
     private final com.huixin.outbound.hardware.hfp.UsbBtDongleManager.Listener usbListener =
             new com.huixin.outbound.hardware.hfp.UsbBtDongleManager.Listener() {
                 @Override
@@ -116,6 +118,7 @@ public class MainActivity extends AppCompatActivity implements MainNavigator {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        androidx.activity.EdgeToEdge.enable(this);
         super.onCreate(savedInstanceState);
         binding = ActivityMainBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
@@ -123,7 +126,7 @@ public class MainActivity extends AppCompatActivity implements MainNavigator {
         applyWindowInsets();
 
         binding.bottomNav.setOnTabSelectedListener(this::selectTab);
-        binding.appHeader.headerBack.setOnClickListener(v -> pop());
+        binding.appHeader.headerBack.setOnClickListener(v -> getOnBackPressedDispatcher().onBackPressed());
         binding.appHeader.headerKb.setOnClickListener(v -> openKnowledgeBase());
         binding.appHeader.headerSettings.setOnClickListener(v -> openSettings());
         binding.appHeader.headerWbAvatar.setOnClickListener(
@@ -172,13 +175,15 @@ public class MainActivity extends AppCompatActivity implements MainNavigator {
                     insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars());
             androidx.core.graphics.Insets ime =
                     insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime());
-            boolean imeVisible = insets.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime())
+            boolean nextImeVisible = insets.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime())
                     && ime.bottom > 0;
+            boolean imeChanged = nextImeVisible != imeVisible;
+            imeVisible = nextImeVisible;
             view.setPadding(
                     view.getPaddingLeft(),
                     view.getPaddingTop(),
                     view.getPaddingRight(),
-                    imeVisible ? rootPaddingBottom + ime.bottom : rootPaddingBottom);
+                    nextImeVisible ? rootPaddingBottom + ime.bottom : rootPaddingBottom);
             binding.appHeader.appHeaderRoot.setPadding(
                     binding.appHeader.appHeaderRoot.getPaddingLeft(),
                     headerPaddingTop + bars.top,
@@ -188,7 +193,13 @@ public class MainActivity extends AppCompatActivity implements MainNavigator {
                     binding.bottomNav.getPaddingLeft(),
                     binding.bottomNav.getPaddingTop(),
                     binding.bottomNav.getPaddingRight(),
-                    imeVisible ? navPaddingBottom : navPaddingBottom + bars.bottom);
+                    nextImeVisible ? navPaddingBottom : navPaddingBottom + bars.bottom);
+            if (imeChanged && binding != null) {
+                boolean isSubPage = getSupportFragmentManager().getBackStackEntryCount() > 0;
+                Fragment cur = getSupportFragmentManager().findFragmentById(R.id.contentContainer);
+                boolean showBottom = !isSubPage && (!(cur instanceof BaseFragment) || ((BaseFragment) cur).showsBottomNav());
+                binding.bottomNav.setVisibility(showBottom && !imeVisible ? View.VISIBLE : View.GONE);
+            }
             return insets;
         });
         androidx.core.view.ViewCompat.requestApplyInsets(binding.getRoot());
@@ -210,7 +221,19 @@ public class MainActivity extends AppCompatActivity implements MainNavigator {
     }
 
     @Override
+    protected void onResumeFragments() {
+        super.onResumeFragments();
+        Runnable pending = pendingNavAction;
+        pendingNavAction = null;
+        if (pending != null && !isFinishing() && !isDestroyed()
+                && !getSupportFragmentManager().isStateSaved()) {
+            pending.run();
+        }
+    }
+
+    @Override
     protected void onDestroy() {
+        pendingNavAction = null;
         com.huixin.outbound.hardware.hfp.UsbBtDongleManager.getInstance(this).removeListener(usbListener);
         ticker.removeCallbacks(tickRunnable);
         super.onDestroy();
@@ -220,16 +243,24 @@ public class MainActivity extends AppCompatActivity implements MainNavigator {
 
     @Override
     public void selectTab(int tab) {
-        if (getSupportFragmentManager().getBackStackEntryCount() > 0) {
-            getSupportFragmentManager().popBackStackImmediate(null, FragmentManager.POP_BACK_STACK_INCLUSIVE);
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        FragmentManager fm = getSupportFragmentManager();
+        if (fm.isStateSaved()) {
+            pendingNavAction = () -> selectTab(tab);
+            return;
+        }
+        if (fm.getBackStackEntryCount() > 0) {
+            fm.popBackStackImmediate(null, FragmentManager.POP_BACK_STACK_INCLUSIVE);
         }
         currentTab = tab;
         binding.bottomNav.setSelectedTab(tab);
         Fragment fragment = createTabFragment(tab);
-        getSupportFragmentManager().beginTransaction()
+        fm.beginTransaction()
                 .replace(R.id.contentContainer, fragment, "tab_" + tab)
                 .commit();
-        getSupportFragmentManager().executePendingTransactions();
+        fm.executePendingTransactions();
         refreshChrome();
         if (fragment instanceof BaseFragment) {
             ((BaseFragment) fragment).onPageShown();
@@ -259,11 +290,19 @@ public class MainActivity extends AppCompatActivity implements MainNavigator {
 
     @Override
     public void push(Fragment fragment) {
-        getSupportFragmentManager().beginTransaction()
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        FragmentManager fm = getSupportFragmentManager();
+        if (fm.isStateSaved()) {
+            pendingNavAction = () -> push(fragment);
+            return;
+        }
+        fm.beginTransaction()
                 .replace(R.id.contentContainer, fragment)
                 .addToBackStack(null)
                 .commit();
-        getSupportFragmentManager().executePendingTransactions();
+        fm.executePendingTransactions();
         refreshChrome();
         if (fragment instanceof BaseFragment) {
             ((BaseFragment) fragment).onPageShown();
@@ -272,11 +311,19 @@ public class MainActivity extends AppCompatActivity implements MainNavigator {
 
     @Override
     public void pop() {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        FragmentManager fm = getSupportFragmentManager();
+        if (fm.isStateSaved()) {
+            pendingNavAction = this::pop;
+            return;
+        }
         if (canPop()) {
-            getSupportFragmentManager().popBackStack();
-            getSupportFragmentManager().executePendingTransactions();
+            fm.popBackStack();
+            fm.executePendingTransactions();
             refreshChrome();
-            Fragment revealed = getSupportFragmentManager().findFragmentById(R.id.contentContainer);
+            Fragment revealed = fm.findFragmentById(R.id.contentContainer);
             if (revealed instanceof BaseFragment) {
                 ((BaseFragment) revealed).onPageShown();
             }
@@ -400,6 +447,9 @@ public class MainActivity extends AppCompatActivity implements MainNavigator {
 
     /** 供二级页在数据变化后主动刷新顶栏标题/副标题。 */
     public void refreshChrome() {
+        if (binding == null || isDestroyed()) {
+            return;
+        }
         Fragment current = getSupportFragmentManager().findFragmentById(R.id.contentContainer);
         boolean isSubPage = getSupportFragmentManager().getBackStackEntryCount() > 0;
         boolean isWorkbenchTop = !isSubPage && currentTab == TAB_WORKBENCH;
@@ -423,7 +473,6 @@ public class MainActivity extends AppCompatActivity implements MainNavigator {
 
         int headerBgColor = getColor(isWorkbenchTop ? R.color.bg_header_wash_top : R.color.bg_surface);
         binding.appHeader.appHeaderRoot.setBackgroundColor(headerBgColor);
-        getWindow().setStatusBarColor(headerBgColor);
         binding.appHeader.headerDivider.setVisibility(isWorkbenchTop ? View.GONE : View.VISIBLE);
         binding.appHeader.headerWbSection.setVisibility(isWorkbenchTop ? View.VISIBLE : View.GONE);
         binding.appHeader.headerStandardSection.setVisibility(isWorkbenchTop ? View.GONE : View.VISIBLE);
@@ -432,7 +481,7 @@ public class MainActivity extends AppCompatActivity implements MainNavigator {
         binding.appHeader.headerKb.setBackgroundResource(actionBtnBg);
         binding.appHeader.headerSettings.setBackgroundResource(actionBtnBg);
 
-        binding.bottomNav.setVisibility(showBottom ? View.VISIBLE : View.GONE);
+        binding.bottomNav.setVisibility(showBottom && !imeVisible ? View.VISIBLE : View.GONE);
         binding.appHeader.headerBack.setVisibility(isSubPage ? View.VISIBLE : View.GONE);
         binding.appHeader.headerKb.setVisibility(showHeaderActions ? View.VISIBLE : View.GONE);
         binding.appHeader.headerSettings.setVisibility(showHeaderActions ? View.VISIBLE : View.GONE);

@@ -57,11 +57,34 @@ public class CallScheduleReceiver extends BroadcastReceiver {
             Context app = context.getApplicationContext();
             AppExecutors.io().execute(() -> {
                 try {
-                    if (reminderId > 0) {
+                    long now = System.currentTimeMillis();
+                    boolean triggeredTarget = false;
+                    java.util.List<CallbackReminderEntity> dueList =
+                            AppDatabase.get(app).callbackDao().loadPending();
+                    if (dueList != null) {
+                        for (CallbackReminderEntity item : dueList) {
+                            if (item == null || item.isDone) {
+                                continue;
+                            }
+                            if (item.id != reminderId && item.remindAt > now) {
+                                continue;
+                            }
+                            if (item.id == reminderId) {
+                                triggeredTarget = true;
+                            }
+                            if (CallScheduleManager.getNotifiedRemindAt(app, item.id) != item.remindAt) {
+                                CallScheduleManager.markCallbackNotified(app, item.id, item.remindAt);
+                                postCallbackNotification(app, item);
+                            }
+                        }
+                    }
+                    if (!triggeredTarget && reminderId > 0) {
                         CallbackReminderEntity entity = AppDatabase.get(app).callbackDao().loadById(reminderId);
                         if (entity != null && !entity.isDone) {
-                            CallScheduleManager.markCallbackNotified(app, entity.id, entity.remindAt);
-                            postCallbackNotification(app, entity);
+                            if (CallScheduleManager.getNotifiedRemindAt(app, entity.id) != entity.remindAt) {
+                                CallScheduleManager.markCallbackNotified(app, entity.id, entity.remindAt);
+                                postCallbackNotification(app, entity);
+                            }
                         } else {
                             CallScheduleManager.clearCallbackNotified(app, reminderId);
                         }

@@ -117,7 +117,8 @@ public class BailianConnectivityTester {
         final String[] detail = {""};
         List<BailianLlmClient.Message> messages = new ArrayList<>();
         messages.add(BailianLlmClient.Message.user("ok"));
-        new BailianLlmClient(config, httpClient).completeOnce(messages, 0.0f, 8,
+        BailianLlmClient.StreamHandle handle = new BailianLlmClient(config, httpClient).completeOnce(
+                messages, 0.0f, 8,
                 new BailianLlmClient.Callback() {
                     @Override
                     public void onToken(String delta) {
@@ -140,9 +141,11 @@ public class BailianConnectivityTester {
         try {
             if (!latch.await(TIMEOUT_SEC, TimeUnit.SECONDS)) {
                 detail[0] = "超时未响应";
+                handle.cancel();
             }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
+            handle.cancel();
             detail[0] = "测试已中断";
         }
         long cost = System.currentTimeMillis() - start;
@@ -222,6 +225,7 @@ public class BailianConnectivityTester {
             return new Item(name, false, 0L, "密钥或业务空间包含非法字符");
         }
         final String runTaskPayload = runTask;
+        final AtomicBoolean timedOut = new AtomicBoolean(false);
         WebSocket socket = httpClient.newWebSocket(request, new WebSocketListener() {
             @Override
             public void onOpen(WebSocket webSocket, Response response) {
@@ -250,6 +254,10 @@ public class BailianConnectivityTester {
 
             @Override
             public void onFailure(WebSocket webSocket, Throwable error, Response response) {
+                if (timedOut.get()) {
+                    latch.countDown();
+                    return;
+                }
                 String msg = error == null ? null : error.getMessage();
                 String codePrefix = response == null ? "" : "HTTP " + response.code() + " · ";
                 detail[0] = codePrefix + (msg == null || msg.trim().isEmpty() ? "连接失败" : msg);
@@ -258,8 +266,13 @@ public class BailianConnectivityTester {
         });
 
         try {
-            latch.await(TIMEOUT_SEC, TimeUnit.SECONDS);
+            if (!latch.await(TIMEOUT_SEC, TimeUnit.SECONDS)) {
+                timedOut.set(true);
+                detail[0] = "超时未响应";
+            }
         } catch (InterruptedException interrupted) {
+            timedOut.set(true);
+            detail[0] = "测试已中断";
             Thread.currentThread().interrupt();
         }
         socket.cancel();

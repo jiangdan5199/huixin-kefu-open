@@ -32,6 +32,8 @@ constexpr uint8_t HCI_PACKET_SCO = 0x03;
 constexpr int kMaxInFlightOutboundUrbs = 4;
 constexpr int kInboundSubmitCount = 4;
 constexpr size_t kRxBufferLimit = 8192;
+constexpr size_t kMaxOutboundQueuePackets = 64;
+constexpr size_t kMaxScoHciPayloadBytes = 240;
 
 inline int ceilDiv(int value, int divisor) {
     return (value + divisor - 1) / divisor;
@@ -106,7 +108,7 @@ private:
     int lastSubmitErrno_ = 0;
     int inboundEmptyUrbs_ = 0;
     int inboundLastFrameErr_ = 0;
-    bool running_ = false;
+    std::atomic<bool> running_{false};
     std::thread worker_;
     mutable std::mutex queueMutex_;
     std::condition_variable cv_;

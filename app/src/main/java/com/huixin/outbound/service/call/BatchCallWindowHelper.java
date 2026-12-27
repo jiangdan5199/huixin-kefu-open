@@ -32,7 +32,8 @@ final class BatchCallWindowHelper {
     static OutboundTaskEntity findAlternativeInWindow(List<OutboundTaskEntity> runningTasks,
                                                       long excludeId, long now) {
         for (OutboundTaskEntity candidate : runningTasks) {
-            if (candidate.id != excludeId && TimeUtil.isWithinWindow(candidate.scheduleWindow, now)) {
+            if (candidate != null && candidate.id != excludeId
+                    && TimeUtil.isWithinWindow(candidate.scheduleWindow, now)) {
                 return candidate;
             }
         }
@@ -42,6 +43,9 @@ final class BatchCallWindowHelper {
     static long earliestWindowStart(List<OutboundTaskEntity> runningTasks, long now) {
         long earliest = Long.MAX_VALUE;
         for (OutboundTaskEntity candidate : runningTasks) {
+            if (candidate == null || !TimeUtil.hasValidWindows(candidate.scheduleWindow)) {
+                continue;
+            }
             long start = TimeUtil.nextWindowStart(candidate.scheduleWindow, now);
             if (start > now && start < earliest) {
                 earliest = start;

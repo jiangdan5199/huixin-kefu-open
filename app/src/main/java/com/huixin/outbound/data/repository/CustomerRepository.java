@@ -54,12 +54,24 @@ public final class CustomerRepository {
         Repositories.exec(() -> customerDao.loadById(id), cb);
     }
 
+    /** 转义 SQLite LIKE 通配符，配合 DAO 的 ESCAPE '\' 避免用户输入 % / _ 误匹配。 */
+    public static String escapeLikeKeyword(String keyword) {
+        if (keyword == null) {
+            return "";
+        }
+        String trimmed = keyword.trim();
+        if (trimmed.isEmpty()) {
+            return "";
+        }
+        return trimmed.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+    }
+
     /**
      * 分页查询，页码从 1 开始；keyword 与 grade 为空时不过滤。
      */
     public void loadPage(String keyword, String grade, int page, int pageSize,
                          RepositoryCallback<List<CustomerEntity>> cb) {
-        final String kw = keyword == null ? "" : keyword.trim();
+        final String kw = escapeLikeKeyword(keyword);
         final String gd = grade == null ? "" : grade.trim();
         final int size = pageSize <= 0 ? 20 : pageSize;
         final int index = page <= 0 ? 1 : page;
@@ -67,7 +79,7 @@ public final class CustomerRepository {
     }
 
     public void countPage(String keyword, String grade, RepositoryCallback<Integer> cb) {
-        final String kw = keyword == null ? "" : keyword.trim();
+        final String kw = escapeLikeKeyword(keyword);
         final String gd = grade == null ? "" : grade.trim();
         Repositories.exec(() -> customerDao.countPage(kw, gd), cb);
     }
@@ -253,13 +265,49 @@ public final class CustomerRepository {
             }
             db.runInTransaction(() -> {
                 Set<Long> affectedTaskIds = queryAffectedTaskIds(ids);
+                deleteCallbacksByCustomerIds(ids);
                 Repositories.forEachChunk(ids, customerDao::deleteByIds);
                 TaskRepository taskRepo = TaskRepository.get(appContext);
                 for (Long taskId : affectedTaskIds) {
                     taskRepo.recomputeTaskCountersSync(taskId);
                 }
             });
+            com.huixin.outbound.service.call.CallScheduleManager.rescheduleNextCallback(appContext);
         }, cb);
+    }
+
+    /** 仅更新客户跟进记录 JSON，避免整行覆盖并发回写的 DNC/等级/通话槽位。 */
+    public void updateNotesJson(long customerId, String notesJson, RepositoryCallback<Boolean> cb) {
+        Repositories.run(() -> {
+            if (customerId <= 0) {
+                return;
+            }
+            CustomerEntity entity = customerDao.loadById(customerId);
+            if (entity == null) {
+                return;
+            }
+            entity.notesJson = notesJson == null || notesJson.isEmpty() ? "[]" : notesJson;
+            customerDao.update(entity);
+        }, cb);
+    }
+
+    private void deleteCallbacksByCustomerIds(List<Long> customerIds) {
+        Repositories.forEachChunk(customerIds, chunk -> {
+            if (chunk.isEmpty()) {
+                return;
+            }
+            StringBuilder placeholders = new StringBuilder();
+            Object[] args = new Object[chunk.size()];
+            for (int i = 0; i < chunk.size(); i++) {
+                if (i > 0) {
+                    placeholders.append(',');
+                }
+                placeholders.append('?');
+                args[i] = chunk.get(i);
+            }
+            db.getOpenHelper().getWritableDatabase().execSQL(
+                    "DELETE FROM callback_reminders WHERE customerId IN (" + placeholders + ")", args);
+        });
     }
 
     private Set<Long> queryAffectedTaskIds(List<Long> customerIds) {

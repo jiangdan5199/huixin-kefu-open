@@ -143,6 +143,7 @@ public final class SensitiveWordFilter {
     private int matchLength(String text, int start) {
         Node current = root;
         int matched = 0;
+        int lastEndMatch = 0;
         for (int i = start; i < text.length(); i++) {
             Node next = current.children.get(text.charAt(i));
             if (next == null) {
@@ -151,10 +152,10 @@ public final class SensitiveWordFilter {
             current = next;
             matched++;
             if (current.end) {
-                return matched;
+                lastEndMatch = matched;
             }
         }
-        return 0;
+        return lastEndMatch;
     }
 
     /** 首个命中的敏感词（用于震动提醒与横幅）。 */

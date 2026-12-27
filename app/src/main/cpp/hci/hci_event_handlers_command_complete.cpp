@@ -64,23 +64,32 @@ bool HfpStackEngine::handleHciCommandCompleteInit(
 ) {
     if (realtekPatchInProgress_) {
         if (status != 0x00) {
-            emitStatus(out, STAGE_ERROR, "Realtek patch cmd failed opcode=" + std::to_string(opcode));
+            emitStatus(out, STAGE_STACK_INIT, "Realtek patch cmd failed opcode=" + std::to_string(opcode) + ", fallback to generic init");
             realtekPatchInProgress_ = false;
+            stageEnterMs_ = 0;
+            auto genericInit = queueStandardInitCommands();
+            out.insert(out.end(), genericInit.begin(), genericInit.end());
             return true;
         }
 
         if (opcode == OPCODE_REALTEK_READ_ROM_VERSION) {
             if (bytes.size() < 9) {
-                emitStatus(out, STAGE_ERROR, "Realtek ROM version response is too short");
+                emitStatus(out, STAGE_STACK_INIT, "Realtek ROM version response is too short, fallback to generic init");
                 realtekPatchInProgress_ = false;
+                stageEnterMs_ = 0;
+                auto genericInit = queueStandardInitCommands();
+                out.insert(out.end(), genericInit.begin(), genericInit.end());
                 return true;
             }
 
             realtekRomVersion_ = static_cast<uint16_t>(bytes[7] | (bytes[8] << 8));
             realtekPatchImage_ = buildRealtekPatchImage(realtekRomVersion_);
             if (realtekPatchImage_.empty()) {
-                emitStatus(out, STAGE_ERROR, "Realtek patch image build failed");
+                emitStatus(out, STAGE_STACK_INIT, "Realtek patch image unavailable for rom=" + std::to_string(realtekRomVersion_) + ", continue generic init");
                 realtekPatchInProgress_ = false;
+                stageEnterMs_ = 0;
+                auto genericInit = queueStandardInitCommands();
+                out.insert(out.end(), genericInit.begin(), genericInit.end());
                 return true;
             }
 

@@ -57,13 +57,23 @@ std::vector<NativeEvent> HfpStackEngine::handleHciSyncConnectionComplete(const s
         scoActive_ = true;
         scoRetryCount_ = 0;
         scoRetryBackoffUntilMs_ = 0;
+        if (bytes.size() >= 19) {
+            const uint16_t txPacketLen = static_cast<uint16_t>(bytes[17] | (bytes[18] << 8));
+            if (txPacketLen >= kScoPacketMinBytes && txPacketLen <= kScoPacketMaxBytes) {
+                size_t normalizedTx = static_cast<size_t>(txPacketLen) & ~static_cast<size_t>(1);
+                if (normalizedTx >= kScoPacketMinBytes) {
+                    scoPacketBytesHint_ = normalizedTx;
+                }
+            }
+        }
         scoRxLinearBuffer_.clear();
         scoTxLinearBuffer_.clear();
         stage_ = STAGE_SCO_ACTIVE;
         emitStatus(
             out,
             STAGE_SCO_ACTIVE,
-            "SCO audio link active handle=" + std::to_string(scoHandle_) + " " + completeSummary
+            "SCO audio link active handle=" + std::to_string(scoHandle_) +
+                " hint=" + std::to_string(scoPacketBytesHint_) + " " + completeSummary
         );
     } else {
         scoHandle_ = 0;
@@ -224,6 +234,9 @@ std::vector<NativeEvent> HfpStackEngine::handleHciDisconnectionComplete(const st
     localHangupPending_ = false;
     localAnswerPending_ = false;
     callEverConnected_ = false;
+    scoReason19VerifyPending_ = false;
+    scoReason19ClccSent_ = false;
+    scoReason19VerifySinceMs_ = 0;
     discoverStarted_ = false;
     inquiryCancelPending_ = false;
     authCommandPending_ = false;
@@ -251,6 +264,9 @@ std::vector<NativeEvent> HfpStackEngine::handleHciDisconnectionComplete(const st
     rfcommReconnectPending_ = false;
     rfcommTimeoutRecoveryCount_ = 0;
     rfcommConnectPendingAfterAuth_ = false;
+    rfcommDeferredReopenPending_ = false;
+    rfcommDisconnReopenCount_ = 0;
+    lastRfcommConnectAttemptMs_ = 0;
     stage_ = STAGE_USB_READY;
     emitStatus(
         out,

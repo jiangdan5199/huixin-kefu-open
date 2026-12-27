@@ -174,6 +174,7 @@ public class BailianDuplexVoiceEngine {
     private volatile long lastAiEchoWindowMs;
     private final BargeInSpeechTracker speechTracker = new BargeInSpeechTracker();
     private final TurnCoalescer turnCoalescer = new TurnCoalescer();
+    private final Object replyLock = new Object();
     private final java.util.concurrent.atomic.AtomicReference<String> pendingTurnReasoning =
             new java.util.concurrent.atomic.AtomicReference<>("");
     private final SpeechOutputGate speechGate;
@@ -579,12 +580,12 @@ public class BailianDuplexVoiceEngine {
 
     private void handleUngroundedTriggered() {
         Logger.w(TAG, "blocked ungrounded commitment in no-RAG turn");
-        ReplyCallback cb = activeReplyCallback;
-        cancelAndFlushReply();
-        if (listener != null) {
-            listener.onAiSentence(UngroundedReplyGuard.SAFE_FALLBACK);
+        ReplyCallback cb;
+        synchronized (replyLock) {
+            cb = activeReplyCallback;
+            cancelAndFlushReply();
         }
-        speechGate.sendFallbackNow(UngroundedReplyGuard.SAFE_FALLBACK);
+        speakFixed(UngroundedReplyGuard.SAFE_FALLBACK);
         if (cb != null) {
             cb.onComplete(UngroundedReplyGuard.SAFE_FALLBACK);
         }
@@ -608,26 +609,29 @@ public class BailianDuplexVoiceEngine {
      */
     public void requestReply(List<BailianLlmClient.Message> messages, int maxTokensOverride,
                              boolean useThinkPlan, ReplyCallback callback) {
-        cancelReply();
-        final long gen = roundGenSeq.incrementAndGet();
-        activeReplyRoundGen = gen;
-        speechGate.startReplyRound(gen);
-        currentRoundFullReply = "";
-        currentRoundStartWallMs = TurnMetrics.elapsedNowMs();
-        lastSynthesisActivityWallMs = currentRoundStartWallMs;
-        currentRoundFirstAudibleWallMs = 0L;
-        activeReplyCallback = callback;
-        audioReceived = false;
-        requestStartedAtMs = System.currentTimeMillis();
-        llmFirstTokenMs = 0L;
-        ttsFirstAudioMs = 0L;
-        llmInputChars.addAndGet(countMessageChars(messages));
-        scheduler.postDelayed(fillerRunnable, FILLER_DELAY_MS);
-
-        int cfgTokens = config.getLlmMaxTokens();
-        int baseTokens = maxTokensOverride > 0 ? Math.min(cfgTokens, maxTokensOverride) : cfgTokens;
-        int effectiveMaxTokens = useThinkPlan ? Math.max(baseTokens + 55, 150) : baseTokens;
+        final long gen;
+        final int effectiveMaxTokens;
         final StringBuilder spokenBuffer = new StringBuilder();
+        synchronized (replyLock) {
+            cancelReply();
+            gen = roundGenSeq.incrementAndGet();
+            activeReplyRoundGen = gen;
+            speechGate.startReplyRound(gen);
+            currentRoundFullReply = "";
+            currentRoundStartWallMs = TurnMetrics.elapsedNowMs();
+            lastSynthesisActivityWallMs = currentRoundStartWallMs;
+            currentRoundFirstAudibleWallMs = 0L;
+            activeReplyCallback = callback;
+            audioReceived = false;
+            requestStartedAtMs = System.currentTimeMillis();
+            llmFirstTokenMs = 0L;
+            ttsFirstAudioMs = 0L;
+            llmInputChars.addAndGet(countMessageChars(messages));
+            scheduler.postDelayed(fillerRunnable, FILLER_DELAY_MS);
+            int cfgTokens = config.getLlmMaxTokens();
+            int baseTokens = maxTokensOverride > 0 ? Math.min(cfgTokens, maxTokensOverride) : cfgTokens;
+            effectiveMaxTokens = useThinkPlan ? Math.max(baseTokens + 55, 150) : baseTokens;
+        }
         streamReplyAttempt(messages, effectiveMaxTokens, useThinkPlan, gen, spokenBuffer, callback, false);
     }
 
@@ -698,10 +702,17 @@ public class BailianDuplexVoiceEngine {
                                         : TurnPlan.stripHeader(fullText))
                                 : (fullText == null ? "" : fullText.trim());
                         if (useThinkPlan && cleanFull.isEmpty() && !retriedPlanEmpty) {
+                            synchronized (replyLock) {
+                                if (gen != activeReplyRoundGen || !speechGate.isReplyInFlight()
+                                        || speechGate.isUngroundedTripped()) {
+                                    return;
+                                }
+                            }
                             Logger.w(TAG, "llm emitted @plan header without spoken body, retrying direct speech once");
                             List<BailianLlmClient.Message> retryMessages = new ArrayList<>(messages);
                             retryMessages.add(BailianLlmClient.Message.system(
                                     "刚才仅生成了思维头未输出正文，现在请直接输出1~2句自然口语回复，不要再写@plan或>>>。"));
+                            llmInputChars.addAndGet(countMessageChars(retryMessages));
                             streamReplyAttempt(retryMessages, effectiveMaxTokens, false, gen,
                                     spokenBuffer, callback, true);
                             return;
@@ -753,17 +764,20 @@ public class BailianDuplexVoiceEngine {
 
     /** 取消当前回复与播报（打断 / 挂断）。 */
     public void cancelReply() {
-        activeReplyRoundGen = 0L;
-        lastSynthesisActivityWallMs = 0L;
-        activeReplyCallback = null;
-        lastAsrPartial = "";
-        pendingTurnReasoning.set("");
-        scheduler.removeCallbacks(fillerRunnable);
-        closeBargeInWindow(false);
-        BailianLlmClient.StreamHandle handle = currentLlmCall;
-        currentLlmCall = null;
+        BailianLlmClient.StreamHandle handle;
+        synchronized (replyLock) {
+            activeReplyRoundGen = 0L;
+            lastSynthesisActivityWallMs = 0L;
+            activeReplyCallback = null;
+            lastAsrPartial = "";
+            pendingTurnReasoning.set("");
+            scheduler.removeCallbacks(fillerRunnable);
+            closeBargeInWindow(false);
+            handle = currentLlmCall;
+            currentLlmCall = null;
+            speechGate.cancelAndClear();
+        }
         if (handle != null) handle.cancel();
-        speechGate.cancelAndClear();
     }
 
     /** 意图拦截切换回复：取消当前 LLM/TTS 并清空已缓冲播放，但不触发“客户插话”事件。 */
@@ -1059,6 +1073,11 @@ public class BailianDuplexVoiceEngine {
     /** 返回当前通话累计消耗字符快照：[llmInputChars, llmOutputChars, ttsInputChars]。 */
     public long[] getUsageStats() {
         return new long[]{llmInputChars.get(), llmOutputChars.get(), ttsClient.getTotalCharsSent()};
+    }
+
+    /** 返回本通实际活跃 ASR 识别时长（秒），用于早媒体等计费估算。 */
+    public int getActiveAsrSeconds() {
+        return asrClient.getActiveAsrSeconds();
     }
 
     private static long countMessageChars(List<BailianLlmClient.Message> messages) {

@@ -167,7 +167,7 @@ std::vector<NativeEvent> HfpStackEngine::forceScoReconnect(const std::string& re
         return out;
     }
 
-    if (callSetupActive_ && !callActive_) {
+    if (callSetupActive_ && !callActive_ && !localOutgoingPending_) {
         localAnswerPending_ = true;
     }
 

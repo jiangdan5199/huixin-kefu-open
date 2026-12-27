@@ -82,7 +82,6 @@ bool isAuthRelatedAclFailure(uint8_t status) {
     return status == 0x03 ||  // hardware failure can indicate broken/stale controller key path
         status == 0x05 ||
         status == 0x06 ||
-    status == 0x13 ||  // authentication failure
         status == 0x17 ||
         status == 0x25 ||
         status == 0x29 ||
@@ -137,6 +136,26 @@ bool looksLikeRawAclPacket(const std::vector<uint8_t>& bytes) {
 
     const size_t payloadLen = static_cast<size_t>(bytes[2] | (bytes[3] << 8));
     return bytes.size() >= payloadLen + 4;
+}
+
+
+std::string maskNumberForLog(const std::string& num) {
+    std::string suffix;
+    std::string core = num;
+    if (!core.empty() && core.back() == ';') {
+        suffix = ";";
+        core.pop_back();
+    }
+    if (core.size() >= 11) {
+        return core.substr(0, 3) + "****" + core.substr(core.size() - 4) + suffix;
+    }
+    if (core.size() >= 7) {
+        return core.substr(0, 2) + "****" + core.substr(core.size() - 2) + suffix;
+    }
+    if (core.size() >= 5) {
+        return core.substr(0, 1) + "****" + core.substr(core.size() - 1) + suffix;
+    }
+    return num;
 }
 
 

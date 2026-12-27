@@ -150,6 +150,24 @@ std::vector<NativeEvent> HfpStackEngine::setPeerConfig(const std::string& mac, c
     connectRequestPending_ = true;
     inquiryCancelPending_ = false;
 
+    if (aclHandle_ != 0) {
+        if (activeAddressLe_ == targetAddressLe_) {
+            emitStatus(out, stage_, "target locked, ACL already active");
+            return out;
+        }
+        rfcommAclRefreshPending_ = true;
+        emitStatus(out, STAGE_PAIRING, "target changed, disconnect existing ACL before reconnect");
+        emitOutbound(
+            out,
+            EVENT_OUTBOUND_HCI,
+            STAGE_PAIRING,
+            OPCODE_DISCONNECT,
+            hciCommand(OPCODE_DISCONNECT, hciDisconnectPayload(aclHandle_, 0x13)),
+            "HCI Disconnect (switch peer)"
+        );
+        return out;
+    }
+
     if (stage_ == STAGE_STACK_INIT && (!initSequenceComplete_ || realtekPatchInProgress_)) {
         emitStatus(out, STAGE_STACK_INIT, "peer locked, defer active connect until init completes");
         return out;

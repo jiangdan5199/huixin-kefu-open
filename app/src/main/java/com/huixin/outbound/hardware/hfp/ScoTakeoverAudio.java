@@ -39,16 +39,19 @@ final class ScoTakeoverAudio {
     private static final long GAIN_CHECK_INTERVAL_MS = 1000L;
 
     private final MicFrameSink micFrameSink;
+    private final Object audioLock = new Object();
 
     private volatile AudioTrack localTrack;
     private volatile AudioRecord localRecord;
     private volatile boolean captureRunning;
     private volatile int sampleRate = 8000;
     private volatile int frameBytes = 320;
+    private volatile boolean focusHeld;
+    private volatile boolean trackPrefilled;
+    private volatile Thread captureThread;
 
     private AudioManager audioManager;
     private AudioFocusRequest focusRequest;
-    private boolean focusHeld;
     private AcousticEchoCanceler echoCanceler;
     private NoiseSuppressor noiseSuppressor;
     private long lastGainCheckAtMs;
@@ -67,9 +70,17 @@ final class ScoTakeoverAudio {
     };
 
     private final AudioManager.OnAudioFocusChangeListener focusChangeListener = focusChange -> {
-        if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
-            Logger.w(TAG, "audio focus lost, pause local playback");
-            pauseLocalTrack();
+        if (focusChange == AudioManager.AUDIOFOCUS_LOSS
+                || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            Logger.w(TAG, "audio focus lost=" + focusChange + ", pause local playback");
+            synchronized (audioLock) {
+                focusHeld = false;
+                pauseLocalTrackLocked();
+            }
+        } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
+            synchronized (audioLock) {
+                focusHeld = true;
+            }
         }
     };
 
@@ -78,45 +89,64 @@ final class ScoTakeoverAudio {
     }
 
     void configure(int sampleRate, int frameBytes) {
-        this.sampleRate = sampleRate;
-        this.frameBytes = frameBytes;
+        synchronized (audioLock) {
+            this.sampleRate = sampleRate;
+            this.frameBytes = frameBytes;
+        }
     }
 
     void applyTakeoverAudio(boolean active) {
-        AudioManager manager = resolveAudioManager();
-        if (manager == null) {
-            Logger.w(TAG, "AudioManager unavailable, skip takeover audio setup");
-            return;
-        }
-        if (active) {
-            requestAudioFocus(manager);
-            manager.setMode(AudioManager.MODE_IN_COMMUNICATION);
-            manager.setSpeakerphoneOn(false);
-            ensureLocalTrack();
-            registerDeviceCallback(manager);
-            applyPlaybackRoute(manager);
-            lastGainCheckAtMs = 0L;
-            applyPlaybackGainIfDue();
-            startLocalCapture();
-            Logger.i(TAG, "takeover audio enabled");
-        } else {
-            unregisterDeviceCallback(manager);
-            stopLocalCapture();
-            pauseLocalTrack();
-            releaseAudioFocus();
-            restoreAudioRoute();
-            Logger.i(TAG, "takeover audio disabled");
+        synchronized (audioLock) {
+            AudioManager manager = resolveAudioManagerLocked();
+            if (manager == null) {
+                Logger.w(TAG, "AudioManager unavailable, skip takeover audio setup");
+                return;
+            }
+            if (active) {
+                boolean granted = requestAudioFocusLocked(manager);
+                if (!granted) {
+                    Logger.w(TAG, "audio focus denied, skip takeover playback");
+                }
+                manager.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                manager.setSpeakerphoneOn(false);
+                ensureLocalTrackLocked();
+                registerDeviceCallbackLocked(manager);
+                applyPlaybackRouteLocked(manager);
+                lastGainCheckAtMs = 0L;
+                applyPlaybackGainIfDueLocked();
+                startLocalCaptureLocked();
+                Logger.i(TAG, "takeover audio enabled focusGranted=" + granted);
+            } else {
+                unregisterDeviceCallbackLocked(manager);
+                stopLocalCaptureLocked();
+                pauseLocalTrackLocked();
+                releaseAudioFocusLocked();
+                restoreAudioRouteLocked();
+                Logger.i(TAG, "takeover audio disabled");
+            }
         }
     }
 
     void playLocally(byte[] frame) {
+        if (frame == null || frame.length == 0 || !focusHeld) {
+            return;
+        }
         AudioTrack track = localTrack;
         if (track == null) {
             return;
         }
         try {
             if (track.getPlayState() != AudioTrack.PLAYSTATE_PLAYING) {
+                if (!trackPrefilled) {
+                    int silenceBytes = Math.max(frameBytes, frame.length);
+                    byte[] silence = new byte[silenceBytes];
+                    track.write(silence, 0, silence.length);
+                    trackPrefilled = true;
+                }
+                track.write(frame, 0, frame.length);
                 track.play();
+                applyPlaybackGainIfDue();
+                return;
             }
             applyPlaybackGainIfDue();
             track.write(frame, 0, frame.length);
@@ -126,29 +156,34 @@ final class ScoTakeoverAudio {
     }
 
     void flushPlayback() {
-        AudioTrack track = localTrack;
-        if (track != null) {
-            try {
-                track.pause();
-                track.flush();
-            } catch (Throwable error) {
-                Logger.w(TAG, "flush local track failed", error);
+        synchronized (audioLock) {
+            trackPrefilled = false;
+            AudioTrack track = localTrack;
+            if (track != null) {
+                try {
+                    track.pause();
+                    track.flush();
+                } catch (Throwable error) {
+                    Logger.w(TAG, "flush local track failed", error);
+                }
             }
         }
     }
 
     void stopAll(boolean wasTakeover) {
-        unregisterDeviceCallback(audioManager);
-        stopLocalCapture();
-        releaseAudioFocus();
-        pauseLocalTrack();
-        releaseLocalTrack();
-        if (wasTakeover) {
-            restoreAudioRoute();
+        synchronized (audioLock) {
+            unregisterDeviceCallbackLocked(audioManager);
+            stopLocalCaptureLocked();
+            releaseAudioFocusLocked();
+            pauseLocalTrackLocked();
+            releaseLocalTrackLocked();
+            if (wasTakeover) {
+                restoreAudioRouteLocked();
+            }
         }
     }
 
-    private void registerDeviceCallback(AudioManager manager) {
+    private void registerDeviceCallbackLocked(AudioManager manager) {
         if (manager == null || deviceCallbackRegistered) {
             return;
         }
@@ -160,7 +195,7 @@ final class ScoTakeoverAudio {
         }
     }
 
-    private void unregisterDeviceCallback(AudioManager manager) {
+    private void unregisterDeviceCallbackLocked(AudioManager manager) {
         if (manager == null || !deviceCallbackRegistered) {
             deviceCallbackRegistered = false;
             return;
@@ -174,16 +209,18 @@ final class ScoTakeoverAudio {
     }
 
     private void refreshRouteAndGain() {
-        AudioManager manager = audioManager;
-        if (manager == null) {
-            return;
+        synchronized (audioLock) {
+            AudioManager manager = audioManager;
+            if (manager == null) {
+                return;
+            }
+            applyPlaybackRouteLocked(manager);
+            lastGainCheckAtMs = 0L;
+            applyPlaybackGainIfDueLocked();
         }
-        applyPlaybackRoute(manager);
-        lastGainCheckAtMs = 0L;
-        applyPlaybackGainIfDue();
     }
 
-    private AudioManager resolveAudioManager() {
+    private AudioManager resolveAudioManagerLocked() {
         if (audioManager != null) {
             return audioManager;
         }
@@ -195,7 +232,7 @@ final class ScoTakeoverAudio {
         return audioManager;
     }
 
-    private void restoreAudioRoute() {
+    private void restoreAudioRouteLocked() {
         AudioManager manager = audioManager;
         if (manager == null) {
             return;
@@ -204,9 +241,9 @@ final class ScoTakeoverAudio {
         manager.setMode(AudioManager.MODE_NORMAL);
     }
 
-    private void requestAudioFocus(AudioManager manager) {
+    private boolean requestAudioFocusLocked(AudioManager manager) {
         if (focusHeld) {
-            return;
+            return true;
         }
         int result;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -226,9 +263,10 @@ final class ScoTakeoverAudio {
         }
         focusHeld = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
         Logger.i(TAG, "request audio focus granted=" + focusHeld);
+        return focusHeld;
     }
 
-    private void releaseAudioFocus() {
+    private void releaseAudioFocusLocked() {
         AudioManager manager = audioManager;
         if (!focusHeld || manager == null) {
             focusHeld = false;
@@ -243,7 +281,7 @@ final class ScoTakeoverAudio {
         }
     }
 
-    private void ensureLocalTrack() {
+    private void ensureLocalTrackLocked() {
         if (localTrack != null) {
             return;
         }
@@ -274,12 +312,13 @@ final class ScoTakeoverAudio {
             track.release();
             return;
         }
+        trackPrefilled = false;
         localTrack = track;
         Logger.i(TAG, "local AudioTrack ready bufferSize=" + bufferSize);
     }
 
-    /** 默认走有线耳机，其次听筒。 */
-    private void applyPlaybackRoute(AudioManager manager) {
+    /** 默认走有线耳机或 USB 耳机，其次听筒。 */
+    private void applyPlaybackRouteLocked(AudioManager manager) {
         AudioTrack track = localTrack;
         if (track == null) {
             return;
@@ -287,7 +326,10 @@ final class ScoTakeoverAudio {
         AudioDeviceInfo target = null;
         for (AudioDeviceInfo device : manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
             int type = device.getType();
-            if (type == AudioDeviceInfo.TYPE_WIRED_HEADSET || type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES) {
+            if (type == AudioDeviceInfo.TYPE_WIRED_HEADSET
+                    || type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                    || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    && type == AudioDeviceInfo.TYPE_USB_HEADSET)) {
                 target = device;
                 break;
             }
@@ -302,6 +344,12 @@ final class ScoTakeoverAudio {
     }
 
     private void applyPlaybackGainIfDue() {
+        synchronized (audioLock) {
+            applyPlaybackGainIfDueLocked();
+        }
+    }
+
+    private void applyPlaybackGainIfDueLocked() {
         long now = System.currentTimeMillis();
         if (now - lastGainCheckAtMs < GAIN_CHECK_INTERVAL_MS) {
             return;
@@ -316,7 +364,8 @@ final class ScoTakeoverAudio {
         track.setVolume(speakerphone ? SPEAKERPHONE_PLAYBACK_GAIN : 1.0f);
     }
 
-    private void pauseLocalTrack() {
+    private void pauseLocalTrackLocked() {
+        trackPrefilled = false;
         AudioTrack track = localTrack;
         if (track == null) {
             return;
@@ -331,7 +380,8 @@ final class ScoTakeoverAudio {
         }
     }
 
-    private void releaseLocalTrack() {
+    private void releaseLocalTrackLocked() {
+        trackPrefilled = false;
         AudioTrack track = localTrack;
         localTrack = null;
         if (track == null) {
@@ -344,7 +394,7 @@ final class ScoTakeoverAudio {
         }
     }
 
-    private void startLocalCapture() {
+    private void startLocalCaptureLocked() {
         if (captureRunning) {
             return;
         }
@@ -386,13 +436,16 @@ final class ScoTakeoverAudio {
             record.startRecording();
         } catch (Throwable error) {
             Logger.e(TAG, "start local capture failed", error);
-            releaseCaptureEffects();
+            releaseCaptureEffectsLocked();
             record.release();
             return;
         }
         localRecord = record;
         captureRunning = true;
-        AppExecutors.audio().execute(this::runCaptureLoop);
+        Thread thread = new Thread(this::runCaptureLoop, "hx-takeover-cap");
+        thread.setPriority(Thread.MAX_PRIORITY);
+        captureThread = thread;
+        thread.start();
         Logger.i(TAG, "local capture started session=" + sessionId
                 + " aec=" + (echoCanceler != null) + " ns=" + (noiseSuppressor != null));
     }
@@ -437,7 +490,7 @@ final class ScoTakeoverAudio {
         Logger.i(TAG, "local capture loop exit");
     }
 
-    private void stopLocalCapture() {
+    private void stopLocalCaptureLocked() {
         captureRunning = false;
         AudioRecord record = localRecord;
         localRecord = null;
@@ -453,10 +506,19 @@ final class ScoTakeoverAudio {
                 Logger.w(TAG, "release local capture failed", error);
             }
         }
-        releaseCaptureEffects();
+        Thread thread = captureThread;
+        captureThread = null;
+        if (thread != null && thread != Thread.currentThread()) {
+            try {
+                thread.join(200L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        releaseCaptureEffectsLocked();
     }
 
-    private void releaseCaptureEffects() {
+    private void releaseCaptureEffectsLocked() {
         AcousticEchoCanceler aec = echoCanceler;
         echoCanceler = null;
         if (aec != null) {

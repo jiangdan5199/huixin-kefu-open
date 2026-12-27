@@ -19,6 +19,7 @@ HfpStackEngine::HfpStackEngine()
       transportFd_(-1),
       vendorId_(0),
       productId_(0),
+      nativeScoOverflowReported_(false),
       stackInitialized_(false),
       discoverStarted_(false),
       discoveryWanted_(false),
@@ -111,6 +112,10 @@ HfpStackEngine::HfpStackEngine()
     targetAddressLe_.fill(0);
     activeAddressLe_.fill(0);
         loadPersistedLinkKeys(linkKeyDb_);
+}
+
+HfpStackEngine::~HfpStackEngine() {
+    onUsbTransportDisconnected();
 }
 
 

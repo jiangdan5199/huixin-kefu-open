@@ -16,5 +16,6 @@ jbyteArray toJByteArray(JNIEnv* env, const std::vector<uint8_t>& input);
 jshortArray toJShortArray(JNIEnv* env, const std::vector<int16_t>& input);
 jobject toNativeEventObject(JNIEnv* env, const hfp::NativeEvent& event);
 jobjectArray toNativeEventArray(JNIEnv* env, const std::vector<hfp::NativeEvent>& events);
+jobjectArray emptyEventArray(JNIEnv* env);
 
 }  // namespace hfp_jni

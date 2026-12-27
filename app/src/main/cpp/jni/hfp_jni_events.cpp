@@ -50,6 +50,83 @@ jshortArray toJShortArray(JNIEnv* env, const std::vector<int16_t>& input) {
     return out;
 }
 
+namespace {
+
+// 将可能含 4 字节 UTF-8（如蓝牙设备名中的 Emoji）或畸形字节序列的 std::string 安全转为 UTF-16 jstring，
+// 避免 CheckJNI 下 env->NewStringUTF 因非 Modified UTF-8 而直接 abort。
+jstring utf8ToJString(JNIEnv* env, const std::string& input) {
+    if (input.empty()) {
+        return env->NewString(reinterpret_cast<const jchar*>(u""), 0);
+    }
+    std::vector<jchar> utf16;
+    utf16.reserve(input.size());
+    const auto* bytes = reinterpret_cast<const uint8_t*>(input.data());
+    const size_t len = input.size();
+    size_t i = 0;
+    while (i < len) {
+        const uint8_t b0 = bytes[i];
+        uint32_t cp = 0xFFFD;
+        if (b0 < 0x80) {
+            cp = b0;
+            i += 1;
+        } else if ((b0 & 0xE0) == 0xC0) {
+            if (i + 1 < len && (bytes[i + 1] & 0xC0) == 0x80) {
+                uint32_t decoded = ((b0 & 0x1Fu) << 6) | (bytes[i + 1] & 0x3Fu);
+                if (decoded >= 0x80) {
+                    cp = decoded;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            } else {
+                i += 1;
+            }
+        } else if ((b0 & 0xF0) == 0xE0) {
+            if (i + 2 < len && (bytes[i + 1] & 0xC0) == 0x80 && (bytes[i + 2] & 0xC0) == 0x80) {
+                uint32_t decoded = ((b0 & 0x0Fu) << 12)
+                        | ((bytes[i + 1] & 0x3Fu) << 6)
+                        | (bytes[i + 2] & 0x3Fu);
+                if (decoded >= 0x800 && !(decoded >= 0xD800 && decoded <= 0xDFFF)) {
+                    cp = decoded;
+                    i += 3;
+                } else {
+                    i += 1;
+                }
+            } else {
+                i += 1;
+            }
+        } else if ((b0 & 0xF8) == 0xF0) {
+            if (i + 3 < len && (bytes[i + 1] & 0xC0) == 0x80
+                    && (bytes[i + 2] & 0xC0) == 0x80 && (bytes[i + 3] & 0xC0) == 0x80) {
+                uint32_t decoded = ((b0 & 0x07u) << 18)
+                        | ((bytes[i + 1] & 0x3Fu) << 12)
+                        | ((bytes[i + 2] & 0x3Fu) << 6)
+                        | (bytes[i + 3] & 0x3Fu);
+                if (decoded >= 0x10000 && decoded <= 0x10FFFF) {
+                    cp = decoded;
+                    i += 4;
+                } else {
+                    i += 1;
+                }
+            } else {
+                i += 1;
+            }
+        } else {
+            i += 1;
+        }
+        if (cp <= 0xFFFF) {
+            utf16.push_back(static_cast<jchar>(cp));
+        } else {
+            cp -= 0x10000;
+            utf16.push_back(static_cast<jchar>(0xD800 + (cp >> 10)));
+            utf16.push_back(static_cast<jchar>(0xDC00 + (cp & 0x3FF)));
+        }
+    }
+    return env->NewString(utf16.data(), static_cast<jsize>(utf16.size()));
+}
+
+}  // namespace
+
 jobject toNativeEventObject(JNIEnv* env, const hfp::NativeEvent& event) {
     jclass clazz = env->FindClass("com/huixin/outbound/hardware/hfp/HfpNativeEvent");
     if (clazz == nullptr) {
@@ -58,11 +135,12 @@ jobject toNativeEventObject(JNIEnv* env, const hfp::NativeEvent& event) {
 
     jmethodID ctor = env->GetMethodID(clazz, "<init>", "(III[BLjava/lang/String;)V");
     if (ctor == nullptr) {
+        env->DeleteLocalRef(clazz);
         return nullptr;
     }
 
     jbyteArray payload = toJByteArray(env, event.payload);
-    jstring message = env->NewStringUTF(event.message.c_str());
+    jstring message = utf8ToJString(env, event.message);
 
     jobject object = env->NewObject(
         clazz,
@@ -80,7 +158,18 @@ jobject toNativeEventObject(JNIEnv* env, const hfp::NativeEvent& event) {
     if (message != nullptr) {
         env->DeleteLocalRef(message);
     }
+    env->DeleteLocalRef(clazz);
     return object;
+}
+
+jobjectArray emptyEventArray(JNIEnv* env) {
+    jclass clazz = env->FindClass("com/huixin/outbound/hardware/hfp/HfpNativeEvent");
+    if (clazz == nullptr) {
+        return nullptr;
+    }
+    jobjectArray out = env->NewObjectArray(0, clazz, nullptr);
+    env->DeleteLocalRef(clazz);
+    return out;
 }
 
 jobjectArray toNativeEventArray(JNIEnv* env, const std::vector<hfp::NativeEvent>& events) {
@@ -89,15 +178,17 @@ jobjectArray toNativeEventArray(JNIEnv* env, const std::vector<hfp::NativeEvent>
         return nullptr;
     }
 
+    env->EnsureLocalCapacity(16);
     jobjectArray out = env->NewObjectArray(static_cast<jsize>(events.size()), clazz, nullptr);
+    env->DeleteLocalRef(clazz);
     if (out == nullptr) {
         return nullptr;
     }
 
     for (size_t i = 0; i < events.size(); i++) {
         jobject obj = toNativeEventObject(env, events[i]);
-        env->SetObjectArrayElement(out, static_cast<jsize>(i), obj);
         if (obj != nullptr) {
+            env->SetObjectArrayElement(out, static_cast<jsize>(i), obj);
             env->DeleteLocalRef(obj);
         }
     }

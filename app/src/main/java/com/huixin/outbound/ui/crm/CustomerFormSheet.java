@@ -58,8 +58,8 @@ public final class CustomerFormSheet {
             binding.crmFormName.setText(existing.name);
             binding.crmFormPhone.setText(existing.phone);
             binding.crmFormTag.setText(existing.tag);
-            binding.crmFormCity.setText(safe(vars.get("城市")));
-            binding.crmFormBudget.setText(safe(vars.get("预算")));
+            binding.crmFormCity.setText(firstNonEmpty(vars.get("城市"), vars.get("所在城市")));
+            binding.crmFormBudget.setText(firstNonEmpty(vars.get("预算"), vars.get("开店预算")));
             binding.crmFormSource.setText(safe(vars.get("来源")));
         } else {
             binding.crmFormSource.setText("手动录入");
@@ -109,12 +109,14 @@ public final class CustomerFormSheet {
                 return;
             }
 
-            CustomerEntity entity = isNew ? new CustomerEntity() : new CustomerEntity();
+            CustomerEntity entity = new CustomerEntity();
             if (!isNew) {
                 entity.id = existing.id;
                 entity.createdAt = existing.createdAt;
                 entity.lastCallAt = existing.lastCallAt;
                 entity.notesJson = existing.notesJson;
+                entity.doNotCall = existing.doNotCall;
+                entity.dncReason = existing.dncReason;
             }
             entity.name = name;
             entity.phone = phone;
@@ -123,6 +125,8 @@ public final class CustomerFormSheet {
             entity.tag = text(binding.crmFormTag.getText());
 
             Map<String, String> updatedVars = new LinkedHashMap<>(vars);
+            updatedVars.remove("所在城市");
+            updatedVars.remove("开店预算");
             putIfPresent(updatedVars, "城市", text(binding.crmFormCity.getText()));
             putIfPresent(updatedVars, "预算", text(binding.crmFormBudget.getText()));
             putIfPresent(updatedVars, "来源", text(binding.crmFormSource.getText()));
@@ -177,8 +181,12 @@ public final class CustomerFormSheet {
     }
 
     private static String gradeOf(String intentGrade) {
-        String code = CrmOptions.gradeCodeOf(intentGrade);
-        return code.isEmpty() ? CrmOptions.GRADE_B : code;
+        return safe(CrmOptions.gradeCodeOf(intentGrade));
+    }
+
+    private static String firstNonEmpty(String primary, String fallback) {
+        String p = safe(primary).trim();
+        return p.isEmpty() ? safe(fallback).trim() : p;
     }
 
     private static String safe(String value) {

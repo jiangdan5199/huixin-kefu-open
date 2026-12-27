@@ -78,6 +78,9 @@ final class LiveTagBinder {
         if ("高意向".equals(label)) {
             return TranscriptLine.MARKER_HIGH_INTENT;
         }
+        if ("垫场过渡".equals(label)) {
+            return TranscriptLine.MARKER_FILLER;
+        }
         return TranscriptLine.MARKER_SENSITIVE;
     }
 

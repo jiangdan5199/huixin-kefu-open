@@ -128,6 +128,7 @@ final class SpeechOutputGate {
             sentenceBuffer.setLength(0);
             dispatchedText.setLength(0);
             replyInFlight = false;
+            ungroundedTripped = false;
             ttsClient.cancelRound();
             ttsRoundOpen = false;
             gatedSentences.clear();

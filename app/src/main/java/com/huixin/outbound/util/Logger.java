@@ -39,7 +39,13 @@ public final class Logger {
     }
 
     public static void init(Context context) {
-        File dir = new File(context.getExternalFilesDir(null), "logs");
+        boolean debuggable = context.getApplicationInfo() != null
+                && (context.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        File base = debuggable ? context.getExternalFilesDir(null) : context.getFilesDir();
+        if (base == null) {
+            base = context.getFilesDir();
+        }
+        File dir = new File(base, "logs");
         if (!dir.exists() && !dir.mkdirs()) {
             return;
         }

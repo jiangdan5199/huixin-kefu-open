@@ -21,14 +21,15 @@ final class OpeningGreetCoordinator {
         long nowMs();
     }
 
+    private final Object lock = new Object();
     private final Scheduler scheduler;
     private final Runnable onFireOpening;
-    private final AtomicBoolean claimed = new AtomicBoolean(false);
     private final Runnable timeoutTask;
 
     private volatile boolean pending;
     private volatile boolean openingPlaying;
-    private volatile long deadlineAtMs;
+    private long deadlineAtMs;
+    private boolean claimed;
 
     OpeningGreetCoordinator(Scheduler scheduler, Runnable onFireOpening) {
         this.scheduler = scheduler;
@@ -37,81 +38,111 @@ final class OpeningGreetCoordinator {
     }
 
     void reset() {
-        pending = false;
-        openingPlaying = false;
-        deadlineAtMs = 0L;
-        claimed.set(false);
-        scheduler.cancel(timeoutTask);
+        synchronized (lock) {
+            pending = false;
+            openingPlaying = false;
+            deadlineAtMs = 0L;
+            claimed = false;
+            scheduler.cancel(timeoutTask);
+        }
     }
 
     void onConnected(int greetWindowMs) {
         if (greetWindowMs <= 0) {
-            pending = false;
-            claimed.set(true);
-            openingPlaying = true;
-            scheduler.cancel(timeoutTask);
+            synchronized (lock) {
+                pending = false;
+                claimed = true;
+                openingPlaying = true;
+                scheduler.cancel(timeoutTask);
+            }
             onFireOpening.run();
             return;
         }
         long delay = Math.min(1500L, greetWindowMs);
-        claimed.set(false);
-        pending = true;
-        deadlineAtMs = scheduler.nowMs() + Math.max(delay + 600L, 1200L);
-        scheduler.schedule(timeoutTask, delay);
+        synchronized (lock) {
+            claimed = false;
+            pending = true;
+            deadlineAtMs = scheduler.nowMs() + Math.max(delay + 600L, 1200L);
+            scheduler.cancel(timeoutTask);
+            scheduler.schedule(timeoutTask, delay);
+        }
     }
 
     /** 任意非空 partial 均顺延等待（最多 280ms，不超过 deadline）；若到 deadline 仍在讲则让出开场。 */
     boolean onPartial(String partialText) {
-        if (!pending || partialText == null || partialText.trim().isEmpty()) {
+        if (partialText == null || partialText.trim().isEmpty()) {
             return false;
         }
-        long now = scheduler.nowMs();
-        long remain = deadlineAtMs - now;
-        scheduler.cancel(timeoutTask);
-        if (remain > 0L) {
-            scheduler.schedule(timeoutTask, Math.min(280L, remain));
+        synchronized (lock) {
+            if (!pending) {
+                return false;
+            }
+            long now = scheduler.nowMs();
+            long remain = deadlineAtMs - now;
+            scheduler.cancel(timeoutTask);
+            if (remain > 0L) {
+                scheduler.schedule(timeoutTask, Math.min(280L, remain));
+                return false;
+            }
+            if (!claimed) {
+                claimed = true;
+                pending = false;
+                return true;
+            }
             return false;
         }
-        if (claimed.compareAndSet(false, true)) {
-            pending = false;
-            return true;
-        }
-        return false;
     }
 
     /** 返回 true 表示本次 final 已由协调器消费（触发开场或开场期间冗余招呼），调用方无需再进 orchestrator。 */
     boolean consumeFinalIfHandled(String finalText, boolean engineSpeaking) {
-        if (pending) {
-            if (CustomerCallProfile.isPickupGreeting(finalText)) {
+        boolean shouldTriggerNow = false;
+        synchronized (lock) {
+            if (pending) {
+                if (CustomerCallProfile.isPickupGreeting(finalText)) {
+                    claimed = true;
+                    pending = false;
+                    openingPlaying = true;
+                    scheduler.cancel(timeoutTask);
+                    shouldTriggerNow = true;
+                } else {
+                    pending = false;
+                    claimed = true;
+                    scheduler.cancel(timeoutTask);
+                    return false;
+                }
+            } else if ((openingPlaying || engineSpeaking) && CustomerCallProfile.isPickupGreeting(finalText)) {
                 TurnMetrics.disarm();
-                triggerIfPending("customer_greet");
                 return true;
+            } else {
+                return false;
             }
-            pending = false;
-            claimed.set(true);
-            scheduler.cancel(timeoutTask);
-            return false;
         }
-        if ((openingPlaying || engineSpeaking) && CustomerCallProfile.isPickupGreeting(finalText)) {
+        if (shouldTriggerNow) {
             TurnMetrics.disarm();
+            onFireOpening.run();
             return true;
         }
         return false;
     }
 
     boolean triggerIfPending(String reason) {
-        if (!pending || !claimed.compareAndSet(false, true)) {
-            return false;
+        synchronized (lock) {
+            if (!pending || claimed) {
+                return false;
+            }
+            claimed = true;
+            pending = false;
+            openingPlaying = true;
+            scheduler.cancel(timeoutTask);
         }
-        pending = false;
-        openingPlaying = true;
-        scheduler.cancel(timeoutTask);
         onFireOpening.run();
         return true;
     }
 
     void onOpeningFinishedOrInterrupted() {
-        openingPlaying = false;
+        synchronized (lock) {
+            openingPlaying = false;
+        }
     }
 
     boolean isPending() {

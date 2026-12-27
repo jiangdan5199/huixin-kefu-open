@@ -104,4 +104,37 @@ public class ThinkingStreamFilterTest {
         Assert.assertTrue(p.isVerificationBlocker());
         Assert.assertTrue(p.blocksStageAdvance());
     }
+
+    @Test
+    public void parsesMultilinePlanAndConsumesTrailingArrows() {
+        List<TurnPlan> plans = new ArrayList<>();
+        StringBuilder spoken = new StringBuilder();
+        ThinkingStreamFilter filter = new ThinkingStreamFilter(true, new ThinkingStreamFilter.Listener() {
+            @Override public void onPlan(TurnPlan plan) { plans.add(plan); }
+            @Override public void onSpokenDelta(String spokenDelta) { spoken.append(spokenDelta); }
+        });
+
+        filter.onDelta("@plan{act=ANSWER,\n");
+        filter.onDelta("gap=无,\n");
+        filter.onDelta("adv=false,end=false}\n");
+        filter.onDelta(">");
+        filter.onDelta(">");
+        filter.finish();
+
+        Assert.assertEquals(1, plans.size());
+        Assert.assertTrue(plans.get(0).parsed);
+        Assert.assertEquals("ANSWER", plans.get(0).act);
+        Assert.assertEquals("", spoken.toString());
+
+        List<TurnPlan> plans2 = new ArrayList<>();
+        StringBuilder spoken2 = new StringBuilder();
+        ThinkingStreamFilter filter2 = new ThinkingStreamFilter(true, new ThinkingStreamFilter.Listener() {
+            @Override public void onPlan(TurnPlan plan) { plans2.add(plan); }
+            @Override public void onSpokenDelta(String spokenDelta) { spoken2.append(spokenDelta); }
+        });
+        filter2.onDelta("@plan{act=ANSWER,end=false}\n> 您好，这边帮您核实。");
+        filter2.finish();
+        Assert.assertEquals(1, plans2.size());
+        Assert.assertEquals("您好，这边帮您核实。", spoken2.toString());
+    }
 }

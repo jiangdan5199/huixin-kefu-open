@@ -141,6 +141,7 @@ final class RawUsbScoAltProber {
         if (targetEndpoints == null) {
             return false;
         }
+        transport.stopNativeScoBeforeAltChangeLocked("switch_sco_alt_" + targetAlt);
         if (targetAlt > 0) {
             UsbInterface baseAlt0 = RawUsbInterfaceSelector.findInterfaceByIdAndAlt(device, scoInterfaceId, 0);
             if (baseAlt0 != null) {
@@ -155,6 +156,7 @@ final class RawUsbScoAltProber {
         transport.rawScoInterface = targetInterface;
         transport.rawScoInEndpoint = targetEndpoints[0];
         transport.rawScoOutEndpoint = targetEndpoints[1];
+        transport.scoAltHardwareApplied = targetInterface.getAlternateSetting() > 0;
         transport.publishScoPayloadCapacityHint();
         transport.publishScoTransportConfig();
 

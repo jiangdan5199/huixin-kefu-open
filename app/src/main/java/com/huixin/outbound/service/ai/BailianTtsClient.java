@@ -267,6 +267,11 @@ public class BailianTtsClient {
         WebSocket socketToSend = null;
         boolean needConnect = false;
         synchronized (lock) {
+            if (closed) {
+                roundActive = false;
+                taskStarted = false;
+                return;
+            }
             roundActive = true;
             taskStarted = false;
             roundGen = expectedRoundGen;
@@ -307,13 +312,16 @@ public class BailianTtsClient {
 
     /** 向当前轮追加一个短句（支持 LLM 流式边出边播）。 */
     public void appendChunk(String chunk) {
-        if (chunk == null || chunk.trim().isEmpty() || !roundActive) {
+        if (chunk == null || chunk.trim().isEmpty()) {
             return;
         }
-        totalCharsSent.addAndGet(chunk.trim().length());
+        String trimmed = chunk.trim();
         WebSocket socket;
         boolean ready;
         synchronized (lock) {
+            if (closed || !roundActive) {
+                return;
+            }
             roundChunksReplay.add(chunk);
             socket = webSocket;
             ready = socket != null && connected && taskStarted;
@@ -322,7 +330,9 @@ public class BailianTtsClient {
                 return;
             }
         }
-        if (!socket.send(buildContinueTask(chunk))) {
+        if (socket.send(buildContinueTask(chunk))) {
+            totalCharsSent.addAndGet(trimmed.length());
+        } else {
             handleSendFailure(socket, chunk);
         }
     }
@@ -560,25 +570,40 @@ public class BailianTtsClient {
         }
     }
 
-    private void sendPendingChunks(WebSocket socket) {
-        List<String> chunks;
-        boolean finishAfter = false;
-        synchronized (lock) {
-            chunks = new ArrayList<>(pendingChunks);
-            pendingChunks = new ArrayList<>();
-        }
-        for (String chunk : chunks) {
-            if (!roundActive) {
+    private void sendPendingChunksAndMarkStarted(WebSocket socket) {
+        while (true) {
+            List<String> chunks;
+            synchronized (lock) {
+                if (closed || !roundActive || socket != webSocket) {
+                    return;
+                }
+                if (pendingChunks.isEmpty()) {
+                    taskStarted = true;
+                    return;
+                }
+                chunks = new ArrayList<>(pendingChunks);
+                pendingChunks = new ArrayList<>();
+            }
+            boolean finishAfter = false;
+            for (String chunk : chunks) {
+                if (!roundActive || closed) {
+                    return;
+                }
+                if (END_ROUND_MARKER.equals(chunk)) {
+                    finishAfter = true;
+                    continue;
+                }
+                if (socket.send(buildContinueTask(chunk))) {
+                    totalCharsSent.addAndGet(chunk.trim().length());
+                } else {
+                    handleSendFailure(socket, chunk);
+                    return;
+                }
+            }
+            if (finishAfter && !socket.send(buildFinishTask())) {
+                handleSendFailure(socket, END_ROUND_MARKER);
                 return;
             }
-            if (END_ROUND_MARKER.equals(chunk)) {
-                finishAfter = true;
-                continue;
-            }
-            socket.send(buildContinueTask(chunk));
-        }
-        if (finishAfter) {
-            socket.send(buildFinishTask());
         }
     }
 
@@ -796,13 +821,18 @@ public class BailianTtsClient {
             switch (event) {
                 case "task-started":
                     Logger.i(TAG, "tts task-started");
-                    taskStarted = true;
-                    if (listener != null) {
-                        listener.onRoundStarted(taskId);
-                    }
                     WebSocket socket = webSocket;
                     if (socket != null) {
-                        sendPendingChunks(socket);
+                        sendPendingChunksAndMarkStarted(socket);
+                    } else {
+                        synchronized (lock) {
+                            if (!closed && roundActive) {
+                                taskStarted = true;
+                            }
+                        }
+                    }
+                    if (listener != null && taskStarted) {
+                        listener.onRoundStarted(taskId);
                     }
                     break;
                 case "sentence-begin":

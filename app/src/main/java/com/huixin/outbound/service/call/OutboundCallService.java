@@ -75,6 +75,7 @@ public class OutboundCallService extends Service {
     private volatile long connectedAtMs;
     private volatile long serviceStartedAtMs;
     private volatile boolean startupResetDone;
+    private volatile boolean dialInFlight;
     private volatile String lastEngineErrorMsg = "";
     private volatile boolean lastEngineErrorFatal;
     private volatile String lastNotifyTitle = "慧欣客服待命";
@@ -205,7 +206,9 @@ public class OutboundCallService extends Service {
 
         if (ACTION_STOP.equals(action)) {
             running = false;
+            dialInFlight = false;
             stepSeq++;
+            CallScheduleManager.cancelTaskWake(this);
             releaseWakeLock();
             stopSelf();
             return START_NOT_STICKY;
@@ -250,7 +253,9 @@ public class OutboundCallService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        dialInFlight = false;
         stepSeq++;
+        CallScheduleManager.cancelTaskWake(this);
         CallSessionManager.get().setListener(null);
         UsbBtDongleManager.getInstance(this).removeListener(usbListener);
         releaseWakeLock();
@@ -450,6 +455,7 @@ public class OutboundCallService extends Service {
 
     private void checkDailyLimit() {
         final long expectedSeq = stepSeq;
+        final long tomorrowWakeAt = TimeUtil.endOfToday() + 60_000L;
         int limit = prefs.getDailyCallLimit();
         CallRepository.get(this).todayStats(new RepositoryCallback<CallRepository.TodayStats>() {
             @Override
@@ -459,7 +465,7 @@ public class OutboundCallService extends Service {
                 }
                 if (stats != null && stats.totalCalls >= limit) {
                     Logger.w(TAG, "daily limit reached: " + stats.totalCalls + "/" + limit + ", schedule tomorrow");
-                    long wakeAt = TimeUtil.endOfToday() + 60_000L;
+                    long wakeAt = tomorrowWakeAt;
                     CallScheduleManager.scheduleTaskWake(OutboundCallService.this, wakeAt);
                     releaseWakeLock();
                     updateNotification("已达单日外呼上限", "将于明日自动恢复继续拨打");
@@ -484,6 +490,9 @@ public class OutboundCallService extends Service {
     }
 
     private void pickNextAndDial() {
+        if (dialInFlight) {
+            return;
+        }
         OutboundTaskEntity task = currentTask;
         if (task == null) {
             state = State.IDLE;
@@ -492,10 +501,12 @@ public class OutboundCallService extends Service {
         }
         final long expectedSeq = stepSeq;
         final long now = System.currentTimeMillis();
+        dialInFlight = true;
         TaskRepository.get(this).loadNextPending(task.id, now, new RepositoryCallback<TaskQueueItemEntity>() {
             @Override
             public void onSuccess(TaskQueueItemEntity item) {
                 if (!running || expectedSeq != stepSeq) {
+                    dialInFlight = false;
                     return;
                 }
                 if (item != null) {
@@ -508,6 +519,7 @@ public class OutboundCallService extends Service {
 
             @Override
             public void onError(Throwable error) {
+                dialInFlight = false;
                 if (!running || expectedSeq != stepSeq) {
                     return;
                 }
@@ -519,50 +531,64 @@ public class OutboundCallService extends Service {
     }
 
     private void checkFutureRetryOrFinish(OutboundTaskEntity task, long now, long expectedSeq) {
-        if (runningSnapshot != null && runningSnapshot.size() > 1) {
-            for (OutboundTaskEntity alt : runningSnapshot) {
-                if (alt == null || alt.id == task.id) {
-                    continue;
-                }
-                if (!TimeUtil.isWithinWindow(alt.scheduleWindow, now)) {
-                    continue;
-                }
-                TaskQueueItemEntity altItem = TaskRepository.get(this).loadNextPendingSync(alt.id, now);
-                if (altItem != null) {
-                    currentTask = alt;
-                    lastTaskId = alt.id;
-                    currentItem = altItem;
-                    loadCustomerAndAgent(alt, altItem, expectedSeq);
-                    return;
+        final List<OutboundTaskEntity> snapshotCopy = runningSnapshot == null
+                ? null : new ArrayList<>(runningSnapshot);
+        AppExecutors.io().execute(() -> {
+            if (!running || expectedSeq != stepSeq) {
+                dialInFlight = false;
+                return;
+            }
+            if (snapshotCopy != null && snapshotCopy.size() > 1) {
+                for (OutboundTaskEntity alt : snapshotCopy) {
+                    if (alt == null || alt.id == task.id) {
+                        continue;
+                    }
+                    if (!TimeUtil.isWithinWindow(alt.scheduleWindow, now)) {
+                        continue;
+                    }
+                    TaskQueueItemEntity altItem = TaskRepository.get(this).loadNextPendingSync(alt.id, now);
+                    if (altItem != null) {
+                        if (!running || expectedSeq != stepSeq) {
+                            dialInFlight = false;
+                            return;
+                        }
+                        currentTask = alt;
+                        lastTaskId = alt.id;
+                        currentItem = altItem;
+                        loadCustomerAndAgent(alt, altItem, expectedSeq);
+                        return;
+                    }
                 }
             }
-        }
-        TaskRepository.get(this).loadEarliestNextRetryAt(task.id, now, new RepositoryCallback<Long>() {
-            @Override
-            public void onSuccess(Long earliestRetryAt) {
-                if (!running || expectedSeq != stepSeq) {
-                    return;
+            TaskRepository.get(this).loadEarliestNextRetryAt(task.id, now, new RepositoryCallback<Long>() {
+                @Override
+                public void onSuccess(Long earliestRetryAt) {
+                    dialInFlight = false;
+                    if (!running || expectedSeq != stepSeq) {
+                        return;
+                    }
+                    long retryAt = earliestRetryAt == null ? 0L : earliestRetryAt;
+                    if (retryAt <= 0L) {
+                        finishTask(task);
+                        return;
+                    }
+                    CallScheduleManager.scheduleTaskWake(OutboundCallService.this, retryAt);
+                    releaseWakeLock();
+                    updateNotification("等待未接重呼", "队列客户在重呼冷却期，到点自动续播");
+                    state = State.IDLE;
+                    scheduleNext(Math.min(Math.max(5000L, retryAt - System.currentTimeMillis()), 15L * 60_000L));
                 }
-                long retryAt = earliestRetryAt == null ? 0L : earliestRetryAt;
-                if (retryAt <= 0L) {
-                    finishTask(task);
-                    return;
-                }
-                CallScheduleManager.scheduleTaskWake(OutboundCallService.this, retryAt);
-                releaseWakeLock();
-                updateNotification("等待未接重呼", "队列客户在重呼冷却期，到点自动续播");
-                state = State.IDLE;
-                scheduleNext(Math.min(Math.max(5000L, retryAt - System.currentTimeMillis()), 15L * 60_000L));
-            }
 
-            @Override
-            public void onError(Throwable error) {
-                if (!running || expectedSeq != stepSeq) {
-                    return;
+                @Override
+                public void onError(Throwable error) {
+                    dialInFlight = false;
+                    if (!running || expectedSeq != stepSeq) {
+                        return;
+                    }
+                    state = State.IDLE;
+                    scheduleNext(3000L);
                 }
-                state = State.IDLE;
-                scheduleNext(3000L);
-            }
+            });
         });
     }
 
@@ -588,8 +614,8 @@ public class OutboundCallService extends Service {
                 }
                 long crossCoolingMs = 10L * 60_000L;
                 long nowMs = System.currentTimeMillis();
-                if (item.retryCount == 0 && customer.lastCallAt > 0L
-                        && nowMs - customer.lastCallAt < crossCoolingMs) {
+                if (nowMs - customer.lastCallAt < crossCoolingMs && item.retryCount == 0) {
+                    dialInFlight = false;
                     item.nextRetryAt = customer.lastCallAt + crossCoolingMs;
                     TaskRepository.get(OutboundCallService.this).updateQueueItem(item, null);
                     currentItem = null;
@@ -602,9 +628,11 @@ public class OutboundCallService extends Service {
                             @Override
                             public void onSuccess(AgentEntity agent) {
                                 if (!running || expectedSeq != stepSeq) {
+                                    dialInFlight = false;
                                     return;
                                 }
                                 if (agent == null || !agent.enabled) {
+                                    dialInFlight = false;
                                     currentItem = null;
                                     pauseSingleTask(task, "关联智能体不存在或已停用");
                                     return;
@@ -614,6 +642,7 @@ public class OutboundCallService extends Service {
 
                             @Override
                             public void onError(Throwable error) {
+                                dialInFlight = false;
                                 if (!running || expectedSeq != stepSeq) {
                                     return;
                                 }
@@ -624,6 +653,7 @@ public class OutboundCallService extends Service {
 
             @Override
             public void onError(Throwable error) {
+                dialInFlight = false;
                 if (!running || expectedSeq != stepSeq) {
                     return;
                 }
@@ -636,6 +666,7 @@ public class OutboundCallService extends Service {
                                   TaskQueueItemEntity item, long expectedSeq) {
         DialPreflight.Result preflight = DialPreflight.task(this);
         if (preflight.mode != DialPreflight.Mode.AI) {
+            dialInFlight = false;
             if (System.currentTimeMillis() - serviceStartedAtMs < 25_000L
                     && preflight.message != null
                     && (preflight.message.contains("HFP") || preflight.message.contains("USB"))) {
@@ -651,6 +682,7 @@ public class OutboundCallService extends Service {
             return;
         }
         if (CallController.get().isPeerPhoneBusy() || CallController.get().isHangupClearing()) {
+            dialInFlight = false;
             Logger.i(TAG, "peer phone busy or clearing hangup, defer next dial");
             currentItem = null;
             state = State.IDLE;
@@ -661,9 +693,11 @@ public class OutboundCallService extends Service {
         lastEngineErrorFatal = false;
         BailianKeyVerifier.verify(this, keyResult -> {
             if (!running || expectedSeq != stepSeq) {
+                dialInFlight = false;
                 return;
             }
             if (keyResult == null || !keyResult.ok) {
+                dialInFlight = false;
                 currentItem = null;
                 String reason = "百炼 Key 校验失败：" + (keyResult == null ? "未知错误" : keyResult.message);
                 pauseOrDefer(reason, true);
@@ -674,6 +708,7 @@ public class OutboundCallService extends Service {
                         @Override
                         public void onSuccess(List<AgentStageEntity> stages) {
                             if (!running || expectedSeq != stepSeq) {
+                                dialInFlight = false;
                                 return;
                             }
                             startDial(agent, customer, item, stages == null ? 0 : stages.size(), expectedSeq);
@@ -682,6 +717,7 @@ public class OutboundCallService extends Service {
                         @Override
                         public void onError(Throwable error) {
                             if (!running || expectedSeq != stepSeq) {
+                                dialInFlight = false;
                                 return;
                             }
                             Logger.w(TAG, "load stages failed, dial without stage count", error);
@@ -697,6 +733,7 @@ public class OutboundCallService extends Service {
         connectedAtMs = 0L;
         CallController.get().dial(this, agent.id, customer.id, customer.name, customer.phone, stageTotal,
                 (success, message) -> {
+                    dialInFlight = false;
                     if (!running || expectedSeq != stepSeq) {
                         return;
                     }
@@ -808,6 +845,7 @@ public class OutboundCallService extends Service {
     }
 
     private void markMissedAndContinue(String reason) {
+        dialInFlight = false;
         Logger.w(TAG, "call missed: " + reason);
         TaskQueueItemEntity item = currentItem;
         currentItem = null;
@@ -815,6 +853,7 @@ public class OutboundCallService extends Service {
     }
 
     private void skipItem(TaskQueueItemEntity item, String reason) {
+        dialInFlight = false;
         currentItem = null;
         TaskQueueOutcomeHelper.skipItem(this, currentTask, item, reason, this::finishPostAnalyze);
     }
@@ -844,9 +883,11 @@ public class OutboundCallService extends Service {
             return;
         }
         paused = true;
+        dialInFlight = false;
         pauseAfterCurrentCall = false;
         currentItem = null;
         stepSeq++;
+        CallScheduleManager.cancelTaskWake(this);
         if (syncDb) {
             TaskRepository.get(this).pauseAllRunning(null);
         }

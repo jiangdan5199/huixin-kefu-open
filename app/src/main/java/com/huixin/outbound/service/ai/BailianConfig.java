@@ -38,7 +38,8 @@ public final class BailianConfig {
                           String ttsModel, int ttsSampleRate, String ttsVoice, String ttsInstruction,
                           float llmTemperature, int llmMaxTokens) {
         this.apiKey = apiKey == null ? "" : apiKey.trim();
-        this.workspaceId = workspaceId == null ? "" : workspaceId.trim();
+        String trimmedWs = workspaceId == null ? "" : workspaceId.trim();
+        this.workspaceId = validateWorkspaceId(trimmedWs) == null ? trimmedWs : "";
         this.region = region;
         this.asrModel = asrModel;
         this.llmModel = llmModel;
@@ -189,14 +190,14 @@ public final class BailianConfig {
         return null;
     }
 
-    /** 校验 WorkspaceId 仅含可见 ASCII 字符且不含空白与 URL 分隔符。 */
+    /** 校验 WorkspaceId 仅含字母、数字、连字符或下划线，防止 URL authority/路径注入。 */
     public static String validateWorkspaceId(String rawWorkspaceId) {
         String id = rawWorkspaceId == null ? "" : rawWorkspaceId.trim();
         if (id.isEmpty()) {
             return null;
         }
-        if (!isVisibleAscii(id) || id.contains("/") || id.contains("?")) {
-            return "WorkspaceId 不能包含空格、中文或特殊符号";
+        if (id.length() > 64 || !id.matches("[A-Za-z0-9_-]+")) {
+            return "WorkspaceId 仅支持字母、数字、连字符或下划线";
         }
         return null;
     }

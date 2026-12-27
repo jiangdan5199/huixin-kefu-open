@@ -125,6 +125,9 @@ class CrmCustomerAdapter extends RecyclerView.Adapter<CrmCustomerAdapter.Holder>
         StringBuilder builder = new StringBuilder(PhoneUtil.mask(customer.phone));
         Map<String, String> vars = JsonUtil.toStringMap(customer.customVarsJson);
         String city = vars == null ? null : vars.get("城市");
+        if (city == null || city.trim().isEmpty()) {
+            city = vars == null ? null : vars.get("所在城市");
+        }
         if (city != null && !city.trim().isEmpty()) {
             builder.append(" · ").append(city.trim());
         }

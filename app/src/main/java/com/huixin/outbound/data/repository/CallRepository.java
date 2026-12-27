@@ -222,7 +222,7 @@ public final class CallRepository {
             stats.totalCalls = callDao.countAttemptsInRange(start, end);
             stats.connectedCalls = callDao.countConnectedInRange(start, end);
             stats.highIntentCalls = callDao.countHighIntentInRange(start, end);
-            stats.avgDurationSec = callDao.avgDurationInRange(start, end);
+            stats.avgDurationSec = (int) Math.round(callDao.avgDurationInRange(start, end));
             List<CallDao.GradeCount> distribution = callDao.gradeDistribution(start, end);
             stats.gradeDistribution = distribution == null ? new ArrayList<CallDao.GradeCount>() : distribution;
             return stats;

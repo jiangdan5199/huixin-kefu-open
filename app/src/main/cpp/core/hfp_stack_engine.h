@@ -47,6 +47,7 @@ struct NativeEvent {
 class HfpStackEngine {
 public:
     HfpStackEngine();
+    ~HfpStackEngine();
 
     std::vector<NativeEvent> onUsbTransportReady(int fileDescriptor, int vendorId, int productId);
     void onUsbTransportDisconnected();

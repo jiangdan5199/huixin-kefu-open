@@ -175,8 +175,16 @@ public final class DemoDataSeeder {
                 removed.records = size(ids.records);
                 removed.docs = size(ids.docs);
                 removed.callbacks = size(ids.callbacks);
-                db.runInTransaction(() -> deleteAll(db, ids));
+                List<String> recordingPaths = new ArrayList<>();
+                db.runInTransaction(() -> deleteAll(db, ids, recordingPaths));
+                deleteRecordingFiles(recordingPaths);
+                long selectedAgentId = prefs.getSelectedAgentId();
+                if (selectedAgentId > 0L && ids.agents.contains(selectedAgentId)) {
+                    prefs.setSelectedAgentId(0L);
+                }
                 prefs.setDemoIdsJson("");
+                com.huixin.outbound.service.call.CallScheduleManager.rescheduleNextCallback(app);
+                com.huixin.outbound.service.call.OutboundCallService.refresh(app);
                 Logger.i(TAG, "演示数据已清除，共 " + removed.total() + " 条");
                 List<Long> remaining = new ArrayList<>();
                 List<OutboundTaskEntity> tasks = db.taskDao().loadAll();
@@ -585,7 +593,7 @@ public final class DemoDataSeeder {
 
     // ---------------- 删除 ----------------
 
-    private static void deleteAll(AppDatabase db, DemoIds ids) {
+    private static void deleteAll(AppDatabase db, DemoIds ids, List<String> recordingPaths) {
         CallbackDao callbackDao = db.callbackDao();
         CallDao callDao = db.callDao();
         TaskDao taskDao = db.taskDao();
@@ -598,6 +606,15 @@ public final class DemoDataSeeder {
                     new ArrayList<>(ids.callbacks), callbackDao::deleteByIds);
         }
         for (Long recordId : ids.records) {
+            List<CallAttemptEntity> attempts = callDao.loadAttempts(recordId);
+            if (attempts != null) {
+                for (CallAttemptEntity attempt : attempts) {
+                    if (attempt != null && attempt.recordingPath != null
+                            && !attempt.recordingPath.trim().isEmpty()) {
+                        recordingPaths.add(attempt.recordingPath.trim());
+                    }
+                }
+            }
             callDao.deleteRecord(recordId);
         }
         for (Long taskId : ids.tasks) {
@@ -612,6 +629,19 @@ public final class DemoDataSeeder {
         }
         for (Long agentId : ids.agents) {
             agentDao.deleteById(agentId);
+        }
+    }
+
+    private static void deleteRecordingFiles(List<String> paths) {
+        for (String path : paths) {
+            try {
+                java.io.File file = new java.io.File(path);
+                if (file.isFile() && !file.delete()) {
+                    Logger.w(TAG, "删除演示通话录音失败: " + path);
+                }
+            } catch (Throwable error) {
+                Logger.w(TAG, "清理演示通话录音异常: " + path, error);
+            }
         }
     }
 

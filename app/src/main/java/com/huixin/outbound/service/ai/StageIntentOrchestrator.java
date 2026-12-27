@@ -72,6 +72,8 @@ public class StageIntentOrchestrator {
     private boolean turnClassified;
     private boolean lastTurnInterrupted;
     private long activeRoundTurnId = -1L;
+    private boolean activeRoundIsSilenceProbe;
+    private boolean activeRoundHasUserHistory;
     private int activeRoundHistoryIdx = -1;
     private String preRoundLastAiSentence = "";
     private int activeRoundPreStageIndex;
@@ -219,8 +221,15 @@ public class StageIntentOrchestrator {
             turnMainlineCompleted = false;
             turnSuppressAdvance = false;
             turnAutoClosingArmed = false;
+            if (!hangupCommitted) {
+                pendingHangupReason = null;
+                pendingCallbackTimeText = null;
+                mainHandler.removeCallbacks(hangupFallbackRunnable);
+            }
             turnClassified = false;
             activeRoundTurnId = turnId;
+            activeRoundIsSilenceProbe = false;
+            activeRoundHasUserHistory = true;
             activeRoundHistoryIdx = -1;
             activeRoundAutoAdvanced = false;
             activeRoundPostOpeningPreset = postOpeningGreeting;
@@ -318,6 +327,8 @@ public class StageIntentOrchestrator {
             turnAutoClosingArmed = false;
             turnClassified = true;
             activeRoundTurnId = turnId;
+            activeRoundIsSilenceProbe = false;
+            activeRoundHasUserHistory = true;
             activeRoundHistoryIdx = -1;
             activeRoundAutoAdvanced = false;
             activeRoundPostOpeningPreset = false;
@@ -365,13 +376,25 @@ public class StageIntentOrchestrator {
         List<BailianLlmClient.Message> messages = assembleMessages(
                 IntentRoutingHelper.silenceProbeText(silentSeconds, probeIndex),
                 "无（本轮未召回到知识库内容，严禁编造价格与政策）", instruction, false, true);
+        final long probeTurnId;
+        synchronized (turnLock) {
+            probeTurnId = ++turnSeq;
+            activeRoundTurnId = probeTurnId;
+            activeRoundIsSilenceProbe = true;
+            activeRoundHasUserHistory = false;
+            activeRoundHistoryIdx = -1;
+            activeRoundAutoAdvanced = false;
+            activeRoundPostOpeningPreset = false;
+            activeRoundRetentionPreset = false;
+            preRoundLastAiSentence = lastAiSentence;
+        }
         if (probeIndex >= MAX_SILENCE_PROBES && pendingHangupReason == null) {
             pendingHangupReason = "MODEL_END";
             turnAutoClosingArmed = false;
             mainHandler.removeCallbacks(hangupFallbackRunnable);
             mainHandler.postDelayed(hangupFallbackRunnable, HANGUP_FALLBACK_TIMEOUT_MS);
         }
-        requestReply(messages, 0L);
+        requestReply("", messages, probeTurnId, true, probeIndex);
     }
 
     /** 语义分类与阶段完成判定（temperature = 0）。 */
@@ -665,10 +688,15 @@ public class StageIntentOrchestrator {
     }
 
     private void requestReply(List<BailianLlmClient.Message> messages, long turnId) {
-        requestReply("", messages, turnId);
+        requestReply("", messages, turnId, false, 0);
     }
 
     private void requestReply(String userText, List<BailianLlmClient.Message> messages, long turnId) {
+        requestReply(userText, messages, turnId, false, 0);
+    }
+
+    private void requestReply(String userText, List<BailianLlmClient.Message> messages, long turnId,
+                              boolean silenceProbe, int silenceProbeIdx) {
         AgentStageEntity stg = currentStage();
         String stgName = stg == null ? "" : stg.stageName;
         String voiceId = agent == null ? "" : agent.voiceId;
@@ -696,7 +724,9 @@ public class StageIntentOrchestrator {
                 }
                 consecutiveReplyErrors = 0;
                 String reply = TurnPlan.stripHeader(fullText == null ? "" : fullText.trim());
+                boolean usedEmptyFallback = false;
                 if (reply.isEmpty()) {
+                    usedEmptyFallback = true;
                     reply = pendingHangupReason != null
                             ? "行，那先不打扰您忙啦，再见！"
                             : "哎，您刚才那句我这边稍微卡顿了一下，方便再确认一句吗？";
@@ -704,7 +734,8 @@ public class StageIntentOrchestrator {
                     engine.speakFixed(reply);
                 }
                 boolean endsWithQ = IntentRoutingHelper.endsWithQuestion(reply);
-                if (planEndRequested[0] && pendingHangupReason == null && !endsWithQ) {
+                boolean allowPlanEnd = !silenceProbe || silenceProbeIdx >= MAX_SILENCE_PROBES;
+                if (allowPlanEnd && planEndRequested[0] && pendingHangupReason == null && !endsWithQ) {
                     pendingHangupReason = "MODEL_END";
                 } else if (endsWithQ && !turnAutoClosingArmed
                         && ("MODEL_END".equals(pendingHangupReason) || "CALLBACK".equals(pendingHangupReason))) {
@@ -720,18 +751,23 @@ public class StageIntentOrchestrator {
                     history.add(BailianLlmClient.Message.assistant(reply));
                     activeRoundHistoryIdx = history.size() - 1;
                     customerProfile.onAiSentenceCompleted(reply);
-                    conversationBrain.onAiTurnCompleted(reply, true);
+                    conversationBrain.onAiTurnCompleted(reply, !usedEmptyFallback);
                     trimHistoryLocked();
                     activeRoundTurnId = turnId;
                     activeRoundAutoAdvanced = false;
                     lastTurnInterrupted = false;
+                    if (usedEmptyFallback) {
+                        turnsInStage = Math.max(0, activeRoundPreTurnsInStage);
+                    }
                     if (turnId > 0L && turnId == turnSeq) {
                         turnMainlineCompleted = true;
                         turnClassified = true;
                     }
                     boolean isLastStage = !stages.isEmpty() && stageIndex >= stages.size() - 1;
-                    farewellClosing = turnId > 0L && IntentRoutingHelper.isClosingFarewell(reply, isLastStage);
-                    canEvaluateStageNow = turnId <= 0L || turnClassified || !isLastStage;
+                    farewellClosing = !silenceProbe && !usedEmptyFallback && turnId > 0L
+                            && IntentRoutingHelper.isClosingFarewell(reply, isLastStage);
+                    canEvaluateStageNow = !silenceProbe && !usedEmptyFallback
+                            && (turnId <= 0L || turnClassified || !isLastStage);
                 }
                 if (pendingHangupReason == null) {
                     if (farewellClosing) armAutoClosingHangup();
@@ -804,7 +840,10 @@ public class StageIntentOrchestrator {
             turnMainlineCompleted = false;
             lastAiSentence = BargeInSpeechTracker.removeHistoryEntry(
                     history, activeRoundHistoryIdx, preRoundLastAiSentence);
-            if (!history.isEmpty() && "user".equals(history.get(history.size() - 1).role)) history.remove(history.size() - 1);
+            if (activeRoundHasUserHistory && !activeRoundIsSilenceProbe
+                    && !history.isEmpty() && "user".equals(history.get(history.size() - 1).role)) {
+                history.remove(history.size() - 1);
+            }
             if (activeRoundPreSlots != null) { collectedSlots.clear(); collectedSlots.putAll(activeRoundPreSlots); activeRoundPreSlots = null; }
             if (activeRoundPreProfile != null) { customerProfile.restoreSnapshot(activeRoundPreProfile); activeRoundPreProfile = null; }
             if (activeRoundPreBrain != null) {
@@ -839,6 +878,8 @@ public class StageIntentOrchestrator {
 
     private void clearRoundPointersLocked(boolean interrupted) {
         activeRoundTurnId = -1L;
+        activeRoundIsSilenceProbe = false;
+        activeRoundHasUserHistory = false;
         activeRoundHistoryIdx = -1;
         activeRoundAutoAdvanced = false;
         lastTurnInterrupted = interrupted;

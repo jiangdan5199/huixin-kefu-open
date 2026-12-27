@@ -77,6 +77,10 @@ public class AgentFormFragment extends BaseFragment {
     private String initialAvatarUri = "";
     private boolean savedSuccessfully;
     private boolean saving;
+    private boolean skipDirtyCheck;
+    private boolean flowDirtyByUser;
+    private int pendingExistingLoads;
+    private String initialSnapshot = "";
 
     @Nullable
     @Override
@@ -110,6 +114,29 @@ public class AgentFormFragment extends BaseFragment {
             initNewDraft(savedInstanceState);
         }
         showTab(currentTab);
+        requireActivity().getOnBackPressedDispatcher().addCallback(getViewLifecycleOwner(),
+                new androidx.activity.OnBackPressedCallback(true) {
+                    @Override
+                    public void handleOnBackPressed() {
+                        if (skipDirtyCheck || saving || !hasUnsavedChanges()) {
+                            if (nav() != null) {
+                                nav().pop();
+                            }
+                            return;
+                        }
+                        ConfirmDialog.show(requireContext(),
+                                "放弃未保存的修改？",
+                                "当前智能体还有未保存的配置，确定返回吗？",
+                                "放弃返回",
+                                true,
+                                () -> {
+                                    skipDirtyCheck = true;
+                                    if (nav() != null) {
+                                        nav().pop();
+                                    }
+                                });
+                    }
+                });
     }
 
     @Override
@@ -380,6 +407,7 @@ public class AgentFormFragment extends BaseFragment {
                 restoreDraftTextOverrides(savedInstanceState);
                 parseKbIds();
                 bindDraftToInputs();
+                pendingExistingLoads = 2;
                 loadStages();
                 loadIntents();
             }
@@ -419,11 +447,13 @@ public class AgentFormFragment extends BaseFragment {
                 }
                 flow.rebuildJumpTargets();
                 submitFlow();
+                markExistingLoadDone();
             }
 
             @Override
             public void onError(Throwable error) {
                 toastError(error);
+                markExistingLoadDone();
             }
         });
     }
@@ -439,11 +469,13 @@ public class AgentFormFragment extends BaseFragment {
                         }
                         flow.rebuildJumpTargets();
                         submitFlow();
+                        markExistingLoadDone();
                     }
 
                     @Override
                     public void onError(Throwable error) {
                         toastError(error);
+                        markExistingLoadDone();
                     }
                 });
     }
@@ -600,6 +632,7 @@ public class AgentFormFragment extends BaseFragment {
                 flow.stages.add(saved);
             }
             flow.renumber();
+            flowDirtyByUser = true;
             submitFlow();
             toast("通话阶段已保存");
         });
@@ -607,6 +640,7 @@ public class AgentFormFragment extends BaseFragment {
 
     private void moveStage(int index, int delta) {
         flow.moveStage(index, delta);
+        flowDirtyByUser = true;
         submitFlow();
     }
 
@@ -621,6 +655,7 @@ public class AgentFormFragment extends BaseFragment {
             }
             return;
         }
+        flowDirtyByUser = true;
         submitFlow();
         toast("已移除阶段");
     }
@@ -640,6 +675,7 @@ public class AgentFormFragment extends BaseFragment {
                     } else {
                         flow.jumpTargets.put(saved, targetStage);
                     }
+                    flowDirtyByUser = true;
                     submitFlow();
                     toast("意图路由已保存");
                 });
@@ -647,6 +683,7 @@ public class AgentFormFragment extends BaseFragment {
 
     private void deleteIntent(int index) {
         flow.deleteIntent(index);
+        flowDirtyByUser = true;
         submitFlow();
         toast("已删除意图");
     }
@@ -868,5 +905,53 @@ public class AgentFormFragment extends BaseFragment {
         }
         binding.tabVoice.agentOpeningCount.setText(binding.tabVoice.agentOpening.length() + " 字");
         binding.tabVoice.agentPromptCount.setText(binding.tabVoice.agentPrompt.length() + " 字");
+    }
+
+    private void markExistingLoadDone() {
+        if (pendingExistingLoads > 0) {
+            pendingExistingLoads--;
+            if (pendingExistingLoads == 0 && binding != null && draft != null) {
+                initialSnapshot = currentSnapshot();
+            }
+        }
+    }
+
+    private boolean hasUnsavedChanges() {
+        if (binding == null || draft == null) {
+            return false;
+        }
+        if (flowDirtyByUser) {
+            return true;
+        }
+        if (agentId <= 0) {
+            return !textOf(binding.tabBasic.agentName).isEmpty()
+                    || !textOf(binding.tabBasic.agentShortName).isEmpty()
+                    || !textOf(binding.tabBasic.agentScenario).isEmpty()
+                    || !textOf(binding.tabVoice.agentOpening).isEmpty()
+                    || !textOf(binding.tabVoice.agentWhisperPresets).isEmpty()
+                    || !kbIds.isEmpty()
+                    || !BUILTIN_AVATARS[0][0].equals(draft.avatarUri == null ? "" : draft.avatarUri);
+        }
+        return !initialSnapshot.isEmpty() && !initialSnapshot.equals(currentSnapshot());
+    }
+
+    private String currentSnapshot() {
+        List<Long> sortedKb = new ArrayList<>(kbIds);
+        java.util.Collections.sort(sortedKb);
+        return "n=" + textOf(binding.tabBasic.agentName)
+                + "|sn=" + textOf(binding.tabBasic.agentShortName)
+                + "|sc=" + textOf(binding.tabBasic.agentScenario)
+                + "|role=" + binding.tabBasic.agentRoleValue.getText()
+                + "|en=" + binding.tabBasic.agentEnabledSwitch.isChecked()
+                + "|av=" + (draft.avatarUri == null ? "" : draft.avatarUri)
+                + "|v=" + (draft.voiceId == null ? "" : draft.voiceId)
+                + "|d=" + (draft.dialect == null ? "" : draft.dialect)
+                + "|bg=" + (draft.bgAudio == null ? "" : draft.bgAudio)
+                + "|vol=" + (int) binding.tabVoice.agentBgVolumeSlider.getValue()
+                + "|il=" + (draft.interruptLevel == null ? "" : draft.interruptLevel)
+                + "|op=" + textOf(binding.tabVoice.agentOpening)
+                + "|pr=" + textOf(binding.tabVoice.agentPrompt)
+                + "|wp=" + textOf(binding.tabVoice.agentWhisperPresets)
+                + "|kb=" + sortedKb;
     }
 }

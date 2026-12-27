@@ -69,7 +69,7 @@ std::vector<NativeEvent> HfpStackEngine::queueRealtekPatchChunk() {
     const bool isLast = chunkSize == remaining;
 
     const size_t rawIndex = (realtekPatchCursor_ / REALTEK_PATCH_CHUNK_SIZE) + 1;
-    uint8_t index = static_cast<uint8_t>(std::min(rawIndex, static_cast<size_t>(0x7F)));
+    uint8_t index = static_cast<uint8_t>(rawIndex & 0x7F);
     if (isLast) {
         index = static_cast<uint8_t>(index | 0x80);
     }
@@ -134,7 +134,7 @@ std::vector<uint8_t> HfpStackEngine::buildRealtekPatchImage(uint16_t romVersion)
     }
 
     if (selected < 0) {
-        selected = static_cast<int>(patchCount - 1);
+        return {};
     }
 
     const size_t selectedIndex = static_cast<size_t>(selected);

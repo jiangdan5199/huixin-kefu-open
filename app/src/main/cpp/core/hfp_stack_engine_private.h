@@ -6,11 +6,11 @@
     int transportFd_;
     int vendorId_;
     int productId_;
-    std::unique_ptr<UsbScoIsoTransport> nativeScoTransport_;
     std::mutex nativeScoTransportMutex_;
     std::deque<std::vector<uint8_t>> pendingNativeScoPackets_;
     std::deque<std::string> pendingNativeScoStatuses_;
     bool nativeScoOverflowReported_;
+    std::unique_ptr<UsbScoIsoTransport> nativeScoTransport_;
 
     bool stackInitialized_;
     bool discoverStarted_;

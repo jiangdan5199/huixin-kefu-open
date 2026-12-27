@@ -49,6 +49,7 @@ public final class CallController {
 
     private volatile HfpCallLink hfpCallLink;
     private volatile long hangupWaitUntilMs;
+    private final java.util.concurrent.atomic.AtomicBoolean dialInFlight = new java.util.concurrent.atomic.AtomicBoolean(false);
     private final android.os.Handler hangupHandler = new android.os.Handler(android.os.Looper.getMainLooper());
 
     private CallController() {
@@ -99,6 +100,11 @@ public final class CallController {
     /** 发起一通外呼（可带人工备注）。 */
     public void dial(Context context, long agentId, long customerId, String customerName, String phone,
                      int stageTotal, String note, DialResultCallback callback) {
+        String sanitizedPhone = sanitizePhoneNumber(phone);
+        if (sanitizedPhone.isEmpty()) {
+            notifyResult(callback, false, "拨号号码无效");
+            return;
+        }
         if (CallSession.get().current().isActive()) {
             notifyResult(callback, false, "当前已有通话进行中");
             return;
@@ -116,8 +122,12 @@ public final class CallController {
             notifyResult(callback, false, "尚未配置阿里云百炼 API Key，请先在系统配置中填写");
             return;
         }
+        if (!dialInFlight.compareAndSet(false, true)) {
+            notifyResult(callback, false, "正在发起拨号，请勿重复操作");
+            return;
+        }
         Context appContext = context.getApplicationContext();
-        CallRepository.get(appContext).beginAttempt(agentId, customerId, customerName, phone, note,
+        CallRepository.get(appContext).beginAttempt(agentId, customerId, customerName, sanitizedPhone, note,
                 new RepositoryCallback<CallRepository.AttemptHandle>() {
                     @Override
                     public void onSuccess(CallRepository.AttemptHandle handle) {
@@ -126,33 +136,34 @@ public final class CallController {
                             public void onSuccess(com.huixin.outbound.data.db.entity.AgentEntity agent) {
                                 // 先让 CallSessionManager 进入 callActive 态再发布 CallSession，避免后台 20ms HFP tick 误清理刚发起的拨号快照
                                 CallSessionManager.get().prepareCall(
-                                        agent, agentId, customerId, customerName, phone);
+                                        agent, agentId, customerId, customerName, sanitizedPhone);
                                 CallSessionManager.get().setActiveCallIds(
-                                        handle.recordId, handle.attemptId, customerId, customerName, phone);
+                                        handle.recordId, handle.attemptId, customerId, customerName, sanitizedPhone);
                                 CallSession.get().begin(handle.recordId, handle.attemptId, agentId,
                                         agent == null ? "" : agent.shortName,
                                         agent == null ? "" : agent.avatarUri,
-                                        customerId, customerName, phone, stageTotal);
+                                        customerId, customerName, sanitizedPhone, stageTotal);
                                 OutboundCallService.start(appContext);
-                                startHardwareDial(phone, callback);
+                                startHardwareDial(sanitizedPhone, callback);
                             }
 
                             @Override
                             public void onError(Throwable error) {
                                 Logger.e(TAG, "load agent failed", error);
-                                CallSessionManager.get().prepareCall(agentId, customerId, customerName, phone);
+                                CallSessionManager.get().prepareCall(agentId, customerId, customerName, sanitizedPhone);
                                 CallSessionManager.get().setActiveCallIds(
-                                        handle.recordId, handle.attemptId, customerId, customerName, phone);
+                                        handle.recordId, handle.attemptId, customerId, customerName, sanitizedPhone);
                                 CallSession.get().begin(handle.recordId, handle.attemptId, agentId, "", "",
-                                        customerId, customerName, phone, stageTotal);
+                                        customerId, customerName, sanitizedPhone, stageTotal);
                                 OutboundCallService.start(appContext);
-                                startHardwareDial(phone, callback);
+                                startHardwareDial(sanitizedPhone, callback);
                             }
                         });
                     }
 
                     @Override
                     public void onError(Throwable error) {
+                        dialInFlight.set(false);
                         Logger.e(TAG, "begin attempt failed", error);
                         notifyResult(callback, false, "通话档案创建失败：" + messageOf(error));
                     }
@@ -162,17 +173,26 @@ public final class CallController {
     private void startHardwareDial(String phone, DialResultCallback callback) {
         HfpCallLink link = hfpCallLink;
         if (link == null) {
+            dialInFlight.set(false);
             CallSessionManager.get().endCall(false, "HFP 未连接");
             notifyResult(callback, false, "HFP 未连接");
             return;
         }
         link.dial(phone, (success, message) -> {
+            dialInFlight.set(false);
             if (!success) {
                 CallSessionManager.get().endCall(false, message == null ? "拨号失败" : message);
                 CallSession.get().end();
             }
             notifyResult(callback, success, message);
         });
+    }
+
+    static String sanitizePhoneNumber(String phone) {
+        if (phone == null) {
+            return "";
+        }
+        return phone.replace('\r', ' ').replace('\n', ' ').replace(';', ' ').trim();
     }
 
     /**
@@ -211,6 +231,7 @@ public final class CallController {
         if (takeover && context != null) {
             OutboundCallService.promoteMicrophone(context);
         }
+        CallSessionManager.get().setHumanTakeover(takeover);
         HfpCallLink link = hfpCallLink;
         if (link != null) {
             link.setHumanTakeover(takeover);

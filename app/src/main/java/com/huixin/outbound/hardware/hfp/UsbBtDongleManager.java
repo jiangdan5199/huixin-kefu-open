@@ -416,14 +416,28 @@ public class UsbBtDongleManager {
     }
 
     public void onDeviceDetached(@Nullable UsbDevice device) {
-        UsbDevice current = currentDevice;
-        if (device != null && current != null && device.getDeviceName() != null
-                && !device.getDeviceName().equals(current.getDeviceName())) {
-            return;
+        synchronized (lock) {
+            if (device == null) {
+                if (currentDevice != null && usbManager != null && usbManager.getDeviceList() != null) {
+                    String curKey = deviceKey(currentDevice);
+                    for (UsbDevice attached : usbManager.getDeviceList().values()) {
+                        if (attached != null && curKey.equals(deviceKey(attached))) {
+                            Logger.i(TAG, "ignore null-extra usb detach while current dongle still attached");
+                            return;
+                        }
+                    }
+                }
+            } else {
+                UsbDevice current = currentDevice;
+                if (current != null && !sameDevice(current, device)) {
+                    return;
+                }
+            }
+            Logger.w(TAG, "usb detached, close connection");
+            closeConnectionLocked();
+            openingDeviceKey = "";
+            updateStateLocked(STATE_DETACHED, device);
         }
-        Logger.w(TAG, "usb detached, close connection");
-        closeConnection();
-        updateState(STATE_DETACHED, device);
     }
 
     /** 当底层 RAW USB 打开失败或发生不可恢复 IO 异常时复位连接状态，允许监督器重连。 */
@@ -461,7 +475,7 @@ public class UsbBtDongleManager {
                             && currentConnection.getFileDescriptor() >= 0) {
                         return;
                     }
-                    closeConnection();
+                    closeConnectionLocked();
                     if (usbManager == null) {
                         return;
                     }
@@ -471,39 +485,51 @@ public class UsbBtDongleManager {
                             connection.close();
                         }
                         Logger.e(TAG, "openDevice returned null/invalid fd: " + describe(device));
-                        updateState(STATE_PERMISSION_DENIED, device);
+                        updateStateLocked(STATE_PERMISSION_DENIED, device);
                         return;
                     }
                     currentDevice = device;
                     currentConnection = connection;
+                    Logger.i(TAG, "usb connection ready: " + describe(device));
+                    updateStateLocked(STATE_CONNECTED, device);
                 } finally {
                     openingDeviceKey = "";
                 }
             }
-            Logger.i(TAG, "usb connection ready: " + describe(device));
-            updateState(STATE_CONNECTED, device);
-            for (Listener listener : listeners) {
-                listener.onUsbConnectionReady(device, connection);
+            if (currentConnection == connection) {
+                for (Listener listener : listeners) {
+                    listener.onUsbConnectionReady(device, connection);
+                }
             }
         });
     }
 
     private void closeConnection() {
         synchronized (lock) {
-            UsbDeviceConnection connection = currentConnection;
-            currentConnection = null;
-            currentDevice = null;
-            if (connection != null) {
-                try {
-                    connection.close();
-                } catch (Exception error) {
-                    Logger.w(TAG, "close connection failed", error);
-                }
+            closeConnectionLocked();
+        }
+    }
+
+    private void closeConnectionLocked() {
+        UsbDeviceConnection connection = currentConnection;
+        currentConnection = null;
+        currentDevice = null;
+        if (connection != null) {
+            try {
+                connection.close();
+            } catch (Exception error) {
+                Logger.w(TAG, "close connection failed", error);
             }
         }
     }
 
     private void updateState(int newState, @Nullable UsbDevice device) {
+        synchronized (lock) {
+            updateStateLocked(newState, device);
+        }
+    }
+
+    private void updateStateLocked(int newState, @Nullable UsbDevice device) {
         UsbDevice last = lastReportedDevice;
         if (state == newState) {
             boolean same = device == null ? last == null : (last != null && sameDevice(last, device));

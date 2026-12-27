@@ -79,4 +79,19 @@ public class CallAnsweringDetectorTest {
                 "我刚才语音信箱好像也有人给我留言，现在正在通话中刚挂掉", 2, 35_000L, true);
         Assert.assertEquals(CallAnsweringDetector.Kind.HUMAN, midCall.kind);
     }
+
+    @Test
+    public void distinguishesEnterpriseRbtFromConversationalPleaseWait() {
+        CallAnsweringDetector.Detection politeWait = CallAnsweringDetector.detectInitial(
+                "请稍候", 0, 2000L, true);
+        Assert.assertEquals(CallAnsweringDetector.Kind.HUMAN, politeWait.kind);
+
+        CallAnsweringDetector.Detection moment = CallAnsweringDetector.detectInitial(
+                "稍等片刻，我拿一下本子", 0, 2500L, true);
+        Assert.assertEquals(CallAnsweringDetector.Kind.HUMAN, moment.kind);
+
+        CallAnsweringDetector.Detection telecomRbt = CallAnsweringDetector.detectInitial(
+                "正在为您转接，请稍候", 0, 2000L, true);
+        Assert.assertEquals(CallAnsweringDetector.Kind.CARRIER_RBT_WAIT, telecomRbt.kind);
+    }
 }

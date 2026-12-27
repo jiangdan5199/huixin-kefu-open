@@ -135,6 +135,13 @@ final class CallLinkSupervisor {
         }
         if (state.hfpConnected) {
             recoveryAttempts = 0;
+            boolean shouldActivateScoAlt = state.stage == HfpNativeEvent.Stage.SCO_ACTIVE
+                    || message.contains("SCO audio link active")
+                    || message.contains("incoming_ringing")
+                    || message.contains("outgoing_dialing")
+                    || message.contains("outgoing_alerting")
+                    || message.contains("call state active");
+            boolean shouldParkScoAlt = message.contains("call state idle");
             boolean shouldFlush = false;
             boolean shouldReduceMicGain = false;
             synchronized (scoGateLock) {
@@ -145,6 +152,13 @@ final class CallLinkSupervisor {
                 if (!micGainReducedForAcl) {
                     micGainReducedForAcl = true;
                     shouldReduceMicGain = true;
+                }
+            }
+            if (executor != null) {
+                if (shouldActivateScoAlt) {
+                    executor.execute(() -> usbTransport.setScoInterfaceActive(true));
+                } else if (shouldParkScoAlt && !hfpController.isScoLinkOpen()) {
+                    executor.execute(() -> usbTransport.setScoInterfaceActive(false));
                 }
             }
             if (shouldFlush) {
@@ -178,6 +192,9 @@ final class CallLinkSupervisor {
             if (wasOpen) {
                 usbTransport.setUseNativeScoTransport(false);
                 hfpController.stopScoTransport("acl_lost");
+            }
+            if (executor != null) {
+                executor.execute(() -> usbTransport.setScoInterfaceActive(false));
             }
         }
     }

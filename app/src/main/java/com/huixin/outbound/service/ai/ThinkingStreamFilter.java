@@ -106,13 +106,14 @@ final class ThinkingStreamFilter {
             if (p < buffer.length()) {
                 char next = buffer.charAt(p);
                 if (next == '>') {
-                    if (buffer.length() - p >= 3) {
-                        if (buffer.substring(p, p + 3).equals(">>>")) {
-                            releaseWithSplit(closeIdx + 1, p + 3);
-                            return;
-                        }
-                        releaseWithSplit(closeIdx + 1, p + 1);
+                    int endGt = p;
+                    while (endGt < buffer.length() && buffer.charAt(endGt) == '>') {
+                        endGt++;
                     }
+                    if (!streamEnd && endGt == buffer.length() && (endGt - p) < 3) {
+                        return;
+                    }
+                    releaseWithSplit(closeIdx + 1, endGt);
                     return;
                 }
                 int afterPrefix = skipSayPrefix(buffer, p);
@@ -125,24 +126,27 @@ final class ThinkingStreamFilter {
             return;
         }
 
-        // 无 `}` 闭合时防饿死：换行直接强拆或超长安全降级
-        int newline = buffer.indexOf("\n");
-        if (newline >= 0) {
-            String line = buffer.substring(0, newline);
-            if (line.contains("=")) {
-                parsedPlan = TurnPlan.parseHeader(line);
-                if (listener != null) {
-                    listener.onPlan(parsedPlan);
+        // 无 `}` 闭合时：若存在 `{` 则保留多行 @plan 直到闭合或超长；无 `{` 才按换行兜底拆分
+        boolean hasOpenBrace = buffer.indexOf("{") >= 0;
+        if (!hasOpenBrace) {
+            int newline = buffer.indexOf("\n");
+            if (newline >= 0) {
+                String line = buffer.substring(0, newline);
+                if (line.contains("=")) {
+                    parsedPlan = TurnPlan.parseHeader(line);
+                    if (listener != null) {
+                        listener.onPlan(parsedPlan);
+                    }
                 }
+                int spokenStart = skipLeadingSeparator(buffer, newline + 1);
+                String rest = buffer.substring(spokenStart);
+                buffer.setLength(0);
+                state = State.SPOKEN;
+                if (!rest.isEmpty()) {
+                    emitSpoken(rest);
+                }
+                return;
             }
-            int spokenStart = skipLeadingSeparator(buffer, newline + 1);
-            String rest = buffer.substring(spokenStart);
-            buffer.setLength(0);
-            state = State.SPOKEN;
-            if (!rest.isEmpty()) {
-                emitSpoken(rest);
-            }
-            return;
         }
         if (buffer.length() > MAX_HEADER_CHARS) {
             state = State.PASSTHROUGH;

@@ -54,15 +54,29 @@ std::vector<NativeEvent> HfpStackEngine::handleHciInquiryResult(const std::vecto
     }
 
     const uint8_t eventCode = bytes[1];
+    const size_t declaredResponses = static_cast<size_t>(bytes[3]);
+    const size_t maxResponsesBySize = (bytes.size() - 4) / 14;
+    const size_t responseCount = std::max<size_t>(
+        1,
+        std::min(declaredResponses, std::max<size_t>(1, maxResponsesBySize))
+    );
 
-    std::array<uint8_t, 6> found {};
-    std::copy(bytes.begin() + 4, bytes.begin() + 10, found.begin());
-    const std::string mac = macToString(found);
-    inquiryFoundCount_++;
+    for (size_t i = 0; i < responseCount; i++) {
+        const size_t addrOffset = 4 + i * 6;
+        if (addrOffset + 6 > bytes.size()) {
+            break;
+        }
+        std::array<uint8_t, 6> found {};
+        std::copy(bytes.begin() + static_cast<std::ptrdiff_t>(addrOffset),
+                  bytes.begin() + static_cast<std::ptrdiff_t>(addrOffset + 6),
+                  found.begin());
+        const std::string mac = macToString(found);
+        inquiryFoundCount_++;
 
-    emitOutbound(out, EVENT_DEVICE_FOUND, STAGE_INQUIRY, eventCode, ascii(mac),
-                 "found device during inquiry");
-    emitStatus(out, STAGE_INQUIRY, "inquiry found peer " + mac);
+        emitOutbound(out, EVENT_DEVICE_FOUND, STAGE_INQUIRY, eventCode, ascii(mac),
+                     "found device during inquiry");
+        emitStatus(out, STAGE_INQUIRY, "inquiry found peer " + mac);
+    }
     return out;
 }
 
@@ -232,6 +246,26 @@ std::vector<NativeEvent> HfpStackEngine::handleHciPinCodeRequest(const std::vect
     std::vector<NativeEvent> out;
     std::array<uint8_t, 6> addr {};
     std::copy(bytes.begin() + 3, bytes.begin() + 9, addr.begin());
+    if (!pinCode_.empty()) {
+        emitStatus(out, STAGE_PAIRING, "pin code request from " + macToString(addr) + ", reply configured PIN");
+        std::vector<uint8_t> payload;
+        payload.reserve(23);
+        payload.insert(payload.end(), addr.begin(), addr.end());
+        const size_t pinLen = std::min<size_t>(pinCode_.size(), 16);
+        payload.push_back(static_cast<uint8_t>(pinLen));
+        payload.insert(payload.end(), pinCode_.begin(), pinCode_.begin() + static_cast<std::ptrdiff_t>(pinLen));
+        payload.resize(23, 0);
+        emitOutbound(
+            out,
+            EVENT_OUTBOUND_HCI,
+            STAGE_PAIRING,
+            OPCODE_PIN_CODE_REPLY,
+            hciCommand(OPCODE_PIN_CODE_REPLY, payload),
+            "PIN code reply"
+        );
+        stage_ = STAGE_PAIRING;
+        return out;
+    }
     emitStatus(out, STAGE_PAIRING, "pin code request from " + macToString(addr) + ", reject legacy pin and keep SSP");
     std::vector<uint8_t> payload(addr.begin(), addr.end());
     emitOutbound(
@@ -335,6 +369,8 @@ std::vector<NativeEvent> HfpStackEngine::handleHciAuthComplete(const std::vector
         emitStatus(out, STAGE_ERROR, "authentication failed status=" + std::to_string(status), status);
 
         if (isAuthRelatedAclFailure(status)) {
+            connectRequestPending_ = false;
+            scoRequested_ = false;
             const std::string activeMac = macToString(activeAddressLe_);
             const bool hadCachedKey = linkKeyDb_.erase(activeMac) > 0;
             if (hadCachedKey) {

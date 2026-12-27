@@ -73,13 +73,11 @@ final class SettingsExportHelper {
                 List<OutboundTaskEntity> tasks = db.taskDao().loadAll();
                 List<AgentEntity> agents = db.agentDao().loadAll();
 
-                File dir = app.getExternalFilesDir("exports");
-                if (dir == null) {
-                    dir = new File(app.getFilesDir(), "exports");
-                }
+                File dir = new File(app.getFilesDir(), "exports");
                 if (!dir.exists() && !dir.mkdirs()) {
                     throw new IOException("无法创建导出目录");
                 }
+                pruneOldBackups(dir, 4);
                 File target = new File(dir, "huixin_backup_" + System.currentTimeMillis() + ".json");
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("exportedAt", System.currentTimeMillis());
@@ -128,6 +126,19 @@ final class SettingsExportHelper {
         } catch (Throwable error) {
             Logger.w(TAG, "分享备份文件失败", error);
             return false;
+        }
+    }
+
+    private static void pruneOldBackups(File dir, int maxKeep) {
+        File[] files = dir.listFiles((d, name) -> name != null && name.startsWith("huixin_backup_") && name.endsWith(".json"));
+        if (files == null || files.length <= maxKeep) {
+            return;
+        }
+        java.util.Arrays.sort(files, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+        for (int i = maxKeep; i < files.length; i++) {
+            if (files[i] != null && !files[i].delete()) {
+                Logger.w(TAG, "清理旧备份失败: " + files[i].getName());
+            }
         }
     }
 }

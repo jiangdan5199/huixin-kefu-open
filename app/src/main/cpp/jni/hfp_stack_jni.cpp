@@ -39,8 +39,7 @@ Java_com_huixin_outbound_hardware_hfp_NativeHfpStackBridge_nativeOnUsbTransportR
 ) {
     auto* engine = reinterpret_cast<hfp::HfpStackEngine*>(handle);
     if (engine == nullptr) {
-        jclass clazz = env->FindClass("com/huixin/outbound/hardware/hfp/HfpNativeEvent");
-        return env->NewObjectArray(0, clazz, nullptr);
+        return emptyEventArray(env);
     }
 
     std::vector<hfp::NativeEvent> events = engine->onUsbTransportReady(
@@ -78,8 +77,7 @@ Java_com_huixin_outbound_hardware_hfp_NativeHfpStackBridge_nativeUpdateNativeSco
 ) {
     auto* engine = reinterpret_cast<hfp::HfpStackEngine*>(handle);
     if (engine == nullptr) {
-        jclass clazz = env->FindClass("com/huixin/outbound/hardware/hfp/HfpNativeEvent");
-        return env->NewObjectArray(0, clazz, nullptr);
+        return emptyEventArray(env);
     }
 
     std::vector<hfp::NativeEvent> events = engine->updateNativeScoTransport(
@@ -103,8 +101,7 @@ Java_com_huixin_outbound_hardware_hfp_NativeHfpStackBridge_nativeStopNativeScoTr
 ) {
     auto* engine = reinterpret_cast<hfp::HfpStackEngine*>(handle);
     if (engine == nullptr) {
-        jclass clazz = env->FindClass("com/huixin/outbound/hardware/hfp/HfpNativeEvent");
-        return env->NewObjectArray(0, clazz, nullptr);
+        return emptyEventArray(env);
     }
 
     const char* reasonChars = reason == nullptr ? nullptr : env->GetStringUTFChars(reason, nullptr);
@@ -142,8 +139,7 @@ Java_com_huixin_outbound_hardware_hfp_NativeHfpStackBridge_nativeSetRealtekFirmw
 ) {
     auto* engine = reinterpret_cast<hfp::HfpStackEngine*>(handle);
     if (engine == nullptr) {
-        jclass clazz = env->FindClass("com/huixin/outbound/hardware/hfp/HfpNativeEvent");
-        return env->NewObjectArray(0, clazz, nullptr);
+        return emptyEventArray(env);
     }
 
     std::vector<uint8_t> fw = toByteVector(env, firmware);
@@ -160,8 +156,7 @@ Java_com_huixin_outbound_hardware_hfp_NativeHfpStackBridge_nativeStartDiscovery(
 ) {
     auto* engine = reinterpret_cast<hfp::HfpStackEngine*>(handle);
     if (engine == nullptr) {
-        jclass clazz = env->FindClass("com/huixin/outbound/hardware/hfp/HfpNativeEvent");
-        return env->NewObjectArray(0, clazz, nullptr);
+        return emptyEventArray(env);
     }
 
     std::vector<hfp::NativeEvent> events = engine->startDiscovery();
@@ -178,12 +173,11 @@ Java_com_huixin_outbound_hardware_hfp_NativeHfpStackBridge_nativeSetPeerConfig(
 ) {
     auto* engine = reinterpret_cast<hfp::HfpStackEngine*>(handle);
     if (engine == nullptr) {
-        jclass clazz = env->FindClass("com/huixin/outbound/hardware/hfp/HfpNativeEvent");
-        return env->NewObjectArray(0, clazz, nullptr);
+        return emptyEventArray(env);
     }
 
-    const char* macChars = env->GetStringUTFChars(mac, nullptr);
-    const char* pinChars = env->GetStringUTFChars(pinCode, nullptr);
+    const char* macChars = mac == nullptr ? nullptr : env->GetStringUTFChars(mac, nullptr);
+    const char* pinChars = pinCode == nullptr ? nullptr : env->GetStringUTFChars(pinCode, nullptr);
 
     std::vector<hfp::NativeEvent> events = engine->setPeerConfig(
         macChars == nullptr ? "" : std::string(macChars),
@@ -208,8 +202,7 @@ Java_com_huixin_outbound_hardware_hfp_NativeHfpStackBridge_nativeClearPeerConfig
 ) {
     auto* engine = reinterpret_cast<hfp::HfpStackEngine*>(handle);
     if (engine == nullptr) {
-        jclass clazz = env->FindClass("com/huixin/outbound/hardware/hfp/HfpNativeEvent");
-        return env->NewObjectArray(0, clazz, nullptr);
+        return emptyEventArray(env);
     }
 
     std::vector<hfp::NativeEvent> events = engine->clearPeerConfig();
@@ -225,8 +218,7 @@ Java_com_huixin_outbound_hardware_hfp_NativeHfpStackBridge_nativeSetLocalName(
 ) {
     auto* engine = reinterpret_cast<hfp::HfpStackEngine*>(handle);
     if (engine == nullptr) {
-        jclass clazz = env->FindClass("com/huixin/outbound/hardware/hfp/HfpNativeEvent");
-        return env->NewObjectArray(0, clazz, nullptr);
+        return emptyEventArray(env);
     }
 
     const char* nameChars = localName == nullptr ? nullptr : env->GetStringUTFChars(localName, nullptr);
@@ -251,8 +243,7 @@ Java_com_huixin_outbound_hardware_hfp_NativeHfpStackBridge_nativeFeedIncoming(
 ) {
     auto* engine = reinterpret_cast<hfp::HfpStackEngine*>(handle);
     if (engine == nullptr) {
-        jclass clazz = env->FindClass("com/huixin/outbound/hardware/hfp/HfpNativeEvent");
-        return env->NewObjectArray(0, clazz, nullptr);
+        return emptyEventArray(env);
     }
 
     std::vector<uint8_t> bytes = toByteVector(env, chunk);
@@ -269,8 +260,7 @@ Java_com_huixin_outbound_hardware_hfp_NativeHfpStackBridge_nativeTick(
 ) {
     auto* engine = reinterpret_cast<hfp::HfpStackEngine*>(handle);
     if (engine == nullptr) {
-        jclass clazz = env->FindClass("com/huixin/outbound/hardware/hfp/HfpNativeEvent");
-        return env->NewObjectArray(0, clazz, nullptr);
+        return emptyEventArray(env);
     }
 
     std::vector<hfp::NativeEvent> events = engine->tick(static_cast<int64_t>(nowMs));
@@ -286,8 +276,7 @@ Java_com_huixin_outbound_hardware_hfp_NativeHfpStackBridge_nativeSendAtCommand(
 ) {
     auto* engine = reinterpret_cast<hfp::HfpStackEngine*>(handle);
     if (engine == nullptr) {
-        jclass clazz = env->FindClass("com/huixin/outbound/hardware/hfp/HfpNativeEvent");
-        return env->NewObjectArray(0, clazz, nullptr);
+        return emptyEventArray(env);
     }
 
     const char* cmdChars = command == nullptr ? nullptr : env->GetStringUTFChars(command, nullptr);
@@ -311,8 +300,7 @@ Java_com_huixin_outbound_hardware_hfp_NativeHfpStackBridge_nativeForceControlLin
 ) {
     auto* engine = reinterpret_cast<hfp::HfpStackEngine*>(handle);
     if (engine == nullptr) {
-        jclass clazz = env->FindClass("com/huixin/outbound/hardware/hfp/HfpNativeEvent");
-        return env->NewObjectArray(0, clazz, nullptr);
+        return emptyEventArray(env);
     }
 
     const char* reasonChars = reason == nullptr ? nullptr : env->GetStringUTFChars(reason, nullptr);
@@ -336,8 +324,7 @@ Java_com_huixin_outbound_hardware_hfp_NativeHfpStackBridge_nativeForceScoReconne
 ) {
     auto* engine = reinterpret_cast<hfp::HfpStackEngine*>(handle);
     if (engine == nullptr) {
-        jclass clazz = env->FindClass("com/huixin/outbound/hardware/hfp/HfpNativeEvent");
-        return env->NewObjectArray(0, clazz, nullptr);
+        return emptyEventArray(env);
     }
 
     const char* reasonChars = reason == nullptr ? nullptr : env->GetStringUTFChars(reason, nullptr);
@@ -361,8 +348,7 @@ Java_com_huixin_outbound_hardware_hfp_NativeHfpStackBridge_nativeInjectScoAudio(
 ) {
     auto* engine = reinterpret_cast<hfp::HfpStackEngine*>(handle);
     if (engine == nullptr) {
-        jclass clazz = env->FindClass("com/huixin/outbound/hardware/hfp/HfpNativeEvent");
-        return env->NewObjectArray(0, clazz, nullptr);
+        return emptyEventArray(env);
     }
 
     std::vector<uint8_t> chunk = toByteVector(env, audioChunk);

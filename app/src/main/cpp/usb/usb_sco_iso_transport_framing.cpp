@@ -34,7 +34,7 @@ bool UsbScoIsoTransport::Impl::submitInboundUrb(
 void UsbScoIsoTransport::Impl::submitQueuedOutboundUrbs(
     std::unordered_map<usbdevfs_urb*, std::unique_ptr<OwnedUrb>>& inflight
 ) {
-    while (running_ && countOutboundInflight(inflight) < kMaxInFlightOutboundUrbs) {
+    while (running_.load() && countOutboundInflight(inflight) < kMaxInFlightOutboundUrbs) {
         std::vector<uint8_t> packet;
         {
             std::lock_guard<std::mutex> lock(queueMutex_);
@@ -118,7 +118,7 @@ void UsbScoIsoTransport::Impl::handleCompleted(
 
     if (owned->inbound) {
         handleInboundCompletion(*owned);
-        if (running_) {
+        if (running_.load()) {
             prepareIsoUrb(*owned, config_.inEndpointAddress, config_.inMaxPacketSize);
             if (!submitOwnedUrb(std::move(owned), inflight)) {
                 emitStatus("native SCO inbound resubmit failed");
@@ -176,7 +176,14 @@ void UsbScoIsoTransport::Impl::handleInboundCompletion(OwnedUrb& owned) {
 
 void UsbScoIsoTransport::Impl::emitCompletedScoPackets() {
     while (rxReassembly_.size() >= 3) {
-        const size_t frameLen = 3 + static_cast<size_t>(rxReassembly_[2]);
+        const bool reservedBitsClear = (rxReassembly_[1] & 0xC0) == 0;
+        const size_t payloadLen = static_cast<size_t>(rxReassembly_[2]);
+        if (!reservedBitsClear || payloadLen == 0 || payloadLen > kMaxScoHciPayloadBytes) {
+            rxReassembly_.erase(rxReassembly_.begin());
+            continue;
+        }
+
+        const size_t frameLen = 3 + payloadLen;
         if (rxReassembly_.size() < frameLen) {
             break;
         }
