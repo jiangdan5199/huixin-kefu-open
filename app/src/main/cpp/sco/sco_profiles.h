@@ -27,8 +27,8 @@ constexpr int64_t kScoPassiveAcceptCallGraceMs = 1200;
 constexpr int64_t kScoPassiveAcceptAnswerGraceMs = 1800;
 
 constexpr std::array<ScoConnectProfile, 5> kScoConnectProfiles = {{
-    // Most conservative profile: CVSD narrowband + minimal SCO packet mask (HV1/HV2/HV3, no EDR eSCO).
-    {8000, 8000, 0x0007, 0x0060, 0x02, 0x03C7, "cvsd_min_pkt"},
+    // Most conservative profile: CVSD narrowband + HV1/HV2/HV3 (allows EDR eSCO 2-EV3/3-EV3/2-EV5/3-EV5).
+    {8000, 8000, 0x0007, 0x0060, 0x02, 0x0007, "cvsd_min_pkt"},
     // Baseline CVSD profile (existing behavior)
     {16000, 16000, 0x0007, 0x0060, 0x02, 0x003F, "cvsd_base"},
     // Relax latency/retransmission and widen packet mask for broader AG compatibility.

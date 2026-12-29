@@ -141,7 +141,6 @@ final class CallLinkSupervisor {
                     || message.contains("outgoing_dialing")
                     || message.contains("outgoing_alerting")
                     || message.contains("call state active");
-            boolean shouldParkScoAlt = message.contains("call state idle");
             boolean shouldFlush = false;
             boolean shouldReduceMicGain = false;
             synchronized (scoGateLock) {
@@ -154,12 +153,8 @@ final class CallLinkSupervisor {
                     shouldReduceMicGain = true;
                 }
             }
-            if (executor != null) {
-                if (shouldActivateScoAlt) {
-                    executor.execute(() -> usbTransport.setScoInterfaceActive(true));
-                } else if (shouldParkScoAlt && !hfpController.isScoLinkOpen()) {
-                    executor.execute(() -> usbTransport.setScoInterfaceActive(false));
-                }
+            if (executor != null && shouldActivateScoAlt && !usbTransport.isScoAltHardwareApplied()) {
+                executor.execute(() -> usbTransport.setScoInterfaceActive(true));
             }
             if (shouldFlush) {
                 flushPendingScoTransport();
@@ -192,9 +187,6 @@ final class CallLinkSupervisor {
             if (wasOpen) {
                 usbTransport.setUseNativeScoTransport(false);
                 hfpController.stopScoTransport("acl_lost");
-            }
-            if (executor != null) {
-                executor.execute(() -> usbTransport.setScoInterfaceActive(false));
             }
         }
     }

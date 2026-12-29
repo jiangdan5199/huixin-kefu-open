@@ -785,7 +785,11 @@ public class HfpBridgeController {
                     sink.writeHciPacket(event.payload);
                 }
             } else if (event.isScoAudio()) {
-                scoRxAudioFrames.incrementAndGet();
+                long rxCount = scoRxAudioFrames.incrementAndGet();
+                if (rxCount == 1L) {
+                    Logger.i(TAG, "first SCO RX audio frame received bytes="
+                            + (event.payload == null ? 0 : event.payload.length));
+                }
                 ScoAudioBridge bridge = scoAudioBridge;
                 if (bridge != null) {
                     bridge.onScoPacket(event.payload);
