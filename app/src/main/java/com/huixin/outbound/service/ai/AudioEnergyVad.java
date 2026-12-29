@@ -132,7 +132,7 @@ public final class AudioEnergyVad {
         return lastFrameAtMs;
     }
 
-    private static double rmsOf(byte[] pcm16) {
+    static double rmsOf(byte[] pcm16) {
         if (pcm16 == null || pcm16.length < 2) {
             return 0.0d;
         }

@@ -21,7 +21,7 @@ import okhttp3.OkHttpClient;
 public class BailianDuplexVoiceEngine {
 
     private static final String TAG = "DuplexEngine";
-    private static final long FILLER_DELAY_MS = 1650L;
+    private static final long FILLER_DELAY_MS = 750L;
     private static final String FILLER_ASSET = "prompts/filler_lines.txt";
     private static final String BACKCHANNEL_ASSET = "prompts/backchannel_words.txt";
     /** 软打断决策窗口（毫秒）：VAD 触发后立即进入一层暂歇，等待 ASR 文本语义裁决。 */
@@ -155,6 +155,7 @@ public class BailianDuplexVoiceEngine {
     private final Listener listener;
     private final UiScheduler scheduler;
     private final AudioEnergyVad vad;
+    private final AsrSilenceGate asrSilenceGate;
     private final List<String> fillerLines = new ArrayList<>();
     /** 分级附和词表：区分纯语气词与句尾需响应的确认词。 */
     private final BargeInSpeechTracker.BackchannelWordLists backchannelLists;
@@ -212,7 +213,20 @@ public class BailianDuplexVoiceEngine {
         }
         String filler = fillerLines.get(fillerIndex % fillerLines.size());
         fillerIndex++;
-        Logger.i(TAG, "no first packet in 1650ms, play filler");
+        byte[] prewarmed = listenerBackchannel.getFillerClip(filler);
+        AudioFlushControl control = audioFlushControl;
+        if (prewarmed != null && prewarmed.length > 0 && control != null) {
+            if (!speechGate.isSpeechGateOpen()) {
+                return;
+            }
+            Logger.i(TAG, "no first packet in " + FILLER_DELAY_MS + "ms, play prewarmed filler");
+            if (listener != null) {
+                listener.onAiSentence(filler, com.huixin.outbound.service.call.TranscriptLine.MARKER_FILLER);
+            }
+            control.injectListenerClip(prewarmed, config.getTtsSampleRate());
+            return;
+        }
+        Logger.i(TAG, "no first packet in " + FILLER_DELAY_MS + "ms, play tts filler");
         if (speechGate.isSpeechGateOpen() && listener != null) {
             listener.onAiSentence(filler, com.huixin.outbound.service.call.TranscriptLine.MARKER_FILLER);
         }
@@ -255,14 +269,17 @@ public class BailianDuplexVoiceEngine {
         };
         this.httpClient = BailianAsrClient.defaultHttpClient();
         this.vad = new AudioEnergyVad(config.getAsrSampleRate());
+        this.asrSilenceGate = new AsrSilenceGate(config.getAsrSampleRate());
         this.asrClient = new BailianAsrClient(config, httpClient, new AsrListener());
         this.llmClient = new BailianLlmClient(config, httpClient);
         this.ttsClient = new BailianTtsClient(config, httpClient, new TtsListener());
         this.speechGate = createSpeechGate();
         this.listenerBackchannel = new ListenerBackchannelController(config, httpClient);
+        this.listenerBackchannel.setDiskCacheDir(new java.io.File(context.getCacheDir(), "tts_clips"));
         this.fillerEnabled = com.huixin.outbound.data.prefs.SecurePrefsManager.get(context).isFillerEnabled();
         fillerLines.addAll(BargeInSpeechTracker.loadPromptLines(
                 context, FILLER_ASSET, TAG, "load filler lines failed, filler disabled"));
+        this.listenerBackchannel.setFillerPhrases(fillerLines);
         backchannelLists = BargeInSpeechTracker.loadSegmentedBackchannels(
                 context, BACKCHANNEL_ASSET, TAG, "load backchannel words failed");
         Logger.i(TAG, "loaded filler=" + fillerLines.size() + " pureBc=" + backchannelLists.pureTone.size()
@@ -278,12 +295,14 @@ public class BailianDuplexVoiceEngine {
         this.scheduler = testScheduler;
         this.httpClient = BailianAsrClient.defaultHttpClient();
         this.vad = new AudioEnergyVad(config.getAsrSampleRate());
+        this.asrSilenceGate = new AsrSilenceGate(config.getAsrSampleRate());
         this.asrClient = new BailianAsrClient(config, httpClient, new AsrListener());
         this.llmClient = new BailianLlmClient(config, httpClient);
         this.ttsClient = new BailianTtsClient(config, httpClient, new TtsListener());
         this.speechGate = createSpeechGate();
         this.listenerBackchannel = new ListenerBackchannelController(config, httpClient);
         this.fillerLines.addAll(fillers == null ? java.util.Collections.emptyList() : fillers);
+        this.listenerBackchannel.setFillerPhrases(this.fillerLines);
         this.backchannelLists = backchannelLists;
         this.started = true;
     }
@@ -394,6 +413,7 @@ public class BailianDuplexVoiceEngine {
         ttsClient.resetUsageStats();
         int callSeed = ttsClient.resetCallSeed();
         listenerBackchannel.resetCall(callSeed);
+        asrSilenceGate.reset();
         if (!earlyMediaAsrStarted) {
             asrClient.start();
         }
@@ -410,6 +430,12 @@ public class BailianDuplexVoiceEngine {
         lastAiEchoWindowMs = 0L;
         TurnMetrics.reset();
         listenerBackchannel.stop();
+        if (asrSilenceGate.getForwardedFrames() + asrSilenceGate.getSkippedFrames() > 0L) {
+            Logger.i(TAG, "asr silence gate forwarded=" + asrSilenceGate.getForwardedFrames()
+                    + " skipped=" + asrSilenceGate.getSkippedFrames()
+                    + " saved=" + asrSilenceGate.savedPercent() + "%");
+        }
+        asrSilenceGate.reset();
         scheduler.removeCallbacks(dispatchTurnRunnable);
         turnCoalescer.reset();
         cancelReply();
@@ -474,7 +500,11 @@ public class BailianDuplexVoiceEngine {
             }
             return;
         }
-        asrClient.sendAudio(pcmFrame);
+        List<byte[]> framesToSend = asrSilenceGate.filter(
+                pcmFrame, vad.effectiveThreshold(), TurnMetrics.elapsedNowMs());
+        for (byte[] frame : framesToSend) {
+            asrClient.sendAudio(frame);
+        }
         if (!hasAudibleAiPlayback()) {
             // AI 尚未真正出声前只跟踪线路底噪，避免背景童声/杂音在 0ms 出声前误掐未播回复；
             // 若客户此时真在连续说话，由 ASR partial/final 触发 tryYieldBeforeAudibleSpeech 优雅让渡。
