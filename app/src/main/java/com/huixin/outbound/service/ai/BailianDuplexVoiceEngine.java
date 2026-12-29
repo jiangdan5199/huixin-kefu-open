@@ -21,7 +21,7 @@ import okhttp3.OkHttpClient;
 public class BailianDuplexVoiceEngine {
 
     private static final String TAG = "DuplexEngine";
-    private static final long FILLER_DELAY_MS = 750L;
+    private static final long FILLER_DELAY_MS = 1500L;
     private static final String FILLER_ASSET = "prompts/filler_lines.txt";
     private static final String BACKCHANNEL_ASSET = "prompts/backchannel_words.txt";
     /** 软打断决策窗口（毫秒）：VAD 触发后立即进入一层暂歇，等待 ASR 文本语义裁决。 */
@@ -208,7 +208,9 @@ public class BailianDuplexVoiceEngine {
     private final Runnable fillerRunnable = this::playFiller;
 
     private void playFiller() {
-        if (!speechGate.isReplyInFlight() || audioReceived || fillerLines.isEmpty() || !fillerEnabled) {
+        if (!speechGate.isReplyInFlight() || audioReceived || fillerLines.isEmpty() || !fillerEnabled
+                || ttsClient.isRoundActive() || speechGate.isTtsRoundOpen()
+                || !speechGate.getDispatchedTextSnapshot().isEmpty()) {
             return;
         }
         String filler = fillerLines.get(fillerIndex % fillerLines.size());
@@ -310,6 +312,7 @@ public class BailianDuplexVoiceEngine {
     private SpeechOutputGate createSpeechGate() {
         return new SpeechOutputGate(ttsClient, speechTracker, new SpeechOutputGate.Sink() {
             @Override public void onSpeakableSentence(String sentence) {
+                scheduler.removeCallbacks(fillerRunnable);
                 if (listener != null) {
                     String note = pendingTurnReasoning.getAndSet("");
                     listener.onAiSentence(sentence, null, note);

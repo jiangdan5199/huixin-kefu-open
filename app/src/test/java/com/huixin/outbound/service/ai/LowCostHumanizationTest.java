@@ -113,4 +113,36 @@ public class LowCostHumanizationTest {
         Assert.assertTrue(mainPrompt.contains("每轮最多用一次且不连续重复"));
         Assert.assertTrue(mainPrompt.contains("那我换个说法"));
     }
+
+    @Test
+    public void callMemorySkipsZeroResponseFaultCalls() {
+        long now = System.currentTimeMillis();
+        com.huixin.outbound.data.db.entity.CallAttemptEntity fault =
+                new com.huixin.outbound.data.db.entity.CallAttemptEntity();
+        fault.status = com.huixin.outbound.data.db.entity.CallAttemptEntity.STATUS_CONNECTED;
+        fault.calledAt = now - 86_400_000L;
+        fault.durationSec = 9;
+        fault.customerTurnCount = 0;
+        fault.summary = "AI自报身份并请求回访使用情况，客户全程无应答，通话无有效信息";
+        fault.slotsJson = "{}";
+
+        com.huixin.outbound.data.db.entity.CallAttemptEntity real =
+                new com.huixin.outbound.data.db.entity.CallAttemptEntity();
+        real.status = com.huixin.outbound.data.db.entity.CallAttemptEntity.STATUS_CONNECTED;
+        real.calledAt = now - 172_800_000L;
+        real.durationSec = 60;
+        real.customerTurnCount = 3;
+        real.intentGrade = "C";
+        real.summary = "客户询问续费优惠，要求核实购买记录后回电";
+        real.slotsJson = "{}";
+
+        String memOnlyFault = CallMemoryLoader.formatMemoryBlock(
+                java.util.Collections.singletonList(fault), null, now);
+        Assert.assertEquals("", memOnlyFault);
+
+        String memMixed = CallMemoryLoader.formatMemoryBlock(
+                java.util.Arrays.asList(real, fault), null, now);
+        Assert.assertTrue(memMixed.contains("询问续费优惠"));
+        Assert.assertFalse(memMixed.contains("全程无应答"));
+    }
 }

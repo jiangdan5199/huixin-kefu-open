@@ -154,7 +154,8 @@ public final class CallMemoryLoader {
             int added = 0;
             for (int i = attempts.size() - 1; i >= 0 && added < 2; i--) {
                 CallAttemptEntity item = attempts.get(i);
-                if (item == null || !CallAttemptEntity.STATUS_CONNECTED.equals(item.status)) {
+                if (item == null || !CallAttemptEntity.STATUS_CONNECTED.equals(item.status)
+                        || isEmptyOrFaultAttempt(item)) {
                     continue;
                 }
                 String age = formatRelativeDays(item.calledAt, nowMs);
@@ -215,6 +216,20 @@ public final class CallMemoryLoader {
             sb.append(l).append('\n');
         }
         return sb.toString().trim();
+    }
+
+    private static boolean isEmptyOrFaultAttempt(CallAttemptEntity item) {
+        String slots = item.slotsJson == null ? "" : item.slotsJson.trim();
+        boolean hasSlots = !slots.isEmpty() && !"{}".equals(slots);
+        if (hasSlots) {
+            return false;
+        }
+        String summary = item.summary == null ? "" : item.summary.trim();
+        if (summary.contains("客户全程无应答") || summary.contains("客户未作任何回应")
+                || summary.contains("全程沉默") || summary.contains("未作回应")) {
+            return true;
+        }
+        return item.customerTurnCount <= 0 && item.durationSec <= 15;
     }
 
     private static String formatRelativeDays(long calledAtMs, long nowMs) {
