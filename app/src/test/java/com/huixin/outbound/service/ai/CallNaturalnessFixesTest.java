@@ -166,8 +166,16 @@ public class CallNaturalnessFixesTest {
                 "亲切客服·周晴", "qwen-audio-3.1-tts-flash");
         NaturalSpeechController.ProsodyPlan opening = NaturalSpeechController.planForOpening(zhouQing);
         Assert.assertEquals(NaturalSpeechController.SpeechMode.OPENING_GREET, opening.mode);
-        Assert.assertTrue(opening.rate >= 0.95f && opening.rate <= 0.99f);
-        Assert.assertEquals(0.98f, opening.pitch, 0.001f);
+        Assert.assertTrue(opening.rate >= 0.99f && opening.rate <= 1.05f);
+        Assert.assertEquals(0.99f, opening.pitch, 0.001f);
+        Assert.assertFalse(opening.sceneCue.contains("播音") && !opening.sceneCue.contains("别播音"));
+
+        NaturalSpeechController.ProsodyPlan normalT0 = NaturalSpeechController.planForTurn(
+                null, "体验切入", new CustomerCallProfile(), new AdaptiveConversationBrain(), zhouQing, 0);
+        NaturalSpeechController.ProsodyPlan normalT1 = NaturalSpeechController.planForTurn(
+                null, "体验切入", new CustomerCallProfile(), new AdaptiveConversationBrain(), zhouQing, 1);
+        Assert.assertTrue(normalT0.rate >= 1.00f && normalT0.rate <= 1.05f);
+        Assert.assertNotEquals("不同轮次音高应有轻微自然浮动", normalT0.pitch, normalT1.pitch, 0.001f);
 
         CustomerCallProfile impatientProfile = new CustomerCallProfile();
         impatientProfile.updateMoodSignal("negative", "快点说吧我很忙");
@@ -175,7 +183,7 @@ public class CallNaturalnessFixesTest {
         NaturalSpeechController.ProsodyPlan impatient = NaturalSpeechController.planForTurn(
                 null, "需求摸底", impatientProfile, brain, zhouQing);
         Assert.assertEquals(NaturalSpeechController.SpeechMode.IMPATIENT_CONCISE, impatient.mode);
-        Assert.assertTrue("客户急躁时不得加速", impatient.rate <= 1.00f);
+        Assert.assertTrue("客户急躁时不得加速超过常态", impatient.rate <= normalT0.rate);
 
         NaturalSpeechController.ProsodyPlan warmCompare =
                 NaturalSpeechController.planForAuditionPreset(NaturalSpeechController.AuditionPreset.WARM_STEADY, zhouQing);

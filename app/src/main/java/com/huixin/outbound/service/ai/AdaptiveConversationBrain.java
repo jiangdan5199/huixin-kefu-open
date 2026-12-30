@@ -355,9 +355,6 @@ final class AdaptiveConversationBrain {
         if (!state.mainConcern.isEmpty()) {
             sb.append(" | 当前主关切：").append(state.mainConcern);
         }
-        sb.append('\n');
-        sb.append("- [本轮建议动作] ").append(state.nextAction.title)
-                .append("：").append(state.nextAction.guidance);
         return sb.toString();
     }
 

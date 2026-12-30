@@ -88,8 +88,8 @@ public class LowCostHumanizationTest {
         BailianConfig config = BailianConfig.createForTest("k", "cn-beijing", "asr", "llm", "tts");
         ListenerBackchannelController ctrl = new ListenerBackchannelController(config, new okhttp3.OkHttpClient());
         byte[] fillerPcm = sineFrame(160, 8000, 400.0, 2000.0);
-        ctrl.setClipForTest("filler:我给您对一下。", fillerPcm);
-        Assert.assertArrayEquals(fillerPcm, ctrl.getFillerClip("我给您对一下。"));
+        ctrl.setClipForTest("filler:哎，稍等。", fillerPcm);
+        Assert.assertArrayEquals(fillerPcm, ctrl.getFillerClip("哎，稍等。"));
         Assert.assertNull(ctrl.getFillerClip("不存在的垫场"));
     }
 
@@ -106,7 +106,8 @@ public class LowCostHumanizationTest {
         }
         String fillers = activeFillers.toString();
         Assert.assertFalse(fillers.contains("我看一下记录"));
-        Assert.assertTrue(fillers.contains("我给您对一下。"));
+        Assert.assertFalse(fillers.contains("我帮您看看"));
+        Assert.assertTrue(fillers.contains("哎，稍等。"));
 
         Path mainPath = Paths.get("src/main/assets/prompts/system_prompt_main.txt");
         String mainPrompt = new String(Files.readAllBytes(mainPath), StandardCharsets.UTF_8);

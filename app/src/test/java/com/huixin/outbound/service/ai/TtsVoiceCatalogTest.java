@@ -55,14 +55,14 @@ public class TtsVoiceCatalogTest {
     @Test
     public void prosodyGradientAudibleAndAdaptsToMood() {
         float[] reject = TtsVoiceCatalog.prosodyFor("REJECT", "权益促续费");
-        Assert.assertEquals(0.90f, reject[0], 0.001f);
+        Assert.assertEquals(0.94f, reject[0], 0.001f);
         Assert.assertEquals(0.95f, reject[1], 0.001f);
 
         float[] billing = TtsVoiceCatalog.prosodyFor(null, "政策算账");
-        Assert.assertEquals(0.97f, billing[0], 0.001f);
+        Assert.assertEquals(1.01f, billing[0], 0.001f);
 
         float[] impatient = TtsVoiceCatalog.prosodyFor(null, "需求摸底", 2, 1.0f);
-        Assert.assertEquals(0.99f, impatient[0], 0.001f);
+        Assert.assertEquals(1.00f, impatient[0], 0.001f);
         Assert.assertTrue("客户急躁时稳住语速不跟着加速", impatient[0] <= 1.00f);
 
         String combined = BailianTtsClient.combineInstructions("请用自然亲切的东北话口吻沟通。", "放轻放缓语速。");

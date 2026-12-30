@@ -27,7 +27,7 @@ public class ConversationBrainTest {
         String block1 = brain.formatPromptBlock();
         Assert.assertTrue(block1.contains("[事实·待解答问题]"));
         Assert.assertTrue(block1.contains("[系统推测·仅供参考]"));
-        Assert.assertTrue(block1.contains("直接回答"));
+        Assert.assertFalse("大脑块仅保留事实，不再硬塞强制动作指令", block1.contains("[本轮建议动作]"));
 
         // AI 只回答了身份问题，未提及报价或对比明细时，“多少钱”必须保留在待答列表中
         brain.onAiTurnCompleted("慧欣这边的林悦，之前跟您对接加盟咨询的。", true);

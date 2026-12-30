@@ -663,7 +663,7 @@ public class BailianDuplexVoiceEngine {
             scheduler.postDelayed(fillerRunnable, FILLER_DELAY_MS);
             int cfgTokens = config.getLlmMaxTokens();
             int baseTokens = maxTokensOverride > 0 ? Math.min(cfgTokens, maxTokensOverride) : cfgTokens;
-            effectiveMaxTokens = useThinkPlan ? Math.max(baseTokens + 55, 150) : baseTokens;
+            effectiveMaxTokens = useThinkPlan ? Math.max(baseTokens + 25, 95) : baseTokens;
         }
         streamReplyAttempt(messages, effectiveMaxTokens, useThinkPlan, gen, spokenBuffer, callback, false);
     }

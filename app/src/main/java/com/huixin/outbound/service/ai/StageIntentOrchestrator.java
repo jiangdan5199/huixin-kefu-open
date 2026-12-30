@@ -89,6 +89,13 @@ public class StageIntentOrchestrator {
     private String pendingHangupReason;
     private String pendingCallbackTimeText;
     private int consecutiveReplyErrors;
+    private int recoveryLineIndex;
+    private static final String[] RECOVERY_LINES = new String[]{
+            "喂，刚那一下声音断了，您接着说。",
+            "哎，信号刚飘了一下，您再说一遍？",
+            "刚没听全，您刚说的啥来着？",
+            "这边刚卡了半秒，麻烦您再讲下。"
+    };
     private volatile boolean hangupCommitted;
     private volatile boolean prepared;
     private volatile boolean openingRequested;
@@ -263,7 +270,7 @@ public class StageIntentOrchestrator {
                 turnClassified = true;
             }
             engine.setSpeechGate(true);
-            mainlineTurn(userText, "对方只轻应了一句表示在听，请顺着当前沟通焦点说下一条有价值的内容，不重复上一句也不废话。",
+            mainlineTurn(userText, "对方只轻应了一声，不必硬推新卖点；极简接半句（可顺势轻确认或只给一个小点，20字内）就留白。",
                     turnId, false);
             return;
         }
@@ -702,7 +709,7 @@ public class StageIntentOrchestrator {
         String voiceId = agent == null ? "" : agent.voiceId;
         TtsVoiceCatalog.VoiceProfile vp = TtsVoiceCatalog.resolveVoiceProfile(voiceId, activeTtsModel);
         NaturalSpeechController.ProsodyPlan prosodyPlan = NaturalSpeechController.planForTurn(
-                pendingHangupReason, stgName, customerProfile, conversationBrain, vp);
+                pendingHangupReason, stgName, customerProfile, conversationBrain, vp, (int) turnId);
         engine.setRoundProsody(prosodyPlan.rate, prosodyPlan.pitch, prosodyPlan.sceneCue);
         int tokenCap = pendingHangupReason != null ? 55 : 0;
         final boolean[] planEndRequested = new boolean[]{false};
@@ -788,7 +795,7 @@ public class StageIntentOrchestrator {
                     pendingHangupReason = "MODEL_END";
                     performHangupActions();
                 } else if (!stopped) {
-                    String recoveryLine = "哎，不好意思，我这边网络稍微卡了一下，您刚才说到哪儿了？";
+                    String recoveryLine = RECOVERY_LINES[(recoveryLineIndex++ & 0x7fffffff) % RECOVERY_LINES.length];
                     Logger.w(TAG, "first reply error, speaking recovery line to prevent dead air");
                     engine.speakFixed(recoveryLine);
                     synchronized (turnLock) {

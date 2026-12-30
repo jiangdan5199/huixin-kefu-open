@@ -6,8 +6,8 @@ package com.huixin.outbound.service.ai;
  * 「当前对话状态（{@link SpeechMode}）」与「温和有界的 rate/pitch 韵律决策」解耦。
  * <p>设计铁律：
  * <ul>
- *   <li>平时坚持温暖、平稳、略舒缓区间（rate 0.96–1.00，pitch 0.97–0.99），不做大幅跳变；</li>
- *   <li>客户不耐烦时不加速抢答（保持稳重干脆，靠简短措辞提效，而不是拉高语速）；</li>
+ *   <li>常态保持自然电话语速（约 1.01–1.05）并随轮次做轻微音高浮动（±0.02），摆脱播音直线感；</li>
+ *   <li>客户不耐烦时不加速抢答（稳住约 1.00，靠简短措辞提效，而不是飙快语速）；</li>
  *   <li>每句附加的场景指令严格保持在 15 字以内，配合 {@link BailianTtsClient} 确保不超百炼 100 单位上限。</li>
  * </ul>
  */
@@ -75,11 +75,11 @@ public final class NaturalSpeechController {
     private NaturalSpeechController() {
     }
 
-    /** 为通话第一句开场白计算稳定温暖的声线策略。 */
+    /** 为通话第一句开场白计算自然电话声线策略。 */
     static ProsodyPlan planForOpening(TtsVoiceCatalog.VoiceProfile voiceProfile) {
         float base = voiceProfile == null || voiceProfile.baseRate <= 0f ? 1.0f : voiceProfile.baseRate;
-        float rate = clampRate(0.98f * base);
-        return new ProsodyPlan(SpeechMode.OPENING_GREET, rate, 0.98f, "温和接通打招呼，像日常电话。");
+        float rate = clampRate(1.02f * base);
+        return new ProsodyPlan(SpeechMode.OPENING_GREET, rate, 0.99f, "拿手机随便打招呼，别播音腔。");
     }
 
     /** 综合挂断状态、阶段、客户情绪与对话大脑动作，生成温和有界的本轮韵律方案。 */
@@ -88,16 +88,26 @@ public final class NaturalSpeechController {
                                    CustomerCallProfile profile,
                                    AdaptiveConversationBrain brain,
                                    TtsVoiceCatalog.VoiceProfile voiceProfile) {
+        return planForTurn(hangupReason, stageName, profile, brain, voiceProfile, 0);
+    }
+
+    /** 同上，支持传入轮次号叠加轻量音高微浮（±0.02），避免整通电话落在同一条直线音高。 */
+    static ProsodyPlan planForTurn(String hangupReason,
+                                   String stageName,
+                                   CustomerCallProfile profile,
+                                   AdaptiveConversationBrain brain,
+                                   TtsVoiceCatalog.VoiceProfile voiceProfile,
+                                   int turnIndex) {
         int moodLevel = profile == null ? 0 : profile.getMoodLevel();
         float base = voiceProfile == null || voiceProfile.baseRate <= 0f ? 1.0f : voiceProfile.baseRate;
         ConversationState.Snapshot snap = brain == null ? null : brain.captureSnapshot();
         SpeechMode mode = resolveMode(hangupReason, stageName, moodLevel, snap);
-        return buildPlan(mode, hangupReason, base);
+        return buildPlan(mode, hangupReason, base, turnIndex);
     }
 
     static ProsodyPlan planBasic(String hangupReason, String stageName, int moodLevel, float baseRate) {
         SpeechMode mode = resolveMode(hangupReason, stageName, moodLevel, null);
-        return buildPlan(mode, hangupReason, baseRate > 0f ? baseRate : 1.0f);
+        return buildPlan(mode, hangupReason, baseRate > 0f ? baseRate : 1.0f, 0);
     }
 
     static SpeechMode resolveMode(String hangupReason,
@@ -136,40 +146,41 @@ public final class NaturalSpeechController {
         return SpeechMode.NORMAL;
     }
 
-    private static ProsodyPlan buildPlan(SpeechMode mode, String hangupReason, float baseRate) {
+    private static ProsodyPlan buildPlan(SpeechMode mode, String hangupReason, float baseRate, int turnIndex) {
         float base = baseRate > 0f ? baseRate : 1.0f;
+        float jitter = (((turnIndex & 0x7fffffff) % 3) - 1) * 0.02f;
         switch (mode) {
             case REFUSAL_SOFT: {
                 boolean explicitHangup = "CALLBACK".equals(hangupReason) || "REJECT".equals(hangupReason);
-                float rate = explicitHangup ? 0.90f : 0.92f;
+                float rate = explicitHangup ? 0.94f : 0.96f;
                 float pitch = explicitHangup ? 0.95f : 0.96f;
-                return new ProsodyPlan(mode, clampRate(rate * base), pitch, "声音轻缓诚恳，干脆礼貌结束。");
+                return new ProsodyPlan(mode, clampRate(rate * base), pitch, "轻缓干脆收尾，尾音落下。");
             }
             case FAREWELL_CLEAN:
-                return new ProsodyPlan(mode, clampRate(0.95f * base), 0.98f, "自然干脆道别，尾音放松。");
+                return new ProsodyPlan(mode, clampRate(0.98f * base), 0.96f, "随口道别，尾音自然落下。");
             case IMPATIENT_CONCISE:
                 // 客户急躁时稳住语速绝不跟着飙快，靠短句把话说干脆
-                return new ProsodyPlan(mode, clampRate(0.99f * base), 0.98f, "说得短平干脆，直接讲重点。");
+                return new ProsodyPlan(mode, clampRate(1.00f * base), 0.97f, "短平干脆说重点，稳住别赶。");
             case HESITANT_EASE:
-                return new ProsodyPlan(mode, clampRate(0.96f * base), 0.98f, "语气平稳放慢，不催促对方。");
+                return new ProsodyPlan(mode, clampRate(0.98f * base), clampPitch(0.97f + jitter * 0.5f), "放松慢半拍，别催对方。");
             case QUESTION_EXPLAIN:
-                return new ProsodyPlan(mode, clampRate(0.97f * base), 0.98f, "像平时聊天把事讲清楚。");
+                return new ProsodyPlan(mode, clampRate(1.02f * base), clampPitch(1.01f + jitter), "随口把事说清，别端着播音。");
             case VALUE_CLARIFY:
-                return new ProsodyPlan(mode, clampRate(0.97f * base), 0.98f, "语气笃定实在，把账讲明白。");
+                return new ProsodyPlan(mode, clampRate(1.01f * base), clampPitch(0.98f + jitter), "实在口吻说重点，句尾别上扬。");
             case PROACTIVE_WARM:
-                return new ProsodyPlan(mode, clampRate(1.00f * base), 0.98f, "自然温和顺畅交流，不刻意热情。");
+                return new ProsodyPlan(mode, clampRate(1.04f * base), clampPitch(1.01f + jitter), "顺口自然聊，别刻意热情。");
             case OPENING_GREET:
-                return new ProsodyPlan(mode, clampRate(0.98f * base), 0.98f, "温和接通打招呼，像日常电话。");
+                return new ProsodyPlan(mode, clampRate(1.02f * base), 0.99f, "拿手机随便打招呼，别播音腔。");
             case NORMAL:
             default:
-                return new ProsodyPlan(mode, clampRate(0.99f * base), 0.98f, "声音温暖平稳，像平时电话交流。");
+                return new ProsodyPlan(mode, clampRate(1.03f * base), clampPitch(0.99f + jitter), "手机听筒随便聊，句尾自然落下。");
         }
     }
 
     public static ProsodyPlan planForAuditionPreset(AuditionPreset preset, TtsVoiceCatalog.VoiceProfile vp) {
         float base = vp == null || vp.baseRate <= 0f ? 1.0f : vp.baseRate;
         if (preset == null || preset == AuditionPreset.DEFAULT_V2) {
-            return buildPlan(SpeechMode.NORMAL, null, base);
+            return buildPlan(SpeechMode.NORMAL, null, base, 0);
         }
         return new ProsodyPlan(SpeechMode.NORMAL, clampRate(preset.rateOverride),
                 preset.pitchOverride, preset.sceneCue);
@@ -177,5 +188,9 @@ public final class NaturalSpeechController {
 
     private static float clampRate(float value) {
         return Math.max(0.5f, Math.min(2.0f, value));
+    }
+
+    private static float clampPitch(float value) {
+        return Math.max(0.94f, Math.min(1.05f, value));
     }
 }
