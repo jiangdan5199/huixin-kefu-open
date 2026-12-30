@@ -82,13 +82,76 @@ public class OrchestratorPromptBuilderTest {
         String thinkProtocol = OrchestratorPromptBuilder.buildThinkFirstProtocolBlock(
                 java.util.Collections.singletonList(intent), null);
         Assert.assertTrue(thinkProtocol.contains("@plan{act="));
+        Assert.assertTrue(thinkProtocol.contains("gap=0|1,adv=0|1,end=0|1"));
+        Assert.assertFalse("精简 @plan 不应再要求输出 conc= 长文本字段", thinkProtocol.contains("conc="));
+        Assert.assertFalse("精简 @plan 不应再要求输出 commit= 长文本字段", thinkProtocol.contains("commit="));
+        Assert.assertFalse("精简 @plan 不应再要求输出 chk= 长文本字段", thinkProtocol.contains("chk="));
         Assert.assertTrue(thinkProtocol.contains("费用异议(RETURN_STAGE)"));
+
+        TurnPlan compactOk = TurnPlan.parseHeader("@plan{act=ANSWER,sent=neu,gap=0,adv=0,end=0}");
+        Assert.assertFalse(compactOk.hasUnresolvedGap());
+        Assert.assertFalse(compactOk.adv);
+        Assert.assertFalse(compactOk.end);
+
+        TurnPlan compactGap = TurnPlan.parseHeader("@plan{act=VERIFY,sent=neg,gap=1,adv=0,end=1}");
+        Assert.assertTrue(compactGap.hasUnresolvedGap());
+        Assert.assertTrue(compactGap.isVerificationBlocker());
+        Assert.assertTrue(compactGap.end);
+        Assert.assertTrue(compactGap.formatUiBadge().contains("缺前提"));
 
         String declinedTimeLedger = OrchestratorPromptBuilder.buildFactLedgerBlock(
                 renewal, "李四", "", "",
                 java.util.Collections.singletonList(BailianLlmClient.Message.user("都不方便。")),
                 "老客续费政策：连续 12 个月无投诉的老客户续费可享 8 折优惠。", vp);
         Assert.assertTrue(declinedTimeLedger.contains("[事实·时间偏好]"));
+    }
+
+    @Test
+    public void promptRulesAndStyleExamplesAreConsistentAndColloquial() throws Exception {
+        Assert.assertTrue(ConversationState.ConversationAction.EMPATHIZE_CLARIFY.guidance
+                .contains("抓对方1~2个关键词"));
+        CustomerCallProfile profile = new CustomerCallProfile();
+        String postOpen = profile.buildPostOpeningInstruction();
+        Assert.assertTrue(postOpen.contains("最多用一次"));
+        Assert.assertFalse(postOpen.contains("好嘞/嗯/哦"));
+
+        AgentStageEntity stage = new AgentStageEntity();
+        stage.stageName = "体验切入";
+        stage.stagePrompt = "了解使用体验";
+        String compatGuard = OrchestratorPromptBuilder.buildHardGuardrailsBlock(stage, "", false);
+        Assert.assertTrue(compatGuard.contains("允许抓对方1~2个关键词"));
+        Assert.assertFalse(compatGuard.contains("严禁复述客户原话"));
+
+        String mainPrompt = readUtf8("src/main/assets/prompts/system_prompt_main.txt");
+        Assert.assertTrue(mainPrompt.contains("抓对方 1~2 个关键词"));
+        Assert.assertTrue(mainPrompt.contains("每轮最多用一次"));
+        Assert.assertTrue(mainPrompt.contains("都不方便"));
+
+        String styleText = readUtf8("src/main/assets/prompts/style_examples.txt");
+        int dataLines = 0;
+        for (String raw : styleText.split("\\r?\\n")) {
+            String line = raw.trim();
+            if (line.isEmpty() || line.startsWith("#")) {
+                continue;
+            }
+            dataLines++;
+            Assert.assertTrue("示例行至少包含 3 列: " + line, line.split("\\|").length >= 3);
+            Assert.assertFalse("通用示例不应写死慧欣: " + line, line.contains("慧欣"));
+            Assert.assertFalse("通用示例不应写死八折: " + line, line.contains("八折"));
+            Assert.assertFalse("通用示例不应写死巡检: " + line, line.contains("巡检"));
+            Assert.assertFalse("通用示例不应含禁用套话好嘞: " + line, line.contains("好嘞"));
+            Assert.assertFalse("通用示例不应预设性别先生: " + line, line.contains("先生"));
+            Assert.assertFalse("通用示例不应预设性别女士: " + line, line.contains("女士"));
+        }
+        Assert.assertTrue("至少保留 10 条通用短碎示例", dataLines >= 10);
+    }
+
+    private static String readUtf8(String relPath) throws Exception {
+        java.nio.file.Path p = java.nio.file.Paths.get(relPath);
+        if (!java.nio.file.Files.exists(p)) {
+            p = java.nio.file.Paths.get("app", relPath);
+        }
+        return new String(java.nio.file.Files.readAllBytes(p), java.nio.charset.StandardCharsets.UTF_8);
     }
 
     @Test

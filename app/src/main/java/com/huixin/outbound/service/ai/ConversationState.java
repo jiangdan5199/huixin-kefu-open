@@ -40,7 +40,7 @@ final class ConversationState {
 
     enum ConversationAction {
         DIRECT_ANSWER("直接回答", "只用大白话直接答透客户刚问的事，说完停下不硬塞推销。"),
-        EMPATHIZE_CLARIFY("共情澄清", "先诚恳接住疑虑（不复述原话不辩解），再给一条实在事实。"),
+        EMPATHIZE_CLARIFY("共情澄清", "可抓对方1~2个关键词接半句（不整句照抄、不辩解、不反复道歉），再给一条实在事实。"),
         EXPLAIN_VALUE("说明价值", "顺半句理解后只点出一项【知识库参考】核心实惠，询问有需要再展开。"),
         PROBE_DEEPER("精准追问", "仅问 1 个具体且必要的问题，拿信息前不铺垫废话。"),
         LIGHT_ADVANCE("自然接话", "简短接住对方当下话头，给 1 个有用信息后把话权交回客户，不强行发问。"),

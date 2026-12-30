@@ -72,7 +72,8 @@ final class StyleExampleSelector {
             return false;
         }
         for (String kw : keywords) {
-            if (!kw.isEmpty() && text.contains(kw)) {
+            String trimmedKw = kw == null ? "" : kw.trim();
+            if (!trimmedKw.isEmpty() && text.contains(trimmedKw)) {
                 return true;
             }
         }

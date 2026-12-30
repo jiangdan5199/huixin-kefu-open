@@ -229,7 +229,7 @@ public final class TurnPlan {
             sb.append(" · ").append(tone);
         }
         if (hasUnresolvedGap()) {
-            sb.append(" · 阻塞：").append(gap);
+            sb.append(" · 阻塞：").append("1".equals(gap) ? "缺前提" : gap);
         }
         if (hasCommitment()) {
             sb.append(" · 承诺：").append(commit);
@@ -245,7 +245,7 @@ public final class TurnPlan {
             return true;
         }
         String lower = value.toLowerCase(Locale.ROOT);
-        return "无".equals(value) || "none".equals(lower) || "null".equals(lower)
+        return "无".equals(value) || "0".equals(lower) || "none".equals(lower) || "null".equals(lower)
                 || "false".equals(lower) || "否".equals(value) || "无缺失".equals(value);
     }
 

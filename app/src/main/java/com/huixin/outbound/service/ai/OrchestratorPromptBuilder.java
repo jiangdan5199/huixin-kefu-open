@@ -276,6 +276,8 @@ final class OrchestratorPromptBuilder {
                 ? "" : "\n\n" + customerProfile.formatCompactLedgerLine(hideSalesPush).trim();
         String brainSection = brainBlock == null || brainBlock.trim().isEmpty()
                 ? "" : "\n\n" + brainBlock.trim();
+        String styleRef = buildStyleExampleBlock(appContext, userText,
+                agent == null ? "" : agent.shortName);
         String footer = thinkPlanEnabled
                 ? buildLeanExecutionFooter(stage, stageIndex, stageTotal, collectedSlotsText,
                         closing, lastTurnInterrupted, stagePrompt, verificationBlocked, callerBusy,
@@ -294,17 +296,19 @@ final class OrchestratorPromptBuilder {
                         + "# 人工耳语\n" + whisper;
             }
             String dynamicTail = buildJoinedDynamicTail(
-                    ragAndWhisper, factLedgerBlock, userProfileBlock, brainSection, footer);
+                    ragAndWhisper, factLedgerBlock, userProfileBlock, brainSection, styleRef, footer);
             systemPrompt = assemblePrefixCachePrompt(split[0], dialectHint, thinkBlock, dynamicTail);
         } else {
             String extraWhisper = (!"无".equals(whisper) && !renderedMain.contains(whisper))
                     ? "\n\n# 人工耳语\n" + whisper : "";
+            String styleTail = styleRef.isEmpty() ? "" : "\n\n" + styleRef;
             systemPrompt = renderedMain
                     + extraWhisper
                     + dialectHint
                     + factLedgerBlock
                     + userProfileBlock
                     + brainSection
+                    + styleTail
                     + footer;
         }
 
@@ -428,7 +432,7 @@ final class OrchestratorPromptBuilder {
             }
         } else if (callerBusy) {
             sb.append("\n\n# 当前唯一焦点：客户忙碌克制模式（已暂停推销）\n")
-                    .append("- 对方已表态不方便/忙，只用 1 句极简人话说明核心来意或问清何时方便；严禁顺带推销“省钱/优惠/设备体验”，对方无兴致可直接礼貌收尾（设 end=true）。");
+                    .append("- 对方已表态不方便/忙，只用 1 句极简人话说明核心来意；不再推销“省钱/优惠/设备体验”，对方说“都不方便”直接礼貌收尾（设 end=1）。");
         } else {
             sb.append("\n\n# 当前沟通焦点（逻辑前提优先于阶段目标）\n");
             if (!stageGoal.isEmpty()) {
@@ -444,17 +448,18 @@ final class OrchestratorPromptBuilder {
         return sb.toString();
     }
 
-    /** Think-First 单脑先思后说输出格式协议（替代分裂的盲分类器跳阶段）。 */
+    /** Think-First 极简枚举协议：去掉长文本推理字段，降低首包延迟并避免正文写成汇报体。 */
     static String buildThinkFirstProtocolBlock(List<AgentGlobalIntentEntity> enabledIntents, AiRuntimeConfig aiConfig) {
         StringBuilder sb = new StringBuilder();
-        sb.append("# 输出格式（先思后说，必须严格遵守）\n");
-        sb.append("每次先输出一行内部推理，换行写 >>>，再输出自然口语（内部推理绝不读出声）：\n");
-        sb.append("@plan{act=动作,tone=限制(忙碌克制/质疑直答/正常),sent=pos|neu|neg,conc=客户主关切或无,gap=缺失前提或无,commit=本轮新承诺或无,adv=true或false,end=false或true,intent=意图名或无,cb_time=回拨时间或无,chk=不重说承诺不违前提的因果自检}\n");
+        sb.append("# 输出格式（先判动作再说短口语，禁止写长推理）\n");
+        sb.append("首行只输出极简标签，换行写 >>>，再输出自然口语（标签绝不读出声）：\n");
+        sb.append("@plan{act=动作,sent=pos|neu|neg,gap=0|1,adv=0|1,end=0|1}\n");
         sb.append(">>>\n");
-        sb.append("正文（1~2句大白话，>>> 后只输出可直读口语）\n");
-        sb.append("- act：ANSWER(直答)|VERIFY(前提缺失核实)|EMPATHY(共情)|EXPLAIN(讲通用条件)|ADVANCE(推进)|WAIT(对方只嗯哦轻接)|SMALL_TALK(闲聊拉回)|CALLBACK(约回拨挂断)|REJECT(明确拒接挂断)|HANDOFF(转人工)|WRONG_NUM(错号)|END(礼貌收尾)\n");
-        sb.append("- adv：仅当回答了客户疑问、没有阻塞 gap、且本阶段达成时填 true；否则 false。\n");
-        sb.append("- end：仅当客户明确拒接/约改天/错号、或阻塞已说清可礼貌结束时填 true；若正文在发问则必须 false。\n");
+        sb.append("正文（1~2句短碎口语，>>> 后只输出可直读口语）\n");
+        sb.append("- act：ANSWER(直答)|VERIFY(缺前提核实)|EMPATHY(共情)|EXPLAIN(讲条件)|ADVANCE(推进)|WAIT(嗯哦轻接)|SMALL_TALK(拉回)|CALLBACK(约回拨挂断)|REJECT(拒接挂断)|HANDOFF(转人工)|WRONG_NUM(错号)|END(收尾)\n");
+        sb.append("- gap：缺关键前提（如未知对方订单/型号）填 1，否则 0。\n");
+        sb.append("- adv：已答疑问、gap=0 且本阶段达成填 1，否则 0；end：明确拒接/约改天/错号/可收尾填 1（正文在发问则必须 0）。\n");
+        sb.append("- 仅命中已开启意图或明确约回拨时间时，在花括号内追加 intent=意图名 或 cb_time=时间。\n");
         if ((enabledIntents != null && !enabledIntents.isEmpty())
                 || (aiConfig != null && !aiConfig.systemIntents().isEmpty())) {
             sb.append("- 已开启全局意图（仅明确表达时填 intent，否则填无）：");
@@ -513,18 +518,27 @@ final class OrchestratorPromptBuilder {
         if (dynamicTail != null && !dynamicTail.trim().isEmpty()) {
             sb.append("\n\n").append(dynamicTail.trim());
         }
-        sb.append("\n\n[执行提醒：先输出一行 @plan{...}，换行写 >>>，再输出正文口语]");
+        sb.append("\n\n[执行提醒：首行只输出极简 @plan{...}，换行写 >>>，再说短碎口语]");
         return sb.toString();
+    }
+
+    static String buildStyleExampleBlock(Context appContext, String userText, String personaName) {
+        String selected = StyleExampleSelector.selectForTurn(appContext, userText, personaName);
+        if (selected == null || selected.trim().isEmpty()) {
+            return "";
+        }
+        return "# 口语接话参考（仅学短碎节奏，绝不照抄未核实事实）\n" + selected.trim();
     }
 
     private static String buildJoinedDynamicTail(String ragAndWhisper, String factLedgerBlock,
                                                  String userProfileBlock, String brainSection,
-                                                 String footer) {
+                                                 String styleRef, String footer) {
         StringBuilder sb = new StringBuilder();
         appendSection(sb, ragAndWhisper);
         appendSection(sb, factLedgerBlock);
         appendSection(sb, userProfileBlock);
         appendSection(sb, brainSection);
+        appendSection(sb, styleRef);
         appendSection(sb, footer);
         return sb.toString().trim();
     }
@@ -606,6 +620,12 @@ final class OrchestratorPromptBuilder {
                 collectedSlotsText, closing, lastTurnInterrupted, stageGoal);
     }
 
+    /**
+     * 兼容分支底层铁律（线上 Think-First 主链路已改用 {@link #buildLeanExecutionFooter}）。
+     *
+     * @deprecated 仅保留给非 Think-First 兼容路径与单测校验，文案与主提示词保持一致。
+     */
+    @Deprecated
     static String buildHardGuardrailsBlock(AgentStageEntity stage, int stageIndex, int stageTotal,
                                            String roadmap, String collectedSlotsText,
                                            boolean closing, boolean lastTurnInterrupted,
@@ -622,7 +642,7 @@ final class OrchestratorPromptBuilder {
         if (closing) {
             sb.append("3. 干脆收尾：>>> 后用一句自然人话道别结束即可，不再反问、不再抛新卖点、不用客服套话（如“祝您生活愉快”）。\n");
         } else {
-            sb.append("3. 少说废话：只回应客户当下真实意思或给一个有用信息，说完立刻停下留白；严禁复述客户原话、强行转场词（嗯/哦/好嘞/对了/那我换个说法/换个问法/不用管具体是啥/我跟您说一下/行那挺好）和连续发问。\n");
+            sb.append("3. 少说废话：只回应客户当下真实意思或给一个有用信息，说完立刻停下留白；允许抓对方1~2个关键词接半句，自然接话词（嗯/好/行）每轮最多一次；禁用强行转场词（对了/好嘞/那我换个说法/换个问法/不用管具体是啥/我跟您说一下/行那挺好）和连续发问。\n");
             if (hasFollowingStages) {
                 sb.append("4. 当前仍处正常沟通中，客户未明确拒绝前不说“您先忙/不打扰了”。\n");
             }
